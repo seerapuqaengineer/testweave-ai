@@ -1,0 +1,8 @@
+{
+  "name": "Intelligent Testing — AI QA Test Case Agent",
+  "description": "AI-powered Software Quality Assurance workspace for organizing QA projects, generating structured positive, negative, boundary, API, and security test cases with expected results, test plans, test runs, and requirements traceability.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
