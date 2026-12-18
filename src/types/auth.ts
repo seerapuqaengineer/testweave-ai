@@ -6,6 +6,22 @@ export interface UserProfile {
   id: string;
   fullName: string;
   email: string;
+  username?: string;
+  isWorkspaceAdmin?: boolean;
+  createdAt: string;
+}
+
+export interface AdminBootstrapStatus {
+  requiresAdminSetup: boolean;
+  envAdminConfigured: boolean;
+}
+
+export interface AdminAccountItem {
+  id: string;
+  fullName: string;
+  username: string;
+  email: string;
+  isWorkspaceAdmin: boolean;
   createdAt: string;
 }
 

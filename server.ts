@@ -6557,7 +6557,7 @@ INSTRUCTIONS:
       createViteServer({
         server: {
           middlewareMode: true,
-          hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+          hmr: process.env.DISABLE_HMR === 'true' ? false : true,
         },
         appType: 'spa',
       }),

@@ -894,50 +894,50 @@ export function Sidebar({
         </nav>
           </>
         )}
-
-        {/* Settings Navigation */}
-        <nav aria-label="Settings" className="border-t border-slate-200 px-3 py-2.5 space-y-0.5">
-          <button
-            type="button"
-            onClick={() => {
-              onSelectSettings?.('profile');
-              onCloseMobile();
-            }}
-            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-              activeSettingsTab === 'profile'
-                ? 'bg-slate-100 text-slate-900 font-semibold'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
-          >
-            <Settings
-              className={`h-3.5 w-3.5 shrink-0 ${
-                activeSettingsTab === 'profile' ? 'text-blue-700' : 'text-slate-400'
-              }`}
-            />
-            <span>Settings (Profile)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onSelectSettings?.('team');
-              onCloseMobile();
-            }}
-            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-              activeSettingsTab === 'team'
-                ? 'bg-slate-100 text-slate-900 font-semibold'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
-          >
-            <Users
-              className={`h-3.5 w-3.5 shrink-0 ${
-                activeSettingsTab === 'team' ? 'text-blue-700' : 'text-slate-400'
-              }`}
-            />
-            <span>Team &amp; Invitations</span>
-          </button>
-        </nav>
       </div>
+
+      {/* Settings Navigation anchored above user footer */}
+      <nav aria-label="Settings" className="border-t border-slate-200 px-3 py-2.5 space-y-0.5 bg-white">
+        <button
+          type="button"
+          onClick={() => {
+            onSelectSettings?.('profile');
+            onCloseMobile();
+          }}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+            activeSettingsTab === 'profile'
+              ? 'bg-slate-100 text-slate-900 font-semibold'
+              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+          }`}
+        >
+          <Settings
+            className={`h-3.5 w-3.5 shrink-0 ${
+              activeSettingsTab === 'profile' ? 'text-blue-700' : 'text-slate-400'
+            }`}
+          />
+          <span>Settings (Profile)</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onSelectSettings?.('team');
+            onCloseMobile();
+          }}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+            activeSettingsTab === 'team'
+              ? 'bg-slate-100 text-slate-900 font-semibold'
+              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+          }`}
+        >
+          <Users
+            className={`h-3.5 w-3.5 shrink-0 ${
+              activeSettingsTab === 'team' ? 'text-blue-700' : 'text-slate-400'
+            }`}
+          />
+          <span>Team &amp; Invitations</span>
+        </button>
+      </nav>
 
       {/* Latest Run Progress Footer */}
       {latestRun && latestRunStats && (

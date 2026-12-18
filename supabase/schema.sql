@@ -45,6 +45,21 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
 
+-- Backfill any auth.users accounts created before schema.sql was executed
+insert into public.profiles (id, full_name, email)
+select
+  u.id,
+  coalesce(nullif(trim(u.raw_user_meta_data ->> 'full_name'), ''), split_part(coalesce(u.email, ''), '@', 1)),
+  lower(coalesce(u.email, ''))
+from auth.users u
+on conflict (id) do update
+  set email = excluded.email,
+      full_name = case
+        when coalesce(public.profiles.full_name, '') = '' then excluded.full_name
+        else public.profiles.full_name
+      end,
+      updated_at = now();
+
 -- ----------------------------------------------------------------------------
 -- 2. Projects & Memberships
 -- ----------------------------------------------------------------------------
@@ -288,6 +303,11 @@ create policy "profiles_select_self_or_teammate"
     )
   );
 
+drop policy if exists "profiles_insert_self" on public.profiles;
+create policy "profiles_insert_self"
+  on public.profiles for insert
+  with check (id = auth.uid());
+
 drop policy if exists "profiles_update_self" on public.profiles;
 create policy "profiles_update_self"
   on public.profiles for update
@@ -519,3 +539,6 @@ end;
 $$;
 
 grant execute on function public.accept_project_invitation(uuid) to authenticated;
+
+-- Refresh PostgREST schema cache immediately so tables and RPCs are available right away
+notify pgrst, 'reload schema';

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
   KeyRound,
+  Plus,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -16,14 +17,19 @@ import {
 import { useAuth } from '../context/AuthContext';
 import {
   completePasswordReset,
+  createAdminAccount,
   createProjectInvitations,
+  deleteAdminAccount,
+  fetchAdminAccounts,
   fetchTeamAndInvites,
+  isLocalWorkspaceSessionActive,
   removeProjectMember,
   resendProjectInvitation,
   revokeProjectInvitation,
   updateUserProfileName,
 } from '../services/workspaceBackend';
 import type {
+  AdminAccountItem,
   ProjectInvitationItem,
   ProjectMemberItem,
   ProjectRole,
@@ -91,6 +97,15 @@ export function SettingsView({ activeTab, projectsWithRoles }: SettingsViewProps
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
+  // Admin account provisioning state
+  const [adminAccounts, setAdminAccounts] = useState<AdminAccountItem[]>([]);
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminUsername, setNewAdminUsername] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [creatingAdmin, setCreatingAdmin] = useState(false);
+  const [confirmDeleteAdminId, setConfirmDeleteAdminId] = useState<string | null>(null);
+
   useEffect(() => {
     setFullName(user?.fullName ?? '');
   }, [user?.fullName]);
@@ -112,9 +127,15 @@ export function SettingsView({ activeTab, projectsWithRoles }: SettingsViewProps
     setTeamLoading(true);
     setTeamError(null);
     try {
-      const data = await fetchTeamAndInvites();
+      const [data, accounts] = await Promise.all([
+        fetchTeamAndInvites(),
+        user?.isWorkspaceAdmin && isLocalWorkspaceSessionActive()
+          ? fetchAdminAccounts().catch(() => [])
+          : Promise.resolve([]),
+      ]);
       setMembers(data.members);
       setInvitations(data.invitations);
+      setAdminAccounts(accounts);
     } catch (err) {
       setTeamError(err instanceof Error ? err.message : 'Unable to load team members.');
     } finally {
@@ -126,7 +147,7 @@ export function SettingsView({ activeTab, projectsWithRoles }: SettingsViewProps
     if (activeTab === 'team') {
       void loadTeam();
     }
-  }, [activeTab]);
+  }, [activeTab, user?.isWorkspaceAdmin]);
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
@@ -217,6 +238,53 @@ export function SettingsView({ activeTab, projectsWithRoles }: SettingsViewProps
       setTeamError(err instanceof Error ? err.message : 'Failed to create invitation.');
     } finally {
       setInviting(false);
+    }
+  };
+
+  const handleCreateAdminAccount = async (e: FormEvent) => {
+    e.preventDefault();
+    setTeamError(null);
+    setTeamNotice(null);
+
+    const cleanName = newAdminName.trim();
+    const cleanUsername = newAdminUsername.trim().toLowerCase();
+    const cleanEmail = (newAdminEmail.trim() || `${cleanUsername}@testweave.local`).toLowerCase();
+
+    if (!cleanName) {
+      setTeamError('Enter a display name for the admin account.');
+      return;
+    }
+    if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(cleanUsername)) {
+      setTeamError('Username must be 3–32 characters (letters, numbers, ".", "_", or "-").');
+      return;
+    }
+    if (newAdminPassword.length < 4) {
+      setTeamError('Admin password must be at least 4 characters.');
+      return;
+    }
+
+    setCreatingAdmin(true);
+    try {
+      const created = await createAdminAccount({
+        fullName: cleanName,
+        username: cleanUsername,
+        email: cleanEmail,
+        password: newAdminPassword,
+        isWorkspaceAdmin: true,
+        projectIds: selectedProjectIds,
+      });
+      setNewAdminName('');
+      setNewAdminUsername('');
+      setNewAdminEmail('');
+      setNewAdminPassword('');
+      setTeamNotice(
+        `Created admin account "${created.username}" (${created.email}). They can now sign in immediately.`,
+      );
+      await loadTeam();
+    } catch (err) {
+      setTeamError(err instanceof Error ? err.message : 'Unable to create admin account.');
+    } finally {
+      setCreatingAdmin(false);
     }
   };
 
@@ -814,6 +882,170 @@ export function SettingsView({ activeTab, projectsWithRoles }: SettingsViewProps
                 </div>
               )}
             </section>
+
+            {/* Workspace Admin Accounts (when logged in as workspace admin) */}
+            {user?.isWorkspaceAdmin && isLocalWorkspaceSessionActive() && (
+              <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                <div className="border-b border-slate-200 px-5 py-4">
+                  <h2 className="font-display text-sm font-semibold text-slate-900">
+                    Admin Accounts ({adminAccounts.length})
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Create additional workspace admin logins that can sign in with username or email.
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={handleCreateAdminAccount}
+                  className="border-b border-slate-200 bg-slate-50/50 px-5 py-4 space-y-3"
+                >
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                      <label htmlFor="admin-acct-name" className="block text-xs font-medium text-slate-700">
+                        Full Name
+                      </label>
+                      <input
+                        id="admin-acct-name"
+                        type="text"
+                        required
+                        value={newAdminName}
+                        onChange={(e) => setNewAdminName(e.target.value)}
+                        placeholder="QA Lead Admin"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="admin-acct-username" className="block text-xs font-medium text-slate-700">
+                        Username
+                      </label>
+                      <input
+                        id="admin-acct-username"
+                        type="text"
+                        required
+                        value={newAdminUsername}
+                        onChange={(e) => setNewAdminUsername(e.target.value)}
+                        placeholder="qa.admin"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="admin-acct-email" className="block text-xs font-medium text-slate-700">
+                        Email
+                      </label>
+                      <input
+                        id="admin-acct-email"
+                        type="email"
+                        value={newAdminEmail}
+                        onChange={(e) => setNewAdminEmail(e.target.value)}
+                        placeholder="qa.admin@company.com"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="admin-acct-password" className="block text-xs font-medium text-slate-700">
+                        Password
+                      </label>
+                      <input
+                        id="admin-acct-password"
+                        type="password"
+                        required
+                        minLength={4}
+                        value={newAdminPassword}
+                        onChange={(e) => setNewAdminPassword(e.target.value)}
+                        placeholder="Set password"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-500">
+                      New admin accounts automatically receive Admin access to the selected projects above.
+                    </span>
+                    <button
+                      type="submit"
+                      disabled={creatingAdmin}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{creatingAdmin ? 'Creating...' : 'Create Admin Account'}</span>
+                    </button>
+                  </div>
+                </form>
+
+                {adminAccounts.length > 0 && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                        <tr>
+                          <th className="px-5 py-2.5 font-medium">Name</th>
+                          <th className="px-4 py-2.5 font-medium">Username</th>
+                          <th className="px-4 py-2.5 font-medium">Email</th>
+                          <th className="px-4 py-2.5 font-medium">Access</th>
+                          <th className="px-5 py-2.5 text-right font-medium">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {adminAccounts.map((acct) => (
+                          <tr key={acct.id} className="hover:bg-slate-50/70">
+                            <td className="px-5 py-3 font-medium text-slate-900">
+                              {acct.fullName}
+                              {acct.id === user?.id && (
+                                <span className="ml-1.5 text-[11px] font-normal text-slate-500">
+                                  (You)
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-slate-700">{acct.username}</td>
+                            <td className="px-4 py-3 text-slate-600">{acct.email}</td>
+                            <td className="px-4 py-3 font-medium text-slate-800">
+                              {acct.isWorkspaceAdmin ? 'Workspace Admin' : 'User'}
+                            </td>
+                            <td className="px-5 py-3 text-right">
+                              {acct.id !== user?.id ? (
+                                confirmDeleteAdminId === acct.id ? (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await deleteAdminAccount(acct.id);
+                                        setConfirmDeleteAdminId(null);
+                                        await loadTeam();
+                                      }}
+                                      className="font-semibold text-red-700 hover:underline"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteAdminId(null)}
+                                      className="text-slate-500 hover:underline"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteAdminId(acct.id)}
+                                    className="inline-flex items-center gap-1 text-red-700 hover:underline"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <span>Remove</span>
+                                  </button>
+                                )
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            )}
           </div>
         )}
       </div>

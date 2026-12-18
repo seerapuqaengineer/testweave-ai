@@ -19,6 +19,8 @@ interface StoredUser {
   id: string;
   fullName: string;
   email: string;
+  username?: string;
+  isWorkspaceAdmin?: boolean;
   passwordHash: string;
   createdAt: string;
 }
@@ -247,19 +249,115 @@ function toPublicProfile(user: StoredUser) {
     id: user.id,
     fullName: user.fullName,
     email: user.email,
+    username: user.username,
+    isWorkspaceAdmin: Boolean(user.isWorkspaceAdmin),
     createdAt: user.createdAt,
   };
+}
+
+function timingSafeEqualsText(a: string, b: string): boolean {
+  const da = crypto.createHash('sha256').update(a).digest();
+  const db = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(da, db);
+}
+
+function isValidUsername(username: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]{2,31}$/.test(username);
 }
 
 export function registerLocalWorkspaceRoutes(app: Express): void {
   // --------------------------------------------------------------------------
   // Auth Endpoints (Local Preview Fallback when Supabase env vars are unset)
   // --------------------------------------------------------------------------
+  app.get('/api/workspace-auth/admin-status', (_req: Request, res: Response) => {
+    const envAdminConfigured = Boolean(process.env.ADMIN_PASSWORD?.trim());
+    const store = loadStore();
+    const hasClaimedAdmin = store.users.some((u) => u.isWorkspaceAdmin);
+    res.json({
+      requiresAdminSetup: !envAdminConfigured && !hasClaimedAdmin,
+      envAdminConfigured,
+    });
+  });
+
+  app.post(
+    '/api/workspace-auth/claim-admin',
+    verifyMutationHeader,
+    (req: Request, res: Response) => {
+      if (process.env.ADMIN_PASSWORD?.trim()) {
+        res.status(409).json({
+          error: 'Workspace admin credentials are already configured via environment settings.',
+        });
+        return;
+      }
+
+      const store = loadStore();
+      if (store.users.some((u) => u.isWorkspaceAdmin)) {
+        res.status(409).json({
+          error: 'Workspace admin account has already been claimed. Sign in with your admin credentials.',
+        });
+        return;
+      }
+
+      const {
+        username = 'admin',
+        fullName = 'Workspace Admin',
+        email = '',
+        password = '',
+      } = req.body ?? {};
+
+      const cleanUsername = String(username).trim().toLowerCase();
+      const cleanName = String(fullName).trim() || 'Workspace Admin';
+      const fallbackEmail = `${cleanUsername}@testweave.local`;
+      const cleanEmail = (String(email).trim() || fallbackEmail).toLowerCase();
+      const cleanPassword = String(password);
+
+      if (!isValidUsername(cleanUsername)) {
+        res.status(400).json({
+          error: 'Username must be 3–32 characters using letters, numbers, dots, underscores, or hyphens.',
+        });
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        res.status(400).json({ error: 'Please enter a valid admin email address.' });
+        return;
+      }
+      if (cleanPassword.length < 4) {
+        res.status(400).json({ error: 'Admin password must be at least 4 characters.' });
+        return;
+      }
+      if (
+        store.users.some(
+          (u) => u.email === cleanEmail || u.username?.toLowerCase() === cleanUsername,
+        )
+      ) {
+        res.status(409).json({ error: 'Username or email is already registered.' });
+        return;
+      }
+
+      const adminUser: StoredUser = {
+        id: crypto.randomUUID(),
+        fullName: cleanName,
+        email: cleanEmail,
+        username: cleanUsername,
+        isWorkspaceAdmin: true,
+        passwordHash: hashPassword(cleanPassword),
+        createdAt: new Date().toISOString(),
+      };
+      store.users.push(adminUser);
+      saveStore(store);
+
+      const token = signSessionToken(adminUser.id);
+      setSessionCookie(res, token);
+      res.json({ user: toPublicProfile(adminUser), token });
+    },
+  );
+
   app.post('/api/workspace-auth/signup', verifyMutationHeader, (req: Request, res: Response) => {
-    const { fullName = '', email = '', password = '' } = req.body ?? {};
+    const { fullName = '', email = '', password = '', username = '' } = req.body ?? {};
     const cleanEmail = String(email).trim().toLowerCase();
     const cleanName = String(fullName).trim();
     const cleanPassword = String(password);
+    const cleanUsername = String(username).trim().toLowerCase();
 
     if (!cleanName) {
       res.status(400).json({ error: 'Full name is required.' });
@@ -269,15 +367,27 @@ export function registerLocalWorkspaceRoutes(app: Express): void {
       res.status(400).json({ error: 'Please enter a valid email address.' });
       return;
     }
+    if (cleanUsername && !isValidUsername(cleanUsername)) {
+      res.status(400).json({
+        error: 'Username must be 3–32 characters using letters, numbers, dots, underscores, or hyphens.',
+      });
+      return;
+    }
     if (cleanPassword.length < 8) {
       res.status(400).json({ error: 'Password must be at least 8 characters long.' });
       return;
     }
 
     const store = loadStore();
-    if (store.users.some((u) => u.email === cleanEmail)) {
+    if (
+      store.users.some(
+        (u) =>
+          u.email === cleanEmail ||
+          (cleanUsername && u.username?.toLowerCase() === cleanUsername),
+      )
+    ) {
       res.status(409).json({
-        error: 'An account with this email already exists. Please log in instead.',
+        error: 'An account with this email or username already exists. Please log in instead.',
       });
       return;
     }
@@ -286,6 +396,7 @@ export function registerLocalWorkspaceRoutes(app: Express): void {
       id: crypto.randomUUID(),
       fullName: cleanName,
       email: cleanEmail,
+      ...(cleanUsername ? { username: cleanUsername } : {}),
       passwordHash: hashPassword(cleanPassword),
       createdAt: new Date().toISOString(),
     };
@@ -298,14 +409,60 @@ export function registerLocalWorkspaceRoutes(app: Express): void {
   });
 
   app.post('/api/workspace-auth/login', verifyMutationHeader, (req: Request, res: Response) => {
-    const { email = '', password = '' } = req.body ?? {};
-    const cleanEmail = String(email).trim().toLowerCase();
+    const { identifier = '', email = '', password = '' } = req.body ?? {};
+    const cleanIdentifier = String(identifier || email).trim().toLowerCase();
     const cleanPassword = String(password);
 
+    if (!cleanIdentifier || !cleanPassword) {
+      res.status(400).json({ error: 'Enter your username/email and password.' });
+      return;
+    }
+
     const store = loadStore();
-    const user = store.users.find((u) => u.email === cleanEmail);
+    const envAdminPassword = process.env.ADMIN_PASSWORD?.trim() ?? '';
+    const envAdminUsername = (process.env.ADMIN_USERNAME?.trim() || 'admin').toLowerCase();
+    const envAdminEmail = `${envAdminUsername}@testweave.local`;
+
+    if (
+      envAdminPassword &&
+      (cleanIdentifier === envAdminUsername || cleanIdentifier === envAdminEmail)
+    ) {
+      if (!timingSafeEqualsText(cleanPassword, envAdminPassword)) {
+        res.status(401).json({ error: 'Invalid username/email or password.' });
+        return;
+      }
+
+      let adminUser = store.users.find(
+        (u) => u.username?.toLowerCase() === envAdminUsername || u.email === envAdminEmail,
+      );
+      if (!adminUser) {
+        adminUser = {
+          id: crypto.randomUUID(),
+          fullName: 'Workspace Admin',
+          email: envAdminEmail,
+          username: envAdminUsername,
+          isWorkspaceAdmin: true,
+          passwordHash: hashPassword(envAdminPassword),
+          createdAt: new Date().toISOString(),
+        };
+        store.users.push(adminUser);
+        saveStore(store);
+      } else if (!adminUser.isWorkspaceAdmin) {
+        adminUser.isWorkspaceAdmin = true;
+        saveStore(store);
+      }
+
+      const token = signSessionToken(adminUser.id);
+      setSessionCookie(res, token);
+      res.json({ user: toPublicProfile(adminUser), token });
+      return;
+    }
+
+    const user = store.users.find(
+      (u) => u.email === cleanIdentifier || u.username?.toLowerCase() === cleanIdentifier,
+    );
     if (!user || !verifyPassword(cleanPassword, user.passwordHash)) {
-      res.status(401).json({ error: 'Invalid email or password.' });
+      res.status(401).json({ error: 'Invalid username/email or password.' });
       return;
     }
 
@@ -323,6 +480,156 @@ export function registerLocalWorkspaceRoutes(app: Express): void {
     const token = signSessionToken(req.currentUser!.id);
     res.json({ user: toPublicProfile(req.currentUser!), token });
   });
+
+  app.get(
+    '/api/workspace-auth/admin-accounts',
+    authenticateRequest,
+    (req: AuthedRequest, res: Response) => {
+      if (!req.currentUser?.isWorkspaceAdmin) {
+        res.status(403).json({ error: 'Only workspace admins can manage admin accounts.' });
+        return;
+      }
+      const store = loadStore();
+      const accounts = store.users
+        .filter((u) => u.isWorkspaceAdmin || Boolean(u.username))
+        .map((u) => ({
+          id: u.id,
+          fullName: u.fullName,
+          username: u.username || u.email.split('@')[0],
+          email: u.email,
+          isWorkspaceAdmin: Boolean(u.isWorkspaceAdmin),
+          createdAt: u.createdAt,
+        }));
+      res.json({ accounts });
+    },
+  );
+
+  app.post(
+    '/api/workspace-auth/admin-accounts',
+    verifyMutationHeader,
+    authenticateRequest,
+    (req: AuthedRequest, res: Response) => {
+      if (!req.currentUser?.isWorkspaceAdmin) {
+        res.status(403).json({ error: 'Only workspace admins can create admin accounts.' });
+        return;
+      }
+
+      const {
+        fullName = '',
+        username = '',
+        email = '',
+        password = '',
+        isWorkspaceAdmin = true,
+        projectIds = [],
+      } = req.body ?? {};
+
+      const cleanName = String(fullName).trim();
+      const cleanUsername = String(username).trim().toLowerCase();
+      const fallbackEmail = cleanUsername ? `${cleanUsername}@testweave.local` : '';
+      const cleanEmail = (String(email).trim() || fallbackEmail).toLowerCase();
+      const cleanPassword = String(password);
+
+      if (!cleanName) {
+        res.status(400).json({ error: 'Full name is required.' });
+        return;
+      }
+      if (!isValidUsername(cleanUsername)) {
+        res.status(400).json({
+          error: 'Username must be 3–32 characters using letters, numbers, dots, underscores, or hyphens.',
+        });
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+      if (cleanPassword.length < 4) {
+        res.status(400).json({ error: 'Password must be at least 4 characters.' });
+        return;
+      }
+
+      const store = loadStore();
+      if (
+        store.users.some(
+          (u) => u.email === cleanEmail || u.username?.toLowerCase() === cleanUsername,
+        )
+      ) {
+        res.status(409).json({ error: 'An account with this username or email already exists.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const newUser: StoredUser = {
+        id: crypto.randomUUID(),
+        fullName: cleanName,
+        email: cleanEmail,
+        username: cleanUsername,
+        isWorkspaceAdmin: Boolean(isWorkspaceAdmin),
+        passwordHash: hashPassword(cleanPassword),
+        createdAt: now,
+      };
+      store.users.push(newUser);
+
+      // Grant admin membership on any selected projects administered by the current user
+      const requestedIds = Array.isArray(projectIds) ? projectIds.map(String).filter(Boolean) : [];
+      for (const pid of requestedIds) {
+        if (getMembershipRole(store, pid, req.currentUser.id) === 'admin') {
+          store.members.push({
+            id: crypto.randomUUID(),
+            projectId: pid,
+            userId: newUser.id,
+            role: 'admin',
+            joinedAt: now,
+          });
+        }
+      }
+
+      saveStore(store);
+      res.json({
+        account: {
+          id: newUser.id,
+          fullName: newUser.fullName,
+          username: newUser.username ?? cleanUsername,
+          email: newUser.email,
+          isWorkspaceAdmin: Boolean(newUser.isWorkspaceAdmin),
+          createdAt: newUser.createdAt,
+        },
+      });
+    },
+  );
+
+  app.delete(
+    '/api/workspace-auth/admin-accounts/:accountId',
+    verifyMutationHeader,
+    authenticateRequest,
+    (req: AuthedRequest, res: Response) => {
+      if (!req.currentUser?.isWorkspaceAdmin) {
+        res.status(403).json({ error: 'Only workspace admins can remove accounts.' });
+        return;
+      }
+      const targetId = String(req.params.accountId);
+      if (targetId === req.currentUser.id) {
+        res.status(400).json({ error: 'You cannot delete your own active session account.' });
+        return;
+      }
+      const store = loadStore();
+      const target = store.users.find((u) => u.id === targetId);
+      if (!target) {
+        res.status(404).json({ error: 'Account not found.' });
+        return;
+      }
+      const remainingAdmins = store.users.filter((u) => u.isWorkspaceAdmin && u.id !== targetId);
+      if (target.isWorkspaceAdmin && remainingAdmins.length === 0) {
+        res.status(400).json({ error: 'At least one workspace admin account must remain.' });
+        return;
+      }
+
+      store.users = store.users.filter((u) => u.id !== targetId);
+      store.members = store.members.filter((m) => m.userId !== targetId);
+      saveStore(store);
+      res.json({ ok: true });
+    },
+  );
 
   app.post(
     '/api/workspace-auth/forgot-password',

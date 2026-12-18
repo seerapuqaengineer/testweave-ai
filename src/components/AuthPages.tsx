@@ -1,10 +1,20 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowRight, CheckCircle2, KeyRound, Lock, Mail, User } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
-import { isSupabaseConfigured } from '../lib/supabase';
 import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  KeyRound,
+  Lock,
+  Mail,
+  ShieldCheck,
+  User,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import {
+  claimInitialAdmin,
   completePasswordReset,
+  getAdminBootstrapStatus,
   requestPasswordReset,
   signInAccount,
   signUpAccount,
@@ -33,14 +43,6 @@ function AuthShell({
         </div>
 
         <div className="mt-7 rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
-          {!isSupabaseConfigured && (
-            <div className="mb-5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-              Running in local workspace preview mode. Set{' '}
-              <code className="font-mono text-slate-800">VITE_SUPABASE_URL</code> and{' '}
-              <code className="font-mono text-slate-800">VITE_SUPABASE_PUBLISHABLE_KEY</code> to
-              connect your live Supabase project.
-            </div>
-          )}
           {children}
         </div>
       </div>
@@ -61,13 +63,29 @@ export function LoginPage() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
 
-  const [email, setEmail] = useState(() => searchParams.get('email') ?? '');
+  const [identifier, setIdentifier] = useState(() => searchParams.get('email') ?? '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // First-run admin claim state (only active when no env admin password and no claimed admin exist)
+  const [requiresAdminSetup, setRequiresAdminSetup] = useState(false);
+  const [showAdminSetup, setShowAdminSetup] = useState(false);
+  const [adminUsername, setAdminUsername] = useState('admin');
+  const [adminFullName, setAdminFullName] = useState('Workspace Admin');
+  const [adminEmail, setAdminEmail] = useState('admin@testweave.local');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [isClaimingAdmin, setIsClaimingAdmin] = useState(false);
+
   useEffect(() => {
     document.title = 'Log In | TestWeave AI';
+    getAdminBootstrapStatus()
+      .then((status) => {
+        setRequiresAdminSetup(status.requiresAdminSetup);
+      })
+      .catch(() => undefined);
   }, []);
 
   const redirectState = (location.state as { from?: string } | null)?.from;
@@ -80,15 +98,15 @@ export function LoginPage() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !password) {
-      setError('Enter your email address and password.');
+    const cleanId = identifier.trim().toLowerCase();
+    if (!cleanId || !password) {
+      setError('Enter your username or email address and password.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const profile = await signInAccount({ email: cleanEmail, password });
+      const profile = await signInAccount({ identifier: cleanId, password });
       setUser(profile);
       navigate(redirectTarget, { replace: true });
     } catch (err) {
@@ -98,91 +116,277 @@ export function LoginPage() {
     }
   };
 
+  const handleClaimAdmin = async (e: FormEvent) => {
+    e.preventDefault();
+    setSetupError(null);
+    const cleanUsername = adminUsername.trim().toLowerCase();
+    const cleanName = adminFullName.trim() || 'Workspace Admin';
+    const cleanEmail = (adminEmail.trim() || `${cleanUsername}@testweave.local`).toLowerCase();
+
+    if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(cleanUsername)) {
+      setSetupError('Username must be 3–32 characters (letters, numbers, ".", "_", or "-").');
+      return;
+    }
+    if (adminPassword.length < 4) {
+      setSetupError('Password must be at least 4 characters.');
+      return;
+    }
+    if (adminPassword !== adminConfirmPassword) {
+      setSetupError('Passwords do not match.');
+      return;
+    }
+
+    setIsClaimingAdmin(true);
+    try {
+      const adminProfile = await claimInitialAdmin({
+        username: cleanUsername,
+        fullName: cleanName,
+        email: cleanEmail,
+        password: adminPassword,
+      });
+      setUser(adminProfile);
+      navigate(redirectTarget, { replace: true });
+    } catch (err) {
+      setSetupError(err instanceof Error ? err.message : 'Unable to configure admin account.');
+    } finally {
+      setIsClaimingAdmin(false);
+    }
+  };
+
   return (
     <AuthShell
-      title="Sign in to your workspace"
-      subtitle="Access your QA projects, test suites, and team runs."
+      title={showAdminSetup ? 'Set up workspace admin' : 'Sign in to your workspace'}
+      subtitle={
+        showAdminSetup
+          ? 'Create the initial admin login for this workspace.'
+          : 'Access your QA projects, test suites, and team runs.'
+      }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+      {requiresAdminSetup && !showAdminSetup && (
+        <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs">
+          <div className="flex items-center gap-2 text-blue-900">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-blue-700" />
+            <span>No admin account configured yet.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSetupError(null);
+              setShowAdminSetup(true);
+            }}
+            className="font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0"
           >
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <div>
-          <label htmlFor="login-email" className="block text-xs font-medium text-slate-700">
-            Email address
-          </label>
-          <div className="relative mt-1.5">
-            <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              id="login-email"
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@company.com"
-              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-            />
-          </div>
+            Set up Admin
+          </button>
         </div>
+      )}
 
-        <div>
-          <div className="flex items-center justify-between">
-            <label htmlFor="login-password" className="block text-xs font-medium text-slate-700">
+      {showAdminSetup ? (
+        <form onSubmit={handleClaimAdmin} className="space-y-4">
+          {setupError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{setupError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="claim-username" className="block text-xs font-medium text-slate-700">
+                Admin Username
+              </label>
+              <div className="relative mt-1.5">
+                <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  id="claim-username"
+                  type="text"
+                  required
+                  value={adminUsername}
+                  onChange={(e) => setAdminUsername(e.target.value)}
+                  placeholder="admin"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="claim-name" className="block text-xs font-medium text-slate-700">
+                Display Name
+              </label>
+              <input
+                id="claim-name"
+                type="text"
+                required
+                value={adminFullName}
+                onChange={(e) => setAdminFullName(e.target.value)}
+                placeholder="Workspace Admin"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="claim-email" className="block text-xs font-medium text-slate-700">
+              Admin Email
+            </label>
+            <div className="relative mt-1.5">
+              <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                id="claim-email"
+                type="email"
+                required
+                value={adminEmail}
+                onChange={(e) => setAdminEmail(e.target.value)}
+                placeholder="admin@company.com"
+                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="claim-password" className="block text-xs font-medium text-slate-700">
               Password
             </label>
-            <Link
-              to="/forgot-password"
-              className="text-xs font-medium text-blue-700 hover:underline"
+            <div className="relative mt-1.5">
+              <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                id="claim-password"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={4}
+                value={adminPassword}
+                onChange={(e) => setAdminPassword(e.target.value)}
+                placeholder="Choose admin password"
+                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="claim-confirm" className="block text-xs font-medium text-slate-700">
+              Confirm Password
+            </label>
+            <div className="relative mt-1.5">
+              <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                id="claim-confirm"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={4}
+                value={adminConfirmPassword}
+                onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                placeholder="Repeat admin password"
+                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={isClaimingAdmin}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+          >
+            <span>{isClaimingAdmin ? 'Creating Admin...' : 'Create Admin & Sign In'}</span>
+            <ArrowRight className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowAdminSetup(false)}
+            className="w-full text-center text-xs font-medium text-slate-600 hover:text-slate-900"
+          >
+            Back to Sign In
+          </button>
+        </form>
+      ) : (
+        <>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {error && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+              >
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="login-identifier" className="block text-xs font-medium text-slate-700">
+                Username or Email
+              </label>
+              <div className="relative mt-1.5">
+                <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  id="login-identifier"
+                  type="text"
+                  autoComplete="username"
+                  required
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="admin or you@company.com"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <label htmlFor="login-password" className="block text-xs font-medium text-slate-700">
+                  Password
+                </label>
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-medium text-blue-700 hover:underline"
+                >
+                  Forgot Password?
+                </Link>
+              </div>
+              <div className="relative mt-1.5">
+                <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  id="login-password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
             >
-              Forgot Password?
+              <span>{isSubmitting ? 'Signing in...' : 'Sign In'}</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </form>
+
+          <div className="mt-5 border-t border-slate-200 pt-4 text-center text-xs text-slate-600">
+            New to TestWeave AI?{' '}
+            <Link
+              to={
+                inviteParam
+                  ? `/signup?invite=${encodeURIComponent(inviteParam)}&email=${encodeURIComponent(identifier)}`
+                  : '/signup'
+              }
+              className="font-semibold text-blue-700 hover:underline"
+            >
+              Create an account
             </Link>
           </div>
-          <div className="relative mt-1.5">
-            <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              id="login-password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password"
-              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-            />
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-        >
-          <span>{isSubmitting ? 'Signing in...' : 'Sign In'}</span>
-          <ArrowRight className="h-4 w-4" />
-        </button>
-      </form>
-
-      <div className="mt-5 border-t border-slate-200 pt-4 text-center text-xs text-slate-600">
-        New to TestWeave AI?{' '}
-        <Link
-          to={
-            inviteParam
-              ? `/signup?invite=${encodeURIComponent(inviteParam)}&email=${encodeURIComponent(email)}`
-              : '/signup'
-          }
-          className="font-semibold text-blue-700 hover:underline"
-        >
-          Create an account
-        </Link>
-      </div>
+        </>
+      )}
     </AuthShell>
   );
 }

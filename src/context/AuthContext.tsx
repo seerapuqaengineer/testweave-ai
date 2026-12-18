@@ -9,6 +9,7 @@ import {
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   getActiveSessionUser,
+  isLocalWorkspaceSessionActive,
   signOutAccount,
 } from '../services/workspaceBackend';
 import type { UserProfile } from '../types/auth';
@@ -46,8 +47,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (isSupabaseConfigured && supabase) {
       const {
         data: { subscription },
-      } = supabase.auth.onAuthStateChange((_event, session) => {
+      } = supabase.auth.onAuthStateChange((event, session) => {
         if (!session?.user) {
+          // Let refreshUser() resolve both Supabase and server-side admin sessions on startup,
+          // and never clear an active server-side admin session when Supabase has no session.
+          if (event === 'INITIAL_SESSION' || isLocalWorkspaceSessionActive()) {
+            return;
+          }
           setUser(null);
           setIsAuthReady(true);
           return;
