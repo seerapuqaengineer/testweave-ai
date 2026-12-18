@@ -18,6 +18,7 @@ import {
   Layers,
   LayoutDashboard,
   Lock,
+  LogOut,
   Map as MapIcon,
   Pencil,
   Play,
@@ -25,11 +26,14 @@ import {
   Plus,
   Radio,
   Repeat,
+  Settings,
   Sparkles,
   Trash2,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
+import type { ProjectRole, UserProfile } from '../types/auth';
 import { isBugActive, type QAProject } from '../types/qa';
 import type { AutomationSubTab } from './AutomationStudioView';
 
@@ -53,8 +57,11 @@ export type WorkspaceView =
 
 interface SidebarProps {
   projects: QAProject[];
-  activeProject: QAProject;
+  activeProject: QAProject | null;
+  activeProjectRole?: ProjectRole | null;
+  userProfile?: UserProfile | null;
   activeView: WorkspaceView;
+  activeSettingsTab?: 'profile' | 'team' | null;
   activeDiscoveryTab?: DiscoveryNavTab;
   activeAutomationTab: AutomationSubTab;
   onSelectProject: (projectId: string) => void;
@@ -64,6 +71,8 @@ interface SidebarProps {
   onSelectView: (view: WorkspaceView) => void;
   onSelectDiscoveryTab?: (tab: DiscoveryNavTab) => void;
   onSelectAutomationTab: (tab: AutomationSubTab) => void;
+  onSelectSettings?: (tab: 'profile' | 'team') => void;
+  onLogout?: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -71,7 +80,10 @@ interface SidebarProps {
 export function Sidebar({
   projects,
   activeProject,
+  activeProjectRole = 'admin',
+  userProfile = null,
   activeView,
+  activeSettingsTab = null,
   activeDiscoveryTab = 'map',
   activeAutomationTab,
   onSelectProject,
@@ -81,6 +93,8 @@ export function Sidebar({
   onSelectView,
   onSelectDiscoveryTab,
   onSelectAutomationTab,
+  onSelectSettings,
+  onLogout,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -88,8 +102,12 @@ export function Sidebar({
   const [discoveryNavExpanded, setDiscoveryNavExpanded] = useState(true);
   const [qaWorkspaceNavExpanded, setQaWorkspaceNavExpanded] = useState(true);
   const [automationNavExpanded, setAutomationNavExpanded] = useState(true);
+  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null);
 
-  const discoveredPages = activeProject.appDiscovery?.pages ?? [];
+  const isAdmin = activeProjectRole === 'admin';
+  const isViewer = activeProjectRole === 'viewer';
+
+  const discoveredPages = activeProject?.appDiscovery?.pages ?? [];
   const discoveredRoutesCount = discoveredPages.length;
   const totalLocatorsCount = discoveredPages.reduce((sum, p) => sum + p.locators.length, 0);
   const approvedLocatorsCount = discoveredPages.reduce(
@@ -100,16 +118,16 @@ export function Sidebar({
       ).length,
     0,
   );
-  const pendingDiscoveryQuestions = (activeProject.appDiscovery?.questions ?? []).filter(
+  const pendingDiscoveryQuestions = (activeProject?.appDiscovery?.questions ?? []).filter(
     (q) => q.status === 'pending',
   ).length;
-  const totalCases = activeProject.suites.reduce((sum, s) => sum + s.testCases.length, 0);
+  const totalCases = activeProject?.suites.reduce((sum, s) => sum + s.testCases.length, 0) ?? 0;
   const totalRequirements =
-    activeProject.suites.reduce((sum, s) => sum + s.requirements.length, 0) +
-    (activeProject.customRequirements?.length ?? 0);
+    (activeProject?.suites.reduce((sum, s) => sum + s.requirements.length, 0) ?? 0) +
+    (activeProject?.customRequirements?.length ?? 0);
 
   // Latest test run summary for the active project
-  const latestRun = activeProject.testRuns[0];
+  const latestRun = activeProject?.testRuns[0];
   const latestRunStats = latestRun
     ? latestRun.entries.reduce(
         (acc, e) => {
@@ -125,14 +143,17 @@ export function Sidebar({
     : null;
   const latestRunTotal = latestRun?.entries.length ?? 0;
 
-  const openBugsCount = (activeProject.bugs ?? []).filter((b) => isBugActive(b.status)).length;
-  const sprintCount = new Set(
-    [
-      ...activeProject.testPlans.map((p) => p.sprintOrMilestone?.trim() || p.releaseTarget),
-      ...activeProject.testRuns.map((r) => r.sprintOrMilestone?.trim()).filter(Boolean),
-    ].filter(Boolean),
-  ).size;
-  const activeRunsCount = activeProject.testRuns.filter((r) => r.status === 'In Progress').length;
+  const openBugsCount = (activeProject?.bugs ?? []).filter((b) => isBugActive(b.status)).length;
+  const sprintCount = activeProject
+    ? new Set(
+        [
+          ...activeProject.testPlans.map((p) => p.sprintOrMilestone?.trim() || p.releaseTarget),
+          ...activeProject.testRuns.map((r) => r.sprintOrMilestone?.trim()).filter(Boolean),
+        ].filter(Boolean),
+      ).size
+    : 0;
+  const activeRunsCount =
+    activeProject?.testRuns.filter((r) => r.status === 'In Progress').length ?? 0;
 
   type NavEntry = {
     id: WorkspaceView;
@@ -151,7 +172,7 @@ export function Sidebar({
     {
       id: 'testdata',
       label: 'Test Data',
-      count: activeProject.testDataSets?.length ?? 0,
+      count: activeProject?.testDataSets?.length ?? 0,
       icon: Database,
     },
     {
@@ -163,13 +184,13 @@ export function Sidebar({
     {
       id: 'plans',
       label: 'Test Plans',
-      count: activeProject.testPlans.length,
+      count: activeProject?.testPlans.length ?? 0,
       icon: ClipboardList,
     },
     {
       id: 'cycles',
       label: 'Test Cycles',
-      count: activeProject.testRuns.length,
+      count: activeProject?.testRuns.length ?? 0,
       icon: Repeat,
     },
     {
@@ -191,18 +212,20 @@ export function Sidebar({
     },
   ];
 
-  const isExplorerActive = activeView === 'discovery' || activeView === 'requirements';
+  const isExplorerActive =
+    !activeSettingsTab && (activeView === 'discovery' || activeView === 'requirements');
   const isQaWorkspaceActive =
-    activeView === 'cases' ||
-    activeView === 'testdata' ||
-    activeView === 'sprints' ||
-    activeView === 'plans' ||
-    activeView === 'cycles' ||
-    activeView === 'runs' ||
-    activeView === 'traceability' ||
-    activeView === 'reports';
+    !activeSettingsTab &&
+    (activeView === 'cases' ||
+      activeView === 'testdata' ||
+      activeView === 'sprints' ||
+      activeView === 'plans' ||
+      activeView === 'cycles' ||
+      activeView === 'runs' ||
+      activeView === 'traceability' ||
+      activeView === 'reports');
 
-  const automationWs = activeProject.automationWorkspace;
+  const automationWs = activeProject?.automationWorkspace;
   const pendingHealsCount =
     automationWs?.healEvents.filter((h) => h.status === 'Pending').length ?? 0;
 
@@ -262,7 +285,7 @@ export function Sidebar({
           }}
           className="font-display text-[15px] font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
         >
-          Intelligent Testing
+          TestWeave AI
         </button>
         <button
           type="button"
@@ -283,7 +306,7 @@ export function Sidebar({
             onCloseMobile();
           }}
           className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
-            activeView === 'dashboard'
+            !activeSettingsTab && activeView === 'dashboard'
               ? 'bg-slate-100 text-slate-900'
               : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
           }`}
@@ -302,18 +325,20 @@ export function Sidebar({
       <div className="border-b border-slate-200 px-3.5 py-3">
         <div className="flex items-center justify-between px-1 pb-1.5">
           <span className="text-[11px] font-medium text-slate-500">Project</span>
-          <button
-            type="button"
-            onClick={() => {
-              onOpenEditProject();
-              onCloseMobile();
-            }}
-            aria-label="Edit current project"
-            className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-900"
-          >
-            <Pencil className="h-3 w-3" />
-            <span>Edit</span>
-          </button>
+          {activeProject && isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenEditProject();
+                onCloseMobile();
+              }}
+              aria-label="Edit current project"
+              className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-900"
+            >
+              <Pencil className="h-3 w-3" />
+              <span>Edit</span>
+            </button>
+          )}
         </div>
 
         <div className="relative">
@@ -323,23 +348,36 @@ export function Sidebar({
             className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-left transition-colors hover:border-slate-300 hover:bg-slate-100/70"
           >
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <FolderKanban className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                <span className="truncate text-sm font-semibold text-slate-900">
-                  {activeProject.name}
-                </span>
-              </div>
-              <div className="mt-0.5 pl-5 font-mono text-[11px] text-slate-500">
-                <span>{activeProject.key}</span>
-                <span aria-hidden="true"> · </span>
-                <span>{activeProject.releaseVersion}</span>
-                {activeProject.isDemo && (
-                  <>
+              {activeProject ? (
+                <>
+                  <div className="flex items-center gap-1.5">
+                    <FolderKanban className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                    <span className="truncate text-sm font-semibold text-slate-900">
+                      {activeProject.name}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 pl-5 font-mono text-[11px] text-slate-500">
+                    <span>{activeProject.key}</span>
                     <span aria-hidden="true"> · </span>
-                    <span className="font-sans font-medium text-blue-700">Demo</span>
-                  </>
-                )}
-              </div>
+                    <span>{activeProject.releaseVersion}</span>
+                    {activeProjectRole && (
+                      <>
+                        <span aria-hidden="true"> · </span>
+                        <span className="font-sans capitalize text-slate-600">
+                          {activeProjectRole}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <FolderKanban className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <span className="truncate text-sm font-medium text-slate-600">
+                    No Projects Yet
+                  </span>
+                </div>
+              )}
             </div>
             <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
           </button>
@@ -348,70 +386,86 @@ export function Sidebar({
             <>
               <div
                 className="fixed inset-0 z-20"
-                onClick={() => setProjectMenuOpen(false)}
+                onClick={() => {
+                  setProjectMenuOpen(false);
+                  setConfirmDeleteProjectId(null);
+                }}
                 aria-hidden="true"
               />
               <div className="absolute left-0 right-0 z-30 mt-1.5 rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
-                <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
-                  {projects.map((proj) => {
-                    const isCurrent = proj.id === activeProject.id;
-                    const projCases = proj.suites.reduce(
-                      (sum, s) => sum + s.testCases.length,
-                      0,
-                    );
-                    return (
-                      <div
-                        key={proj.id}
-                        className={`group flex items-center justify-between px-3 py-2 ${
-                          isCurrent ? 'bg-blue-50/50' : 'hover:bg-slate-50'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectProject(proj.id);
-                            setProjectMenuOpen(false);
-                            onCloseMobile();
-                          }}
-                          className="min-w-0 flex-1 text-left"
+                {projects.length === 0 ? (
+                  <div className="px-3 py-3 text-xs text-slate-500">
+                    Create your first project to unlock QA suites and runs.
+                  </div>
+                ) : (
+                  <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                    {projects.map((proj) => {
+                      const isCurrent = proj.id === activeProject?.id;
+                      const projCases = proj.suites.reduce(
+                        (sum, s) => sum + s.testCases.length,
+                        0,
+                      );
+                      return (
+                        <div
+                          key={proj.id}
+                          className={`group flex items-center justify-between px-3 py-2 ${
+                            isCurrent ? 'bg-blue-50/50' : 'hover:bg-slate-50'
+                          }`}
                         >
-                          <div className="truncate text-xs font-semibold text-slate-900">
-                            {proj.name}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                            {proj.key} · {proj.suites.length} suites · {projCases} cases
-                            {proj.isDemo && (
-                              <span className="font-sans font-medium text-blue-700"> · Demo</span>
-                            )}
-                          </div>
-                        </button>
-                        {proj.isDemo ? (
-                          <span
-                            title="Protected demo project cannot be deleted"
-                            aria-label="Protected demo project"
-                            className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center text-slate-400"
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectProject(proj.id);
+                              setProjectMenuOpen(false);
+                              setConfirmDeleteProjectId(null);
+                              onCloseMobile();
+                            }}
+                            className="min-w-0 flex-1 text-left"
                           >
-                            <Lock className="h-3.5 w-3.5" />
-                          </span>
-                        ) : (
-                          projects.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setProjectMenuOpen(false);
-                                onDeleteProject(proj.id);
-                              }}
-                              aria-label={`Delete project ${proj.name}`}
-                              className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 opacity-0 hover:bg-red-50 hover:text-red-700 group-hover:opacity-100"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                            <div className="truncate text-xs font-semibold text-slate-900">
+                              {proj.name}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                              {proj.key} · {proj.suites.length} suites · {projCases} cases
+                            </div>
+                          </button>
+                          {isAdmin &&
+                            (confirmDeleteProjectId === proj.id ? (
+                              <div className="ml-1 flex items-center gap-1 text-[11px] shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setProjectMenuOpen(false);
+                                    setConfirmDeleteProjectId(null);
+                                    onDeleteProject(proj.id);
+                                  }}
+                                  className="font-semibold text-red-700 hover:underline"
+                                >
+                                  Delete
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteProjectId(null)}
+                                  className="text-slate-500 hover:underline"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteProjectId(proj.id)}
+                                aria-label={`Delete project ${proj.name}`}
+                                className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 opacity-0 hover:bg-red-50 hover:text-red-700 group-hover:opacity-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
                 <div className="border-t border-slate-200 p-1.5">
                   <button
                     type="button"
@@ -433,22 +487,28 @@ export function Sidebar({
       </div>
 
       {/* Primary Action: AI Test Generator */}
-      <div className="px-3.5 pt-3.5 pb-2.5">
-        <button
-          type="button"
-          onClick={() => {
-            onSelectView('generator');
-            onCloseMobile();
-          }}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 whitespace-nowrap shrink-0"
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          <span>Generate Test Cases</span>
-        </button>
-      </div>
+      {activeProject && (
+        <div className="px-3.5 pt-3.5 pb-2.5">
+          <button
+            type="button"
+            disabled={isViewer}
+            title={isViewer ? 'Viewers have read-only access' : 'Generate Test Cases'}
+            onClick={() => {
+              onSelectView('generator');
+              onCloseMobile();
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            <span>Generate Test Cases</span>
+          </button>
+        </div>
+      )}
 
       {/* Scrollable Lifecycle Navigation */}
       <div className="flex-1 overflow-y-auto">
+        {activeProject && (
+          <>
         {/* 1. Explore System (Guided Live Explore, App Map & Flows, Locators, Requirements) */}
         <nav aria-label="Explore System" className="border-t border-slate-200 px-3 py-2.5">
           <button
@@ -523,14 +583,14 @@ export function Sidebar({
                     className={`h-3.5 w-3.5 shrink-0 ${
                       activeView === 'discovery' && activeDiscoveryTab === 'repo'
                         ? 'text-blue-700'
-                        : activeProject.appDiscovery?.repoIntelligence
+                        : activeProject?.appDiscovery?.repoIntelligence
                           ? 'text-emerald-700'
                           : 'text-slate-400'
                     }`}
                   />
                   <span className="truncate">Connect Git Repo</span>
                 </span>
-                {activeProject.appDiscovery?.repoIntelligence && (
+                {activeProject?.appDiscovery?.repoIntelligence && (
                   <span className="font-mono text-[11px] font-medium text-emerald-700 shrink-0 tabular-nums">
                     {activeProject.appDiscovery.repoIntelligence.scannedFilesCount}f
                   </span>
@@ -832,11 +892,56 @@ export function Sidebar({
             </div>
           )}
         </nav>
+          </>
+        )}
+
+        {/* Settings Navigation */}
+        <nav aria-label="Settings" className="border-t border-slate-200 px-3 py-2.5 space-y-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              onSelectSettings?.('profile');
+              onCloseMobile();
+            }}
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              activeSettingsTab === 'profile'
+                ? 'bg-slate-100 text-slate-900 font-semibold'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <Settings
+              className={`h-3.5 w-3.5 shrink-0 ${
+                activeSettingsTab === 'profile' ? 'text-blue-700' : 'text-slate-400'
+              }`}
+            />
+            <span>Settings (Profile)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onSelectSettings?.('team');
+              onCloseMobile();
+            }}
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              activeSettingsTab === 'team'
+                ? 'bg-slate-100 text-slate-900 font-semibold'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <Users
+              className={`h-3.5 w-3.5 shrink-0 ${
+                activeSettingsTab === 'team' ? 'text-blue-700' : 'text-slate-400'
+              }`}
+            />
+            <span>Team &amp; Invitations</span>
+          </button>
+        </nav>
       </div>
 
       {/* Latest Run Progress Footer */}
       {latestRun && latestRunStats && (
-        <div className="border-t border-slate-200 bg-slate-50/70 px-5 py-3.5">
+        <div className="border-t border-slate-200 bg-slate-50/70 px-5 py-3">
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="truncate font-medium text-slate-600" title={latestRun.name}>
               Latest Run · {latestRun.id}
@@ -886,6 +991,32 @@ export function Sidebar({
               <span className="text-slate-500">Not Run</span>
               <span className="font-mono text-slate-700">{latestRunStats.notRun}</span>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* User Account & Logout Footer */}
+      {userProfile && (
+        <div className="border-t border-slate-200 bg-white px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs font-semibold text-slate-900">
+                {userProfile.fullName}
+              </div>
+              <div className="truncate text-[11px] text-slate-500">{userProfile.email}</div>
+            </div>
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Sign out"
+                aria-label="Sign out"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 hover:text-red-700 shrink-0 whitespace-nowrap"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Log out</span>
+              </button>
+            )}
           </div>
         </div>
       )}

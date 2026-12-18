@@ -7,6 +7,7 @@ import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { registerLocalWorkspaceRoutes } from './server/localWorkspaceStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -630,7 +631,10 @@ function extractReadableTextFromLegacyDoc(buffer: Buffer): string {
 
 async function createApp() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '5mb' }));
+
+  registerLocalWorkspaceRoutes(app);
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok' });

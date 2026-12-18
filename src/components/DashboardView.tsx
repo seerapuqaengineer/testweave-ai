@@ -18,6 +18,7 @@ import type {
   TestRunEntry,
 } from '../types/qa';
 import { ALL_CATEGORIES, CATEGORY_META, isBugActive } from '../types/qa';
+import { EmptyWorkspaceView } from './AccessDeniedView';
 import { AiTestingDashboardSection } from './AiTestingDashboardSection';
 import { AutomationDashboardSection } from './AutomationDashboardSection';
 import type { AutomationSubTab } from './AutomationStudioView';
@@ -287,6 +288,14 @@ export function DashboardView({
     return sorted.filter((ev) => ev.projectId === activityProjectFilter).slice(0, 14);
   }, [activities, activityProjectFilter]);
 
+  const activeProject = projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
+
+  if (!activeProject) {
+    return <EmptyWorkspaceView onOpenCreateProject={onOpenCreateProject} />;
+  }
+
+  const dashboardHeading = `${activeProject.name} Dashboard`;
+
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
@@ -294,10 +303,11 @@ export function DashboardView({
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-              QA &amp; Management Dashboard
+              {dashboardHeading}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Executive views for QA Management, AI Testing, and Automation Studio across all open projects and environments.
+              Executive views for QA Management, AI Testing, and Automation Studio for{' '}
+              <span className="font-medium text-slate-800">{activeProject.name}</span>.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">

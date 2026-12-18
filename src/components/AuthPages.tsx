@@ -1,0 +1,614 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { AlertCircle, ArrowRight, CheckCircle2, KeyRound, Lock, Mail, User } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  completePasswordReset,
+  requestPasswordReset,
+  signInAccount,
+  signUpAccount,
+} from '../services/workspaceBackend';
+
+function AuthShell({
+  title,
+  subtitle,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-center px-4 py-12 sm:px-6 lg:px-8">
+      <div className="mx-auto w-full max-w-md">
+        <div className="text-center">
+          <div className="font-display text-xl font-bold tracking-tight text-slate-900">
+            TestWeave AI
+          </div>
+          <h1 className="mt-4 font-display text-2xl font-bold tracking-tight text-slate-900">
+            {title}
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-600">{subtitle}</p>
+        </div>
+
+        <div className="mt-7 rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
+          {!isSupabaseConfigured && (
+            <div className="mb-5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+              Running in local workspace preview mode. Set{' '}
+              <code className="font-mono text-slate-800">VITE_SUPABASE_URL</code> and{' '}
+              <code className="font-mono text-slate-800">VITE_SUPABASE_PUBLISHABLE_KEY</code> to
+              connect your live Supabase project.
+            </div>
+          )}
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function getSafeRedirectTarget(raw: string | null | undefined, fallback: string): string {
+  if (!raw || typeof raw !== 'string') return fallback;
+  if (!raw.startsWith('/') || raw.startsWith('//')) return fallback;
+  if (raw.startsWith('/login') || raw.startsWith('/signup')) return fallback;
+  return raw;
+}
+
+export function LoginPage() {
+  const { setUser } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+
+  const [email, setEmail] = useState(() => searchParams.get('email') ?? '');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    document.title = 'Log In | TestWeave AI';
+  }, []);
+
+  const redirectState = (location.state as { from?: string } | null)?.from;
+  const inviteParam = searchParams.get('invite');
+  const redirectTarget = getSafeRedirectTarget(
+    inviteParam ? `/invite/${inviteParam}?auto=1` : searchParams.get('redirect') || redirectState,
+    '/dashboard',
+  );
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      setError('Enter your email address and password.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const profile = await signInAccount({ email: cleanEmail, password });
+      setUser(profile);
+      navigate(redirectTarget, { replace: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to sign in.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <AuthShell
+      title="Sign in to your workspace"
+      subtitle="Access your QA projects, test suites, and team runs."
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+          >
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div>
+          <label htmlFor="login-email" className="block text-xs font-medium text-slate-700">
+            Email address
+          </label>
+          <div className="relative mt-1.5">
+            <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              id="login-email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@company.com"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            />
+          </div>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between">
+            <label htmlFor="login-password" className="block text-xs font-medium text-slate-700">
+              Password
+            </label>
+            <Link
+              to="/forgot-password"
+              className="text-xs font-medium text-blue-700 hover:underline"
+            >
+              Forgot Password?
+            </Link>
+          </div>
+          <div className="relative mt-1.5">
+            <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              id="login-password"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            />
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+        >
+          <span>{isSubmitting ? 'Signing in...' : 'Sign In'}</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </form>
+
+      <div className="mt-5 border-t border-slate-200 pt-4 text-center text-xs text-slate-600">
+        New to TestWeave AI?{' '}
+        <Link
+          to={
+            inviteParam
+              ? `/signup?invite=${encodeURIComponent(inviteParam)}&email=${encodeURIComponent(email)}`
+              : '/signup'
+          }
+          className="font-semibold text-blue-700 hover:underline"
+        >
+          Create an account
+        </Link>
+      </div>
+    </AuthShell>
+  );
+}
+
+export function SignupPage() {
+  const { setUser } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const inviteToken = searchParams.get('invite');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState(() => searchParams.get('email') ?? '');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [confirmationNotice, setConfirmationNotice] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    document.title = 'Sign Up | TestWeave AI';
+  }, []);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setConfirmationNotice(null);
+
+    const cleanName = fullName.trim();
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanName) {
+      setError('Full name is required.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const result = await signUpAccount({
+        fullName: cleanName,
+        email: cleanEmail,
+        password,
+      });
+
+      if (result.needsEmailConfirmation) {
+        setConfirmationNotice(
+          `We sent a confirmation link to ${cleanEmail}. Verify your email to sign in.`,
+        );
+        return;
+      }
+
+      if (result.user) {
+        setUser(result.user);
+        if (inviteToken) {
+          navigate(`/invite/${inviteToken}?auto=1`, { replace: true });
+        } else {
+          navigate('/dashboard', { replace: true });
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create account.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <AuthShell
+      title="Create your TestWeave AI account"
+      subtitle="Start with a clean workspace isolated to your team."
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+          >
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {confirmationNotice && (
+          <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{confirmationNotice}</span>
+          </div>
+        )}
+
+        <div>
+          <label htmlFor="signup-name" className="block text-xs font-medium text-slate-700">
+            Full Name
+          </label>
+          <div className="relative mt-1.5">
+            <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              id="signup-name"
+              type="text"
+              autoComplete="name"
+              required
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="Alex Rivera"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="signup-email" className="block text-xs font-medium text-slate-700">
+            Email address
+          </label>
+          <div className="relative mt-1.5">
+            <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              id="signup-email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@company.com"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="signup-password" className="block text-xs font-medium text-slate-700">
+            Password (min 8 characters)
+          </label>
+          <div className="relative mt-1.5">
+            <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              id="signup-password"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="At least 8 characters"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="signup-confirm" className="block text-xs font-medium text-slate-700">
+            Confirm Password
+          </label>
+          <div className="relative mt-1.5">
+            <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              id="signup-confirm"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={8}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Repeat your password"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            />
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+        >
+          <span>{isSubmitting ? 'Creating account...' : 'Create Account'}</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </form>
+
+      <div className="mt-5 border-t border-slate-200 pt-4 text-center text-xs text-slate-600">
+        Already have an account?{' '}
+        <Link
+          to={inviteToken ? `/login?invite=${encodeURIComponent(inviteToken)}` : '/login'}
+          className="font-semibold text-blue-700 hover:underline"
+        >
+          Sign in
+        </Link>
+      </div>
+    </AuthShell>
+  );
+}
+
+export function ForgotPasswordPage() {
+  const navigate = useNavigate();
+  const [email, setEmail] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [sentMessage, setSentMessage] = useState<string | null>(null);
+  const [previewResetPath, setPreviewResetPath] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    document.title = 'Forgot Password | TestWeave AI';
+  }, []);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSentMessage(null);
+    setPreviewResetPath(null);
+
+    if (!email.trim()) {
+      setError('Enter the email address for your account.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await requestPasswordReset(email);
+      setSentMessage(
+        `If an account exists for ${email.trim().toLowerCase()}, a password reset link has been sent.`,
+      );
+      if (res.previewResetPath) {
+        setPreviewResetPath(res.previewResetPath);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to request password reset.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <AuthShell
+      title="Reset your password"
+      subtitle="Enter your email address and we will send you a recovery link."
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+          >
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {sentMessage && (
+          <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
+            <div className="flex items-start gap-2">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{sentMessage}</span>
+            </div>
+            {previewResetPath && (
+              <button
+                type="button"
+                onClick={() => navigate(previewResetPath)}
+                className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline"
+              >
+                <span>Open Reset Link (Preview Mode)</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        )}
+
+        <div>
+          <label htmlFor="forgot-email" className="block text-xs font-medium text-slate-700">
+            Email address
+          </label>
+          <div className="relative mt-1.5">
+            <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              id="forgot-email"
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@company.com"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            />
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+        >
+          <span>{isSubmitting ? 'Sending...' : 'Send Reset Link'}</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </form>
+
+      <div className="mt-5 border-t border-slate-200 pt-4 text-center text-xs text-slate-600">
+        Remembered your password?{' '}
+        <Link to="/login" className="font-semibold text-blue-700 hover:underline">
+          Back to Sign In
+        </Link>
+      </div>
+    </AuthShell>
+  );
+}
+
+export function ResetPasswordPage() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const previewToken = searchParams.get('token') ?? undefined;
+
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    document.title = 'Set New Password | TestWeave AI';
+  }, []);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (newPassword.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await completePasswordReset({ newPassword, previewToken });
+      setSuccess(true);
+      setTimeout(() => {
+        navigate(user ? '/dashboard' : '/login', { replace: true });
+      }, 1200);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update password.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <AuthShell
+      title="Set a new password"
+      subtitle="Choose a strong password of at least 8 characters."
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+          >
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {success && (
+          <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>Password updated successfully. Redirecting...</span>
+          </div>
+        )}
+
+        <div>
+          <label htmlFor="reset-password" className="block text-xs font-medium text-slate-700">
+            New Password (min 8 characters)
+          </label>
+          <div className="relative mt-1.5">
+            <KeyRound className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              id="reset-password"
+              type="password"
+              required
+              minLength={8}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="At least 8 characters"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="reset-confirm" className="block text-xs font-medium text-slate-700">
+            Confirm New Password
+          </label>
+          <div className="relative mt-1.5">
+            <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              id="reset-confirm"
+              type="password"
+              required
+              minLength={8}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Repeat your new password"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            />
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={isSubmitting || success}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+        >
+          <span>{isSubmitting ? 'Updating...' : 'Update Password'}</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </form>
+    </AuthShell>
+  );
+}

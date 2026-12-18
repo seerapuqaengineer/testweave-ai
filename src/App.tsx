@@ -1,6 +1,21 @@
-import { useEffect, useState } from 'react';
-import { ChevronDown, Download, Menu } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom';
+import { ChevronDown, Download, Loader2, Menu } from 'lucide-react';
+import { AccessDeniedView, EmptyWorkspaceView } from './components/AccessDeniedView';
 import { AppDiscoveryView } from './components/AppDiscoveryView';
+import {
+  ForgotPasswordPage,
+  LoginPage,
+  ResetPasswordPage,
+  SignupPage,
+} from './components/AuthPages';
 import {
   AUTOMATION_TAB_LABELS,
   AutomationStudioView,
@@ -13,12 +28,14 @@ import type {
   SaveExplorationPackagePayload,
 } from './components/ExplorationView';
 import { GeneratorView, type GeneratorModeTab } from './components/GeneratorView';
+import { InviteAcceptPage } from './components/InviteAcceptPage';
 import { ProjectModal, type ProjectSavePayload } from './components/ProjectModal';
 import { ReportsView } from './components/ReportsView';
 import {
   RequirementsView,
   type GenerateFromRequirementPayload,
 } from './components/RequirementsView';
+import { SettingsView } from './components/SettingsView';
 import { Sidebar, type DiscoveryNavTab, type WorkspaceView } from './components/Sidebar';
 import { SprintPlanningView } from './components/SprintPlanningView';
 import { TestCyclesView } from './components/TestCyclesView';
@@ -27,13 +44,16 @@ import { TestMatrixView } from './components/TestMatrixView';
 import { TestPlansView } from './components/TestPlansView';
 import { TestRunsView } from './components/TestRunsView';
 import { TraceabilityView } from './components/TraceabilityView';
-import {
-  DEMO_ECOMMERCE_ACTIVITIES,
-  DEMO_ECOMMERCE_PROJECT_ID,
-  createDemoEcommerceProject,
-} from './data/demoEcommerceProject';
-import { INITIAL_SAMPLE_PROJECT } from './data/presets';
+import { useAuth } from './context/AuthContext';
 import { expandCategoryTests, generateTestSuite } from './services/qaAgentApi';
+import {
+  createProjectInStore,
+  deleteProjectInStore,
+  fetchAccessibleProjects,
+  persistProjectInStore,
+  verifyProjectAccess,
+} from './services/workspaceBackend';
+import type { ProjectWithRole, UserProfile } from './types/auth';
 import {
   formatExecutionSource,
   inferModuleName,
@@ -76,42 +96,39 @@ import {
   triggerFileDownload,
 } from './utils/exportSuite';
 
-const STORAGE_KEY = 'intelligent_testing_projects_v2';
-const ACTIVITY_STORAGE_KEY = 'intelligent_testing_activity_v1';
+const VIEW_TO_SLUG: Record<WorkspaceView, string> = {
+  dashboard: 'dashboard',
+  discovery: 'explore',
+  requirements: 'requirements',
+  generator: 'generator',
+  cases: 'test-cases',
+  testdata: 'test-data',
+  sprints: 'sprints',
+  plans: 'test-plans',
+  cycles: 'test-cycles',
+  runs: 'test-runs',
+  traceability: 'rtm',
+  reports: 'reports',
+  bugs: 'bugs',
+  automation: 'automation',
+};
 
-const INITIAL_ACTIVITIES: ActivityEvent[] = [
-  ...DEMO_ECOMMERCE_ACTIVITIES,
-  {
-    id: 'act-init-1',
-    projectId: INITIAL_SAMPLE_PROJECT.id,
-    projectKey: INITIAL_SAMPLE_PROJECT.key,
-    projectName: INITIAL_SAMPLE_PROJECT.name,
-    type: 'run',
-    title: 'Test run TR-001 logged failure DEF-412',
-    detail: 'TC-006 failed on Staging build 2.4.0-rc3 (5/8 cases executed, 4 Pass, 1 Fail).',
-    timestamp: INITIAL_SAMPLE_PROJECT.testRuns[0]?.updatedAt ?? INITIAL_SAMPLE_PROJECT.updatedAt,
-  },
-  {
-    id: 'act-init-2',
-    projectId: INITIAL_SAMPLE_PROJECT.id,
-    projectKey: INITIAL_SAMPLE_PROJECT.key,
-    projectName: INITIAL_SAMPLE_PROJECT.name,
-    type: 'plan',
-    title: `Test plan ${INITIAL_SAMPLE_PROJECT.testPlans[0]?.id ?? 'TP-001'} active`,
-    detail: `${INITIAL_SAMPLE_PROJECT.testPlans[0]?.name ?? 'Release Regression Plan'} (${INITIAL_SAMPLE_PROJECT.testPlans[0]?.testCaseRefs.length ?? 0} linked cases).`,
-    timestamp: INITIAL_SAMPLE_PROJECT.testPlans[0]?.updatedAt ?? INITIAL_SAMPLE_PROJECT.updatedAt,
-  },
-  {
-    id: 'act-init-3',
-    projectId: INITIAL_SAMPLE_PROJECT.id,
-    projectKey: INITIAL_SAMPLE_PROJECT.key,
-    projectName: INITIAL_SAMPLE_PROJECT.name,
-    type: 'suite',
-    title: `Feature suite "${INITIAL_SAMPLE_PROJECT.suites[0]?.suiteTitle ?? 'Authentication'}" created`,
-    detail: `${INITIAL_SAMPLE_PROJECT.suites[0]?.testCases.length ?? 0} test cases covering ${INITIAL_SAMPLE_PROJECT.suites[0]?.requirements.length ?? 0} requirements.`,
-    timestamp: INITIAL_SAMPLE_PROJECT.suites[0]?.createdAt ?? INITIAL_SAMPLE_PROJECT.createdAt,
-  },
-];
+const SLUG_TO_VIEW: Record<string, WorkspaceView> = {
+  dashboard: 'dashboard',
+  explore: 'discovery',
+  requirements: 'requirements',
+  generator: 'generator',
+  'test-cases': 'cases',
+  'test-data': 'testdata',
+  sprints: 'sprints',
+  'test-plans': 'plans',
+  'test-cycles': 'cycles',
+  'test-runs': 'runs',
+  rtm: 'traceability',
+  reports: 'reports',
+  bugs: 'bugs',
+  automation: 'automation',
+};
 
 function normalizeLegacyBugStatus(status: string): BugStatus {
   if (status === 'Ready for Retest') return 'Ready for Testing';
@@ -129,7 +146,7 @@ function normalizeLegacyBugStatus(status: string): BugStatus {
   return 'Open';
 }
 
-function hydrateProjectAutomation(project: QAProject, isSample = false): QAProject {
+function hydrateProjectAutomation(project: QAProject): QAProject {
   const normalizedBugs = project.bugs?.map((bug) => ({
     ...bug,
     status: normalizeLegacyBugStatus(bug.status),
@@ -144,10 +161,8 @@ function hydrateProjectAutomation(project: QAProject, isSample = false): QAProje
       ...normalizedSuites.map((s) => s.moduleName as string),
     ]),
   );
-  const isProtectedDemo = Boolean(project.isDemo || project.id === DEMO_ECOMMERCE_PROJECT_ID);
   const normalizedProject: QAProject = {
     ...project,
-    ...(isProtectedDemo ? { isDemo: true } : {}),
     suites: normalizedSuites,
     moduleFolders: mergedFolders,
     ...(normalizedBugs ? { bugs: normalizedBugs } : {}),
@@ -156,13 +171,8 @@ function hydrateProjectAutomation(project: QAProject, isSample = false): QAProje
   if (!normalizedProject.automationWorkspace) {
     return {
       ...normalizedProject,
-      automationWorkspace: createInitialAutomationWorkspace(normalizedProject, isSample),
+      automationWorkspace: createInitialAutomationWorkspace(normalizedProject, false),
     };
-  }
-
-  // Keep the SauceDemo demo project's preconfigured QA / Dev / Live environments intact
-  if (normalizedProject.id === DEMO_ECOMMERCE_PROJECT_ID) {
-    return normalizedProject;
   }
 
   const ws = normalizedProject.automationWorkspace;
@@ -181,70 +191,236 @@ function hydrateProjectAutomation(project: QAProject, isSample = false): QAProje
   return normalizedProject;
 }
 
-function buildFreshDemoProject(): QAProject {
-  return hydrateProjectAutomation(createDemoEcommerceProject(), true);
-}
-
-function loadInitialProjects(): QAProject[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return [
-        buildFreshDemoProject(),
-        hydrateProjectAutomation(INITIAL_SAMPLE_PROJECT, true),
-      ];
-    }
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      const hydrated = (parsed as QAProject[]).map((p) =>
-        hydrateProjectAutomation(
-          p,
-          p.id === INITIAL_SAMPLE_PROJECT.id || p.id === DEMO_ECOMMERCE_PROJECT_ID,
-        ),
-      );
-      const hasDemoProject = hydrated.some(
-        (p) => p.id === DEMO_ECOMMERCE_PROJECT_ID || p.isDemo,
-      );
-      return hasDemoProject ? hydrated : [buildFreshDemoProject(), ...hydrated];
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  return [
-    buildFreshDemoProject(),
-    hydrateProjectAutomation(INITIAL_SAMPLE_PROJECT, true),
-  ];
-}
-
-function loadInitialActivities(): ActivityEvent[] {
-  try {
-    const raw = localStorage.getItem(ACTIVITY_STORAGE_KEY);
-    if (!raw) return INITIAL_ACTIVITIES;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      const existing = parsed as ActivityEvent[];
-      const hasDemoActivity = existing.some((a) => a.projectId === DEMO_ECOMMERCE_PROJECT_ID);
-      return hasDemoActivity ? existing : [...DEMO_ECOMMERCE_ACTIVITIES, ...existing].slice(0, 60);
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  return INITIAL_ACTIVITIES;
+function FullScreenLoading({ label }: { label: string }) {
+  return (
+    <div className="flex h-screen w-screen items-center justify-center bg-slate-50">
+      <div className="flex items-center gap-2.5 text-sm font-medium text-slate-600">
+        <Loader2 className="h-4 w-4 animate-spin text-blue-700" />
+        <span>{label}</span>
+      </div>
+    </div>
+  );
 }
 
 export default function App() {
-  const [projects, setProjects] = useState<QAProject[]>(loadInitialProjects);
-  const [activities, setActivities] = useState<ActivityEvent[]>(loadInitialActivities);
-  const [activeProjectId, setActiveProjectId] = useState<string>(
-    () => loadInitialProjects()[0].id,
+  const { user, isAuthReady, signOut } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const [projectsWithRoles, setProjectsWithRoles] = useState<ProjectWithRole[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
+
+  const loadUserProjects = useCallback(async (uid: string) => {
+    setProjectsLoaded(false);
+    try {
+      const items = await fetchAccessibleProjects(uid);
+      setProjectsWithRoles(
+        items.map((item) => ({
+          ...item,
+          project: hydrateProjectAutomation(item.project),
+        })),
+      );
+    } catch (err) {
+      console.error('Failed to load workspace projects:', err);
+      setProjectsWithRoles([]);
+    } finally {
+      setProjectsLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthReady) return;
+    if (!user) {
+      setProjectsWithRoles([]);
+      setProjectsLoaded(true);
+      return;
+    }
+    void loadUserProjects(user.id);
+  }, [isAuthReady, user?.id, loadUserProjects]);
+
+  if (!isAuthReady) {
+    return <FullScreenLoading label="Checking session..." />;
+  }
+
+  const firstProjectPath = projectsWithRoles[0]
+    ? `/projects/${projectsWithRoles[0].project.id}/dashboard`
+    : '/dashboard';
+
+  return (
+    <Routes>
+      <Route
+        path="/login"
+        element={
+          user ? (
+            projectsLoaded ? (
+              <Navigate to={firstProjectPath} replace />
+            ) : (
+              <FullScreenLoading label="Loading workspace..." />
+            )
+          ) : (
+            <LoginPage />
+          )
+        }
+      />
+      <Route
+        path="/signup"
+        element={
+          user ? (
+            projectsLoaded ? (
+              <Navigate to={firstProjectPath} replace />
+            ) : (
+              <FullScreenLoading label="Loading workspace..." />
+            )
+          ) : (
+            <SignupPage />
+          )
+        }
+      />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route
+        path="/invite/:token"
+        element={
+          <InviteAcceptPage
+            onInvitationAccepted={async () => {
+              if (user) {
+                await loadUserProjects(user.id);
+              }
+            }}
+          />
+        }
+      />
+      <Route
+        path="/*"
+        element={
+          !user ? (
+            <Navigate
+              to={`/login?redirect=${encodeURIComponent(location.pathname + location.search)}`}
+              state={{ from: location.pathname + location.search }}
+              replace
+            />
+          ) : !projectsLoaded ? (
+            <FullScreenLoading label="Loading your TestWeave AI workspace..." />
+          ) : (
+            <WorkspaceShell
+              user={user}
+              projectsWithRoles={projectsWithRoles}
+              setProjectsWithRoles={setProjectsWithRoles}
+              onLogout={async () => {
+                await signOut();
+                setProjectsWithRoles([]);
+                navigate('/login', { replace: true });
+              }}
+            />
+          )
+        }
+      />
+    </Routes>
   );
+}
+
+function WorkspaceShell({
+  user,
+  projectsWithRoles,
+  setProjectsWithRoles,
+  onLogout,
+}: {
+  user: UserProfile;
+  projectsWithRoles: ProjectWithRole[];
+  setProjectsWithRoles: React.Dispatch<React.SetStateAction<ProjectWithRole[]>>;
+  onLogout: () => Promise<void>;
+}) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const projects = projectsWithRoles.map((item) => item.project);
+
+  // Parse current URL route (/dashboard, /settings, /settings/team, /projects/:projectId/:moduleSlug)
+  const pathname = location.pathname;
+  const activeSettingsTab: 'profile' | 'team' | null =
+    pathname === '/settings/team'
+      ? 'team'
+      : pathname === '/settings'
+        ? 'profile'
+        : null;
+
+  const projectRouteMatch = pathname.match(/^\/projects\/([^/]+)(?:\/([^/]+))?\/?$/);
+  const routeProjectId = projectRouteMatch ? decodeURIComponent(projectRouteMatch[1]) : null;
+  const routeModuleSlug = projectRouteMatch?.[2] ?? 'dashboard';
+  const activeView: WorkspaceView =
+    activeSettingsTab !== null
+      ? 'dashboard'
+      : SLUG_TO_VIEW[routeModuleSlug] ?? 'dashboard';
+
+  const [lastSelectedProjectId, setLastSelectedProjectId] = useState<string>(
+    () => projects[0]?.id ?? '',
+  );
+
+  // Sync lastSelectedProjectId when projects list changes or URL selects a project
+  useEffect(() => {
+    if (routeProjectId && projects.some((p) => p.id === routeProjectId)) {
+      setLastSelectedProjectId(routeProjectId);
+    } else if (!projects.some((p) => p.id === lastSelectedProjectId)) {
+      setLastSelectedProjectId(projects[0]?.id ?? '');
+    }
+  }, [routeProjectId, projects, lastSelectedProjectId]);
+
+  // Direct URL access guard for /projects/:projectId/*
+  const [accessCheck, setAccessCheck] = useState<{
+    checking: boolean;
+    deniedProjectId: string | null;
+  }>({ checking: false, deniedProjectId: null });
+
+  useEffect(() => {
+    if (!routeProjectId) {
+      setAccessCheck({ checking: false, deniedProjectId: null });
+      return;
+    }
+    const localMatch = projectsWithRoles.find((item) => item.project.id === routeProjectId);
+    if (localMatch) {
+      setAccessCheck({ checking: false, deniedProjectId: null });
+      return;
+    }
+    let active = true;
+    setAccessCheck({ checking: true, deniedProjectId: null });
+    verifyProjectAccess(routeProjectId, user.id)
+      .then((res) => {
+        if (!active) return;
+        if (res.allowed && res.item) {
+          setProjectsWithRoles((prev) => {
+            if (prev.some((x) => x.project.id === res.item!.project.id)) return prev;
+            return [{ ...res.item!, project: hydrateProjectAutomation(res.item!.project) }, ...prev];
+          });
+          setAccessCheck({ checking: false, deniedProjectId: null });
+        } else {
+          setAccessCheck({ checking: false, deniedProjectId: routeProjectId });
+        }
+      })
+      .catch(() => {
+        if (active) setAccessCheck({ checking: false, deniedProjectId: routeProjectId });
+      });
+    return () => {
+      active = false;
+    };
+  }, [routeProjectId, projectsWithRoles, user.id, setProjectsWithRoles]);
+
+  const activeProjectEntry = routeProjectId
+    ? (projectsWithRoles.find((item) => item.project.id === routeProjectId) ?? null)
+    : (projectsWithRoles.find((item) => item.project.id === lastSelectedProjectId) ??
+        projectsWithRoles[0] ??
+        null);
+
+  const activeProject = activeProjectEntry?.project ?? null;
+  const activeProjectRole = activeProjectEntry?.role ?? null;
+
+  const [activities, setActivities] = useState<ActivityEvent[]>([]);
   const [activeSuiteId, setActiveSuiteId] = useState<string | null>(
-    () => loadInitialProjects()[0].suites[0]?.id ?? null,
+    () => activeProject?.suites[0]?.id ?? null,
   );
   const [activeRunId, setActiveRunId] = useState<string | null>(
-    () => loadInitialProjects()[0].testRuns[0]?.id ?? null,
+    () => activeProject?.testRuns[0]?.id ?? null,
   );
-  const [activeView, setActiveView] = useState<WorkspaceView>('dashboard');
   const [activeGeneratorTab, setActiveGeneratorTab] = useState<GeneratorModeTab>('specs');
   const [activeAutomationTab, setActiveAutomationTab] = useState<AutomationSubTab>('framework');
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
@@ -261,6 +437,21 @@ export default function App() {
   }>({ open: false, editing: null });
   const [discoveryOpenSetup, setDiscoveryOpenSetup] = useState(false);
   const [activeDiscoveryTab, setActiveDiscoveryTab] = useState<DiscoveryNavTab>('map');
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    if (
+      activeView === 'discovery' &&
+      (tabParam === 'live' ||
+        tabParam === 'repo' ||
+        tabParam === 'map' ||
+        tabParam === 'locators' ||
+        tabParam === 'flows' ||
+        tabParam === 'questions')
+    ) {
+      setActiveDiscoveryTab(tabParam);
+    }
+  }, [activeView, searchParams]);
 
   // Cross-view handoff states (Suite/RTM -> Test Plan, Plan/Suite -> Test Run, Sprint -> Plan/Cycles)
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
@@ -310,27 +501,55 @@ export default function App() {
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [expandingCategory, setExpandingCategory] = useState<TestCategory | null>(null);
   const [expandError, setExpandError] = useState<string | null>(null);
+  const [persistError, setPersistError] = useState<string | null>(null);
 
+  const persistTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const setActiveView = useCallback(
+    (view: WorkspaceView, overrideProjectId?: string) => {
+      const targetPid = overrideProjectId ?? activeProject?.id ?? projects[0]?.id;
+      if (!targetPid) {
+        navigate('/dashboard');
+        return;
+      }
+      navigate(`/projects/${targetPid}/${VIEW_TO_SLUG[view]}`);
+    },
+    [activeProject?.id, projects, navigate],
+  );
+
+  // Redirect root '/' or '/dashboard' when user has projects
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
-    } catch {
-      // Ignore storage quota errors
+    if (pathname === '/' || pathname === '') {
+      if (projects[0]) {
+        navigate(`/projects/${projects[0].id}/dashboard`, { replace: true });
+      } else {
+        navigate('/dashboard', { replace: true });
+      }
+    } else if (pathname === '/dashboard' && projects[0]) {
+      navigate(`/projects/${projects[0].id}/dashboard`, { replace: true });
     }
-  }, [projects]);
+  }, [pathname, projects, navigate]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(activities.slice(0, 60)));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [activities]);
+  const activeSuite =
+    activeSuiteId && activeProject
+      ? (activeProject.suites.find((s) => s.id === activeSuiteId) ?? null)
+      : null;
 
-  const activeProject = projects.find((p) => p.id === activeProjectId) ?? projects[0];
-  const activeSuite = activeSuiteId
-    ? (activeProject.suites.find((s) => s.id === activeSuiteId) ?? null)
-    : null;
+  const scheduleProjectPersist = useCallback(
+    (updatedProject: QAProject, role: ProjectWithRole['role']) => {
+      if (role === 'viewer') return;
+      const existingTimer = persistTimersRef.current.get(updatedProject.id);
+      if (existingTimer) clearTimeout(existingTimer);
+      const timer = setTimeout(() => {
+        persistTimersRef.current.delete(updatedProject.id);
+        void persistProjectInStore(updatedProject, user.id, role).catch((err) => {
+          setPersistError(err instanceof Error ? err.message : 'Unable to save project changes.');
+        });
+      }, 450);
+      persistTimersRef.current.set(updatedProject.id, timer);
+    },
+    [user.id],
+  );
 
   const recordActivity = (
     project: Pick<QAProject, 'id' | 'key' | 'name'>,
@@ -352,8 +571,20 @@ export default function App() {
   };
 
   const updateActiveProject = (updater: (project: QAProject) => QAProject) => {
-    setProjects((prev) =>
-      prev.map((proj) => (proj.id === activeProject.id ? updater(proj) : proj)),
+    if (!activeProject) return;
+    if (activeProjectRole === 'viewer') {
+      setPersistError('Viewer role has read-only access and cannot modify QA data.');
+      return;
+    }
+    const targetId = activeProject.id;
+    const role = activeProjectRole ?? 'member';
+    setProjectsWithRoles((prev) =>
+      prev.map((entry) => {
+        if (entry.project.id !== targetId) return entry;
+        const nextProject = updater(entry.project);
+        scheduleProjectPersist(nextProject, role);
+        return { ...entry, project: nextProject };
+      }),
     );
   };
 
@@ -361,21 +592,25 @@ export default function App() {
   const handleSelectProject = (projectId: string) => {
     const target = projects.find((p) => p.id === projectId);
     if (!target) return;
-    setActiveProjectId(target.id);
+    setLastSelectedProjectId(target.id);
     setActiveSuiteId(target.suites[0]?.id ?? null);
     setActiveRunId(target.testRuns[0]?.id ?? null);
     setSelectedCaseId(null);
-    setActiveView(target.suites.length > 0 ? 'cases' : 'generator');
+    const targetSlug =
+      activeSettingsTab !== null
+        ? 'dashboard'
+        : VIEW_TO_SLUG[activeView] || 'dashboard';
+    navigate(`/projects/${target.id}/${targetSlug}`);
   };
 
   const handleOpenProjectRun = (projectId: string, runId: string) => {
     const target = projects.find((p) => p.id === projectId);
     if (!target) return;
-    setActiveProjectId(target.id);
+    setLastSelectedProjectId(target.id);
     setActiveSuiteId(target.suites[0]?.id ?? null);
     setActiveRunId(runId);
     setSelectedCaseId(null);
-    setActiveView('runs');
+    navigate(`/projects/${target.id}/test-runs`);
   };
 
   const handleOpenProjectAutomation = (
@@ -384,27 +619,27 @@ export default function App() {
   ) => {
     const target = projects.find((p) => p.id === projectId);
     if (!target) return;
-    setActiveProjectId(target.id);
+    setLastSelectedProjectId(target.id);
     setActiveSuiteId(target.suites[0]?.id ?? null);
     setActiveAutomationTab(tab);
-    setActiveView('automation');
+    navigate(`/projects/${target.id}/automation`);
   };
 
   const handleOpenProjectReports = (projectId: string) => {
     const target = projects.find((p) => p.id === projectId);
     if (!target) return;
-    setActiveProjectId(target.id);
+    setLastSelectedProjectId(target.id);
     setActiveSuiteId(target.suites[0]?.id ?? null);
-    setActiveView('reports');
+    navigate(`/projects/${target.id}/reports`);
   };
 
   const handleOpenProjectBugs = (projectId: string) => {
     const target = projects.find((p) => p.id === projectId);
     if (!target) return;
-    setActiveProjectId(target.id);
+    setLastSelectedProjectId(target.id);
     setActiveSuiteId(target.suites[0]?.id ?? null);
     setSelectedBugId(target.bugs?.[0]?.id ?? null);
-    setActiveView('bugs');
+    navigate(`/projects/${target.id}/bugs`);
   };
 
   const handleUpdateAutomationWorkspace = (
@@ -422,7 +657,7 @@ export default function App() {
     });
   };
 
-  const handleSaveProject = (data: ProjectSavePayload) => {
+  const handleSaveProject = async (data: ProjectSavePayload) => {
     const now = new Date().toISOString();
     const hasConfiguredUrl = Boolean(
       data.environmentUrls.devUrl || data.environmentUrls.qaUrl || data.environmentUrls.liveUrl,
@@ -430,16 +665,18 @@ export default function App() {
     if (projectModalState.editing) {
       const editId = projectModalState.editing.id;
       const shouldReturnToDiscover = Boolean(projectModalState.returnToDiscover && hasConfiguredUrl);
-      setProjects((prev) =>
-        prev.map((p) => {
-          if (p.id !== editId) return p;
+      let updatedForSave: QAProject | null = null;
+      setProjectsWithRoles((prev) =>
+        prev.map((entry) => {
+          if (entry.project.id !== editId) return entry;
+          const p = entry.project;
           const currentWs = p.automationWorkspace ?? createInitialAutomationWorkspace(p, false);
           const nextWs = applyProjectEnvironmentSeed(
             currentWs,
             data.environmentUrls,
             data.key,
           );
-          return {
+          const nextProj: QAProject = {
             ...p,
             name: data.name,
             key: data.key,
@@ -449,8 +686,15 @@ export default function App() {
             automationWorkspace: nextWs,
             updatedAt: now,
           };
+          updatedForSave = nextProj;
+          return { ...entry, project: nextProj };
         }),
       );
+      if (updatedForSave) {
+        void persistProjectInStore(updatedForSave, user.id, 'admin').catch((err) => {
+          setPersistError(err instanceof Error ? err.message : 'Unable to save project settings.');
+        });
+      }
       const envParts = [
         data.environmentUrls.devUrl ? 'Dev' : '',
         data.environmentUrls.qaUrl ? 'QA' : '',
@@ -464,10 +708,10 @@ export default function App() {
       );
       if (shouldReturnToDiscover) {
         setDiscoveryOpenSetup(true);
-        setActiveView('discovery');
+        navigate(`/projects/${editId}/explore`);
       }
     } else {
-      const newProject: QAProject = {
+      const draftProject: QAProject = {
         id: `proj-${Date.now()}`,
         key: data.key,
         name: data.name,
@@ -483,7 +727,7 @@ export default function App() {
         bugs: [],
         testDataSets: [],
       };
-      const baseHydrated = hydrateProjectAutomation(newProject, false);
+      const baseHydrated = hydrateProjectAutomation(draftProject);
       const hydratedProject: QAProject = baseHydrated.automationWorkspace
         ? {
             ...baseHydrated,
@@ -494,64 +738,57 @@ export default function App() {
             ),
           }
         : baseHydrated;
-      setProjects((prev) => [hydratedProject, ...prev]);
-      setActiveProjectId(hydratedProject.id);
-      setActiveSuiteId(null);
-      setActiveRunId(null);
-      setSelectedCaseId(null);
-      setActiveView('generator');
-      const envParts = [
-        data.environmentUrls.devUrl ? 'Dev' : '',
-        data.environmentUrls.qaUrl ? 'QA' : '',
-        data.environmentUrls.liveUrl ? 'Live' : '',
-      ].filter(Boolean);
-      recordActivity(
-        newProject,
-        'project',
-        `Created project ${newProject.name}`,
-        `Key ${newProject.key} · Target release ${newProject.releaseVersion}${envParts.length > 0 ? ` · Environments: ${envParts.join(', ')}` : ''}.`,
-      );
-    }
-  };
 
-  const handleDeleteProject = (projectId: string) => {
-    if (projectId === DEMO_ECOMMERCE_PROJECT_ID) return;
-    setProjects((prev) => {
-      const target = prev.find((p) => p.id === projectId);
-      if (target?.isDemo) return prev;
-      const remaining = prev.filter((p) => p.id !== projectId);
-      const nextProjects = remaining.length > 0 ? remaining : [buildFreshDemoProject()];
-      if (projectId === activeProjectId) {
-        const fallback = nextProjects[0];
-        setActiveProjectId(fallback.id);
-        setActiveSuiteId(fallback.suites[0]?.id ?? null);
-        setActiveRunId(fallback.testRuns[0]?.id ?? null);
+      try {
+        const created = await createProjectInStore(hydratedProject, user.id);
+        const createdHydrated = hydrateProjectAutomation(created.project);
+        setProjectsWithRoles((prev) => [{ ...created, project: createdHydrated }, ...prev]);
+        setLastSelectedProjectId(createdHydrated.id);
+        setActiveSuiteId(null);
+        setActiveRunId(null);
         setSelectedCaseId(null);
+        navigate(`/projects/${createdHydrated.id}/dashboard`);
+        const envParts = [
+          data.environmentUrls.devUrl ? 'Dev' : '',
+          data.environmentUrls.qaUrl ? 'QA' : '',
+          data.environmentUrls.liveUrl ? 'Live' : '',
+        ].filter(Boolean);
+        recordActivity(
+          createdHydrated,
+          'project',
+          `Created project ${createdHydrated.name}`,
+          `Key ${createdHydrated.key} · Target release ${createdHydrated.releaseVersion}${envParts.length > 0 ? ` · Environments: ${envParts.join(', ')}` : ''}.`,
+        );
+      } catch (err) {
+        setPersistError(err instanceof Error ? err.message : 'Unable to create project.');
       }
-      return nextProjects;
-    });
+    }
   };
 
-  const handleResetDemoProject = () => {
-    const freshDemo = buildFreshDemoProject();
-    setProjects((prev) => {
-      const exists = prev.some((p) => p.id === DEMO_ECOMMERCE_PROJECT_ID);
-      return exists
-        ? prev.map((p) => (p.id === DEMO_ECOMMERCE_PROJECT_ID ? freshDemo : p))
-        : [freshDemo, ...prev];
-    });
-    if (activeProjectId === DEMO_ECOMMERCE_PROJECT_ID) {
-      setActiveSuiteId(freshDemo.suites[0]?.id ?? null);
-      setActiveRunId(freshDemo.testRuns[0]?.id ?? null);
-      setSelectedCaseId(null);
-      setSelectedBugId(freshDemo.bugs?.[0]?.id ?? null);
+  const handleDeleteProject = async (projectId: string) => {
+    try {
+      await deleteProjectInStore(projectId);
+      const remaining = projectsWithRoles.filter((entry) => entry.project.id !== projectId);
+      setProjectsWithRoles(remaining);
+      if (activeProject?.id === projectId) {
+        const fallback = remaining[0]?.project ?? null;
+        if (fallback) {
+          setLastSelectedProjectId(fallback.id);
+          setActiveSuiteId(fallback.suites[0]?.id ?? null);
+          setActiveRunId(fallback.testRuns[0]?.id ?? null);
+          setSelectedCaseId(null);
+          navigate(`/projects/${fallback.id}/dashboard`);
+        } else {
+          setLastSelectedProjectId('');
+          setActiveSuiteId(null);
+          setActiveRunId(null);
+          setSelectedCaseId(null);
+          navigate('/dashboard');
+        }
+      }
+    } catch (err) {
+      setPersistError(err instanceof Error ? err.message : 'Unable to delete project.');
     }
-    recordActivity(
-      freshDemo,
-      'project',
-      'Reset SauceDemo E-Commerce (Demo) to defaults',
-      'Restored all reference routes, locators, test suites, test data, bugs, and Playwright POM files.',
-    );
   };
 
   // AI Generation under Active Project (always syncs Test Data & Automation Studio when enabled)
@@ -559,6 +796,8 @@ export default function App() {
     request: GenerateSuiteRequest,
     linkedCanonicalReqIds?: string[],
   ) => {
+    const currentProject = activeProject;
+    if (!currentProject) return;
     setIsGenerating(true);
     setGenerateError(null);
     try {
@@ -660,7 +899,7 @@ export default function App() {
       });
 
       recordActivity(
-        activeProject,
+        currentProject,
         'suite',
         `Generated "${newSuite.suiteTitle}"${request.jiraId ? ` (${request.jiraId})` : ''}`,
         `Module: ${resolvedModuleName} · ${newSuite.testCases.length} test cases · ${newSuite.requirements.length} requirements${syncedDataset ? ` · ${syncedDataset.recordCount} synced test data records` : ''} · synced with Automation Studio.`,
@@ -679,6 +918,8 @@ export default function App() {
 
   // Save reviewed package from Play, Run & Exploration (Manual Suite + Synced Test Data + Automation Flow/Specs + Optional Run)
   const handleSaveExplorationPackage = (payload: SaveExplorationPackagePayload) => {
+    const currentProject = activeProject;
+    if (!currentProject) return;
     const now = new Date().toISOString();
     const resolvedModuleName =
       payload.suite.moduleName?.trim() ||
@@ -749,7 +990,7 @@ export default function App() {
     setSelectedCaseId(suiteWithModule.testCases[0]?.id ?? null);
 
     recordActivity(
-      activeProject,
+      currentProject,
       'automation',
       `Saved exploration suite "${suiteWithModule.suiteTitle}"`,
       `Module: ${resolvedModuleName} · ${suiteWithModule.testCases.length} manual cases · ${payload.dataset.recordCount} synced data records · ${payload.frameworkFiles.length} automation specs${payload.runAutomationImmediately ? ' · executed automated run.' : '.'}`,
@@ -863,6 +1104,7 @@ export default function App() {
   };
 
   const handleDuplicateSuite = (suiteId: string) => {
+    if (!activeProject) return;
     const source = activeProject.suites.find((s) => s.id === suiteId);
     if (!source) return;
     const now = new Date().toISOString();
@@ -909,7 +1151,7 @@ export default function App() {
     refs: TestCaseRef[],
     reviewStatus: TestCaseReviewStatus,
   ) => {
-    if (refs.length === 0) return;
+    if (!activeProject || refs.length === 0) return;
     const now = new Date().toISOString();
     const refKeys = new Set(refs.map((r) => `${r.suiteId}::${r.testCaseId}`));
     updateActiveProject((proj) => ({
@@ -936,7 +1178,7 @@ export default function App() {
   };
 
   const handleMoveTestCasesToSuite = (refs: TestCaseRef[], targetSuiteId: string) => {
-    if (refs.length === 0) return;
+    if (!activeProject || refs.length === 0) return;
     const movableRefs = refs.filter((r) => r.suiteId !== targetSuiteId);
     if (movableRefs.length === 0) return;
     const now = new Date().toISOString();
@@ -1028,7 +1270,7 @@ export default function App() {
   };
 
   const handleMoveTestCasesToFolder = (refs: TestCaseRef[], folderName: string) => {
-    if (refs.length === 0) return;
+    if (!activeProject || refs.length === 0) return;
     const trimmed = folderName.trim() || 'General';
     const existingTarget = activeProject.suites.find(
       (s) => (s.moduleName?.trim() || inferModuleName(s.suiteTitle, s.jiraId)) === trimmed,
@@ -1166,6 +1408,7 @@ export default function App() {
   };
 
   const handleAddTestCase = (suiteId: string, newCase: TestCase) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     updateActiveProject((proj) => {
       const nextSuites = proj.suites.map((suite) =>
@@ -1236,6 +1479,8 @@ export default function App() {
   };
 
   const handleExpandCategory = async (suite: FeatureSuite, category: TestCategory) => {
+    const currentProject = activeProject;
+    if (!currentProject) return;
     setExpandingCategory(category);
     setExpandError(null);
     try {
@@ -1279,7 +1524,7 @@ export default function App() {
       }));
 
       recordActivity(
-        activeProject,
+        currentProject,
         'case',
         `Expanded ${category} coverage in "${suite.suiteTitle}"`,
         `Added ${numberedNewCases.length} new AI-generated ${category} test cases.`,
@@ -1299,6 +1544,7 @@ export default function App() {
 
   // Test Plan mutations
   const handleSavePlan = (savedPlan: TestPlan) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     const exists = activeProject.testPlans.some((p) => p.id === savedPlan.id);
     updateActiveProject((proj) => ({
@@ -1317,6 +1563,7 @@ export default function App() {
   };
 
   const handleSavePlanWithCycles = (savedPlan: TestPlan, spawnedCycles: TestRun[]) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     updateActiveProject((proj) => ({
       ...proj,
@@ -1346,6 +1593,7 @@ export default function App() {
 
   // Test Run mutations
   const handleCreateRun = (newRun: TestRun) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     updateActiveProject((proj) => ({
       ...proj,
@@ -1362,6 +1610,7 @@ export default function App() {
   };
 
   const handleUpdateRun = (updatedRun: TestRun) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     const previous = activeProject.testRuns.find((r) => r.id === updatedRun.id);
     updateActiveProject((proj) => ({
@@ -1390,6 +1639,7 @@ export default function App() {
     mergedBugs?: BugReport[];
     summary: string;
   }) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     updateActiveProject((proj) => {
       const currentWs =
@@ -1455,6 +1705,7 @@ export default function App() {
 
   // Bug Report mutations
   const handleSaveBug = (newBug: BugReport) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     updateActiveProject((proj) => ({
       ...proj,
@@ -1492,6 +1743,7 @@ export default function App() {
   };
 
   const handleUpdateBug = (updatedBug: BugReport) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     const prev = (activeProject.bugs ?? []).find((b) => b.id === updatedBug.id);
     updateActiveProject((proj) => ({
@@ -1537,6 +1789,7 @@ export default function App() {
   };
 
   const handleSaveReleaseBrief = (brief: ReleaseReportBrief) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     updateActiveProject((proj) => ({
       ...proj,
@@ -1553,6 +1806,7 @@ export default function App() {
 
   // Generated Test Datasets mutations
   const handleSaveDataset = (dataset: GeneratedTestDataset) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     updateActiveProject((proj) => ({
       ...proj,
@@ -1586,6 +1840,7 @@ export default function App() {
   };
 
   const handleSaveRememberedRuleToTestData = (rule: RememberedDiscoveryRule) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     updateActiveProject((proj) => ({
       ...proj,
@@ -1654,6 +1909,7 @@ export default function App() {
 
   // Requirement mutations (Requirements & Specs repository)
   const handleAddRequirement = (req: ProjectRequirement) => {
+    if (!activeProject) return;
     const now = new Date().toISOString();
     const resolvedModule = req.moduleName?.trim() || 'General';
     updateActiveProject((proj) => ({
@@ -1678,7 +1934,7 @@ export default function App() {
       sourceLabel?: string;
     },
   ) => {
-    if (reqs.length === 0) return;
+    if (!activeProject || reqs.length === 0) return;
     const now = new Date().toISOString();
     const newModules = reqs.map((r) => r.moduleName?.trim() || 'General');
     if (options?.destinationModule?.trim()) {
@@ -1896,8 +2152,12 @@ export default function App() {
     return { updatedLocators, updatedCases };
   };
 
+  const dashboardTitle = activeProject
+    ? `${activeProject.name} Dashboard`
+    : 'Workspace Dashboard';
+
   const breadcrumbLeaf: Record<WorkspaceView, string> = {
-    dashboard: 'QA & Management Dashboard',
+    dashboard: dashboardTitle,
     discovery:
       activeDiscoveryTab === 'live'
         ? 'Explore System / Guided Live Explore'
@@ -1925,19 +2185,61 @@ export default function App() {
     automation: `Automation Studio / ${AUTOMATION_TAB_LABELS[activeAutomationTab]}`,
   };
 
+  useEffect(() => {
+    if (activeSettingsTab === 'team') {
+      document.title = 'Team & Invitations | TestWeave AI';
+      return;
+    }
+    if (activeSettingsTab === 'profile') {
+      document.title = 'Profile Settings | TestWeave AI';
+      return;
+    }
+    if (accessCheck.deniedProjectId) {
+      document.title = 'Access Denied | TestWeave AI';
+      return;
+    }
+    if (!activeProject || activeView === 'dashboard') {
+      document.title = `${dashboardTitle} | TestWeave AI`;
+      return;
+    }
+    document.title = `${breadcrumbLeaf[activeView]} — ${activeProject.name} | TestWeave AI`;
+  }, [
+    activeSettingsTab,
+    accessCheck.deniedProjectId,
+    activeProject,
+    activeView,
+    dashboardTitle,
+    breadcrumbLeaf,
+  ]);
+
+  const fallbackDashboardPath = projects[0]
+    ? `/projects/${projects[0].id}/dashboard`
+    : '/dashboard';
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
       <Sidebar
         projects={projects}
         activeProject={activeProject}
+        activeProjectRole={activeProjectRole}
+        userProfile={user}
         activeView={activeView}
+        activeSettingsTab={activeSettingsTab}
         activeDiscoveryTab={activeDiscoveryTab}
         activeAutomationTab={activeAutomationTab}
         onSelectProject={handleSelectProject}
         onOpenCreateProject={() => setProjectModalState({ open: true, editing: null })}
-        onOpenEditProject={() => setProjectModalState({ open: true, editing: activeProject })}
+        onOpenEditProject={() => {
+          if (activeProject) {
+            setProjectModalState({ open: true, editing: activeProject });
+          }
+        }}
         onDeleteProject={handleDeleteProject}
         onSelectView={(view) => {
+          if (view === 'dashboard' && !activeProject) {
+            navigate('/dashboard');
+            return;
+          }
           if (view === 'generator') {
             handleOpenGeneratorForModule();
             return;
@@ -1946,11 +2248,25 @@ export default function App() {
         }}
         onSelectDiscoveryTab={(tab) => {
           setActiveDiscoveryTab(tab);
-          setActiveView('discovery');
+          if (activeProject) {
+            navigate(`/projects/${activeProject.id}/explore?tab=${tab}`);
+          } else {
+            navigate('/dashboard');
+          }
         }}
         onSelectAutomationTab={(tab) => {
           setActiveAutomationTab(tab);
-          setActiveView('automation');
+          if (activeProject) {
+            navigate(`/projects/${activeProject.id}/automation`);
+          } else {
+            navigate('/dashboard');
+          }
+        }}
+        onSelectSettings={(tab) => {
+          navigate(tab === 'team' ? '/settings/team' : '/settings');
+        }}
+        onLogout={() => {
+          void onLogout();
         }}
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}
@@ -1970,9 +2286,17 @@ export default function App() {
             </button>
 
             <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-xs sm:text-sm">
-              {activeView === 'dashboard' ? (
+              {activeSettingsTab ? (
                 <span className="truncate font-medium text-slate-900">
-                  {breadcrumbLeaf.dashboard}
+                  {activeSettingsTab === 'team'
+                    ? 'Settings / Team & Invitations'
+                    : 'Settings / Profile'}
+                </span>
+              ) : accessCheck.deniedProjectId ? (
+                <span className="truncate font-medium text-red-700">Access Denied</span>
+              ) : activeView === 'dashboard' || !activeProject ? (
+                <span className="truncate font-semibold text-slate-900">
+                  {dashboardTitle}
                 </span>
               ) : (
                 <>
@@ -2001,7 +2325,13 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {activeView === 'cases' && activeSuite && (
+            {activeProjectRole === 'viewer' && !activeSettingsTab && activeProject && (
+              <span className="hidden md:inline text-xs font-medium text-slate-500 whitespace-nowrap">
+                Viewer · Read-only
+              </span>
+            )}
+
+            {!activeSettingsTab && activeProject && activeView === 'cases' && activeSuite && (
               <div className="relative">
                 <button
                   type="button"
@@ -2057,20 +2387,57 @@ export default function App() {
               </div>
             )}
 
-            {activeView !== 'cases' && activeView !== 'dashboard' && activeProject.suites.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setActiveView('cases')}
-                className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                AI Test Cases
-              </button>
-            )}
+            {!activeSettingsTab &&
+              activeProject &&
+              activeView !== 'cases' &&
+              activeView !== 'dashboard' &&
+              activeProject.suites.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView('cases')}
+                  className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  AI Test Cases
+                </button>
+              )}
           </div>
         </header>
 
+        {persistError && (
+          <div className="flex items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-6 py-2 text-xs text-red-700">
+            <span>{persistError}</span>
+            <button
+              type="button"
+              onClick={() => setPersistError(null)}
+              className="font-medium hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Active Viewport */}
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {activeSettingsTab ? (
+            <SettingsView
+              activeTab={activeSettingsTab}
+              projectsWithRoles={projectsWithRoles}
+            />
+          ) : accessCheck.checking ? (
+            <div className="flex flex-1 items-center justify-center bg-slate-50">
+              <div className="flex items-center gap-2 text-sm text-slate-600">
+                <Loader2 className="h-4 w-4 animate-spin text-blue-700" />
+                <span>Verifying project access...</span>
+              </div>
+            </div>
+          ) : accessCheck.deniedProjectId ? (
+            <AccessDeniedView fallbackPath={fallbackDashboardPath} />
+          ) : !activeProject ? (
+            <EmptyWorkspaceView
+              onOpenCreateProject={() => setProjectModalState({ open: true, editing: null })}
+            />
+          ) : (
+            <>
           {activeView === 'dashboard' && (
             <DashboardView
               projects={projects}
@@ -2093,7 +2460,10 @@ export default function App() {
               key={activeProject.id}
               project={activeProject}
               activeTab={activeDiscoveryTab}
-              onChangeTab={setActiveDiscoveryTab}
+              onChangeTab={(tab) => {
+                setActiveDiscoveryTab(tab);
+                navigate(`/projects/${activeProject.id}/explore?tab=${tab}`, { replace: true });
+              }}
               initialOpenSetup={discoveryOpenSetup}
               onConsumeInitialSetup={() => setDiscoveryOpenSetup(false)}
               onUpdateAppDiscovery={handleUpdateAppDiscovery}
@@ -2493,6 +2863,8 @@ export default function App() {
               onOpenExploration={() => handleOpenExplorationWithSeed(null)}
             />
           )}
+            </>
+          )}
         </main>
       </div>
 
@@ -2502,9 +2874,6 @@ export default function App() {
           existingProject={projectModalState.editing}
           initialExpandEnvironments={projectModalState.expandEnvironments}
           onSave={handleSaveProject}
-          onResetDemo={
-            projectModalState.editing?.isDemo ? handleResetDemoProject : undefined
-          }
           onClose={() => setProjectModalState({ open: false, editing: null })}
         />
       )}
