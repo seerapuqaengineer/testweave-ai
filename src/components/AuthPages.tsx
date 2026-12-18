@@ -11,6 +11,7 @@ import {
   User,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { isSupabaseConfigured } from '../lib/supabase';
 import {
   claimInitialAdmin,
   completePasswordReset,
@@ -318,10 +319,14 @@ export function LoginPage() {
 
             <div>
               <label htmlFor="login-identifier" className="block text-xs font-medium text-slate-700">
-                Username or Email
+                {isSupabaseConfigured ? 'Email address' : 'Username or Email'}
               </label>
               <div className="relative mt-1.5">
-                <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                {isSupabaseConfigured ? (
+                  <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                ) : (
+                  <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                )}
                 <input
                   id="login-identifier"
                   type="text"
@@ -329,7 +334,7 @@ export function LoginPage() {
                   required
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="admin or you@company.com"
+                  placeholder={isSupabaseConfigured ? 'you@company.com' : 'admin or you@company.com'}
                   className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                 />
               </div>

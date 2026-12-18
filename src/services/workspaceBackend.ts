@@ -1,4 +1,29 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  acceptLocalInvitationByToken,
+  completeLocalPasswordReset,
+  createLocalAdminAccount,
+  createLocalProject,
+  createLocalProjectInvitations,
+  deleteLocalAdminAccount,
+  deleteLocalProject,
+  fetchLocalAdminAccounts,
+  fetchLocalInvitationPreview,
+  fetchLocalProjects,
+  fetchLocalTeamAndInvites,
+  getLocalAdminBootstrapStatus,
+  getLocalSessionUser,
+  persistLocalProject,
+  removeLocalProjectMember,
+  requestLocalPasswordReset,
+  resendLocalProjectInvitation,
+  revokeLocalProjectInvitation,
+  signInLocalAccount,
+  signOutLocalAccount,
+  signUpLocalAccount,
+  updateLocalProfileName,
+  verifyLocalProjectAccess,
+} from './localClientStore';
 import type {
   AdminAccountItem,
   AdminBootstrapStatus,
@@ -11,86 +36,42 @@ import type {
 } from '../types/auth';
 import type { QAProject } from '../types/qa';
 
-let memorySessionToken = '';
-let activeAuthMode: 'local' | 'supabase' | null = null;
-
-export function clearMemorySessionToken(): void {
-  memorySessionToken = '';
-  activeAuthMode = null;
-}
-
 export function isLocalWorkspaceSessionActive(): boolean {
-  return activeAuthMode === 'local';
+  return !isSupabaseConfigured || !supabase;
 }
 
 function useSupabaseForSession(): boolean {
-  if (activeAuthMode === 'local') return false;
   return isSupabaseConfigured && Boolean(supabase);
 }
 
-async function localApi<T>(
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
-  const headers = new Headers(options.headers);
-  headers.set('X-Requested-With', 'TestWeave');
-  if (memorySessionToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${memorySessionToken}`);
-  }
-  if (typeof options.body === 'string' && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-  const resp = await fetch(path, {
-    ...options,
-    credentials: 'include',
-    headers,
-  });
-  const data = (await resp.json().catch(() => ({}))) as { error?: string } & T;
-  if (!resp.ok) {
-    throw new Error(data.error || `Request failed (${resp.status})`);
-  }
-  return data;
-}
-
 export async function getActiveSessionUser(): Promise<UserProfile | null> {
-  if (isSupabaseConfigured && supabase && activeAuthMode !== 'local') {
+  if (useSupabaseForSession() && supabase) {
     const {
       data: { session },
     } = await supabase.auth.getSession();
-    if (session?.user) {
-      activeAuthMode = 'supabase';
-      const { data: profileRow } = await supabase
-        .from('profiles')
-        .select('id, full_name, email, created_at')
-        .eq('id', session.user.id)
-        .maybeSingle();
+    if (!session?.user) return null;
 
-      const metaName =
-        typeof session.user.user_metadata?.full_name === 'string'
-          ? session.user.user_metadata.full_name
-          : '';
+    const { data: profileRow } = await supabase
+      .from('profiles')
+      .select('id, full_name, email, created_at')
+      .eq('id', session.user.id)
+      .maybeSingle();
 
-      return {
-        id: session.user.id,
-        fullName:
-          profileRow?.full_name || metaName || (session.user.email ?? '').split('@')[0] || 'User',
-        email: profileRow?.email || session.user.email || '',
-        createdAt: profileRow?.created_at || session.user.created_at || new Date().toISOString(),
-      };
-    }
+    const metaName =
+      typeof session.user.user_metadata?.full_name === 'string'
+        ? session.user.user_metadata.full_name
+        : '';
+
+    return {
+      id: session.user.id,
+      fullName:
+        profileRow?.full_name || metaName || (session.user.email ?? '').split('@')[0] || 'User',
+      email: profileRow?.email || session.user.email || '',
+      createdAt: profileRow?.created_at || session.user.created_at || new Date().toISOString(),
+    };
   }
 
-  try {
-    const res = await localApi<{ user: UserProfile; token?: string }>('/api/workspace-auth/session');
-    if (res.token) memorySessionToken = res.token;
-    activeAuthMode = 'local';
-    return res.user;
-  } catch {
-    if (activeAuthMode === 'local') {
-      clearMemorySessionToken();
-    }
-    return null;
-  }
+  return getLocalSessionUser();
 }
 
 export async function signUpAccount(params: {
@@ -98,7 +79,7 @@ export async function signUpAccount(params: {
   email: string;
   password: string;
 }): Promise<{ user: UserProfile | null; needsEmailConfirmation: boolean }> {
-  if (isSupabaseConfigured && supabase) {
+  if (useSupabaseForSession() && supabase) {
     const { data, error } = await supabase.auth.signUp({
       email: params.email.trim().toLowerCase(),
       password: params.password,
@@ -117,7 +98,6 @@ export async function signUpAccount(params: {
     if (!data.session || !data.user) {
       return { user: null, needsEmailConfirmation: true };
     }
-    activeAuthMode = 'supabase';
     return {
       needsEmailConfirmation: false,
       user: {
@@ -129,13 +109,7 @@ export async function signUpAccount(params: {
     };
   }
 
-  const res = await localApi<{ user: UserProfile; token?: string }>('/api/workspace-auth/signup', {
-    method: 'POST',
-    body: JSON.stringify(params),
-  });
-  if (res.token) memorySessionToken = res.token;
-  activeAuthMode = 'local';
-  return { user: res.user, needsEmailConfirmation: false };
+  return signUpLocalAccount(params);
 }
 
 export async function signInAccount(params: {
@@ -145,82 +119,56 @@ export async function signInAccount(params: {
 }): Promise<UserProfile> {
   const cleanId = (params.identifier ?? params.email ?? '').trim().toLowerCase();
 
-  // Username logins (no '@') authenticate against the server-side workspace auth API
-  // so configured ADMIN_USERNAME/ADMIN_PASSWORD and server-managed accounts always work.
-  if (!cleanId.includes('@')) {
-    const res = await localApi<{ user: UserProfile; token?: string }>('/api/workspace-auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ identifier: cleanId, password: params.password }),
-    });
-    if (isSupabaseConfigured && supabase) {
-      await supabase.auth.signOut().catch(() => undefined);
+  if (useSupabaseForSession() && supabase) {
+    if (!cleanId.includes('@')) {
+      throw new Error(
+        'Supabase Auth is configured for this workspace. Please sign in with your registered email address and password.',
+      );
     }
-    if (res.token) memorySessionToken = res.token;
-    activeAuthMode = 'local';
-    return res.user;
-  }
 
-  if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase.auth.signInWithPassword({
       email: cleanId,
       password: params.password,
     });
-    if (!error) {
-      activeAuthMode = 'supabase';
-      const profile = await getActiveSessionUser();
-      if (!profile && data.user) {
-        return {
-          id: data.user.id,
-          fullName:
-            (typeof data.user.user_metadata?.full_name === 'string' &&
-              data.user.user_metadata.full_name) ||
-            (data.user.email ?? '').split('@')[0] ||
-            'User',
-          email: data.user.email ?? cleanId,
-          createdAt: data.user.created_at ?? new Date().toISOString(),
-        };
-      }
-      if (!profile) throw new Error('Unable to load user profile.');
-      return profile;
-    }
-
-    // Fallback to server-side workspace account login for admin/preview email accounts
-    try {
-      const res = await localApi<{ user: UserProfile; token?: string }>('/api/workspace-auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ identifier: cleanId, password: params.password }),
-      });
-      await supabase.auth.signOut().catch(() => undefined);
-      if (res.token) memorySessionToken = res.token;
-      activeAuthMode = 'local';
-      return res.user;
-    } catch {
+    if (error) {
       throw new Error(error.message);
     }
+
+    const profile = await getActiveSessionUser();
+    if (!profile && data.user) {
+      return {
+        id: data.user.id,
+        fullName:
+          (typeof data.user.user_metadata?.full_name === 'string' &&
+            data.user.user_metadata.full_name) ||
+          (data.user.email ?? '').split('@')[0] ||
+          'User',
+        email: data.user.email ?? cleanId,
+        createdAt: data.user.created_at ?? new Date().toISOString(),
+      };
+    }
+    if (!profile) {
+      throw new Error('Unable to load user profile.');
+    }
+    return profile;
   }
 
-  const res = await localApi<{ user: UserProfile; token?: string }>('/api/workspace-auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ identifier: cleanId, password: params.password }),
-  });
-  if (res.token) memorySessionToken = res.token;
-  activeAuthMode = 'local';
-  return res.user;
+  return signInLocalAccount({ identifier: cleanId, password: params.password });
 }
 
 export async function signOutAccount(): Promise<void> {
-  const wasLocal = activeAuthMode === 'local';
-  await localApi('/api/workspace-auth/logout', { method: 'POST' }).catch(() => undefined);
-  clearMemorySessionToken();
-  if (isSupabaseConfigured && supabase && !wasLocal) {
+  if (useSupabaseForSession() && supabase) {
     await supabase.auth.signOut().catch(() => undefined);
+    return;
   }
+
+  await signOutLocalAccount();
 }
 
 export async function requestPasswordReset(
   email: string,
 ): Promise<{ previewResetPath?: string }> {
-  if (isSupabaseConfigured && supabase) {
+  if (useSupabaseForSession() && supabase) {
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
       redirectTo: `${window.location.origin}/reset-password`,
     });
@@ -228,13 +176,7 @@ export async function requestPasswordReset(
     return {};
   }
 
-  return localApi<{ ok: boolean; previewResetPath?: string }>(
-    '/api/workspace-auth/forgot-password',
-    {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    },
-  );
+  return requestLocalPasswordReset(email);
 }
 
 export async function completePasswordReset(params: {
@@ -249,13 +191,7 @@ export async function completePasswordReset(params: {
     return;
   }
 
-  await localApi('/api/workspace-auth/reset-password', {
-    method: 'POST',
-    body: JSON.stringify({
-      token: params.previewToken,
-      newPassword: params.newPassword,
-    }),
-  });
+  await completeLocalPasswordReset(params);
 }
 
 export async function updateUserProfileName(fullName: string): Promise<UserProfile> {
@@ -285,11 +221,7 @@ export async function updateUserProfileName(fullName: string): Promise<UserProfi
     };
   }
 
-  const res = await localApi<{ user: UserProfile }>('/api/workspace-auth/profile', {
-    method: 'PATCH',
-    body: JSON.stringify({ fullName }),
-  });
-  return res.user;
+  return updateLocalProfileName(fullName);
 }
 
 function formatSupabaseQueryError(message: string): string {
@@ -362,8 +294,7 @@ export async function fetchAccessibleProjects(userId: string): Promise<ProjectWi
     });
   }
 
-  const res = await localApi<{ projects: ProjectWithRole[] }>('/api/workspace-db/projects');
-  return res.projects;
+  return fetchLocalProjects();
 }
 
 export async function verifyProjectAccess(
@@ -426,12 +357,7 @@ export async function verifyProjectAccess(
     };
   }
 
-  try {
-    const res = await localApi<ProjectWithRole>(`/api/workspace-db/projects/${projectId}`);
-    return { allowed: true, item: res };
-  } catch {
-    return { allowed: false };
-  }
+  return verifyLocalProjectAccess(projectId);
 }
 
 async function syncNormalizedQaTablesInSupabase(project: QAProject, userId: string): Promise<void> {
@@ -609,10 +535,7 @@ export async function createProjectInStore(
     };
   }
 
-  return localApi<ProjectWithRole>('/api/workspace-db/projects', {
-    method: 'POST',
-    body: JSON.stringify({ project }),
-  });
+  return createLocalProject(project);
 }
 
 export async function persistProjectInStore(
@@ -656,10 +579,7 @@ export async function persistProjectInStore(
     return;
   }
 
-  await localApi(`/api/workspace-db/projects/${project.id}`, {
-    method: 'PUT',
-    body: JSON.stringify({ project }),
-  });
+  await persistLocalProject(project);
 }
 
 export async function deleteProjectInStore(projectId: string): Promise<void> {
@@ -669,7 +589,7 @@ export async function deleteProjectInStore(projectId: string): Promise<void> {
     return;
   }
 
-  await localApi(`/api/workspace-db/projects/${projectId}`, { method: 'DELETE' });
+  await deleteLocalProject(projectId);
 }
 
 export async function fetchTeamAndInvites(): Promise<{
@@ -688,9 +608,7 @@ export async function fetchTeamAndInvites(): Promise<{
         .order('created_at', { ascending: false }),
     ]);
 
-    const projMap = new Map(
-      (projectRows ?? []).map((p) => [p.id, p]),
-    );
+    const projMap = new Map((projectRows ?? []).map((p) => [p.id, p]));
 
     const members: ProjectMemberItem[] = (memberRows ?? [])
       .map((m) => {
@@ -734,9 +652,7 @@ export async function fetchTeamAndInvites(): Promise<{
     return { members, invitations };
   }
 
-  return localApi<{ members: ProjectMemberItem[]; invitations: ProjectInvitationItem[] }>(
-    '/api/workspace-db/team',
-  );
+  return fetchLocalTeamAndInvites();
 }
 
 export async function createProjectInvitations(params: {
@@ -779,14 +695,7 @@ export async function createProjectInvitations(params: {
     });
   }
 
-  const res = await localApi<{ invitations: ProjectInvitationItem[] }>(
-    '/api/workspace-db/invitations',
-    {
-      method: 'POST',
-      body: JSON.stringify(params),
-    },
-  );
-  return res.invitations;
+  return createLocalProjectInvitations(params);
 }
 
 export async function revokeProjectInvitation(inviteId: string): Promise<void> {
@@ -799,7 +708,7 @@ export async function revokeProjectInvitation(inviteId: string): Promise<void> {
     return;
   }
 
-  await localApi(`/api/workspace-db/invitations/${inviteId}/revoke`, { method: 'POST' });
+  await revokeLocalProjectInvitation(inviteId);
 }
 
 export async function resendProjectInvitation(inviteId: string): Promise<void> {
@@ -813,7 +722,7 @@ export async function resendProjectInvitation(inviteId: string): Promise<void> {
     return;
   }
 
-  await localApi(`/api/workspace-db/invitations/${inviteId}/resend`, { method: 'POST' });
+  await resendLocalProjectInvitation(inviteId);
 }
 
 export async function removeProjectMember(memberId: string): Promise<void> {
@@ -823,7 +732,7 @@ export async function removeProjectMember(memberId: string): Promise<void> {
     return;
   }
 
-  await localApi(`/api/workspace-db/members/${memberId}`, { method: 'DELETE' });
+  await removeLocalProjectMember(memberId);
 }
 
 export async function fetchInvitationPreview(token: string): Promise<InvitationPreview> {
@@ -835,7 +744,7 @@ export async function fetchInvitationPreview(token: string): Promise<InvitationP
     return (data as InvitationPreview) ?? { valid: false, reason: 'Invitation not found.' };
   }
 
-  return localApi<InvitationPreview>(`/api/workspace-db/invitations/preview/${token}`);
+  return fetchLocalInvitationPreview(token);
 }
 
 export async function acceptInvitationByToken(
@@ -847,14 +756,14 @@ export async function acceptInvitationByToken(
     return data as { projectId: string; role: ProjectRole };
   }
 
-  return localApi<{ projectId: string; role: ProjectRole }>(
-    `/api/workspace-db/invitations/accept/${token}`,
-    { method: 'POST' },
-  );
+  return acceptLocalInvitationByToken(token);
 }
 
 export async function getAdminBootstrapStatus(): Promise<AdminBootstrapStatus> {
-  return localApi<AdminBootstrapStatus>('/api/workspace-auth/admin-status');
+  if (useSupabaseForSession()) {
+    return { requiresAdminSetup: false, envAdminConfigured: false };
+  }
+  return getLocalAdminBootstrapStatus();
 }
 
 export async function claimInitialAdmin(params: {
@@ -863,25 +772,19 @@ export async function claimInitialAdmin(params: {
   email: string;
   password: string;
 }): Promise<UserProfile> {
-  const res = await localApi<{ user: UserProfile; token?: string }>(
-    '/api/workspace-auth/claim-admin',
-    {
-      method: 'POST',
-      body: JSON.stringify(params),
-    },
-  );
-  if (isSupabaseConfigured && supabase) {
-    await supabase.auth.signOut().catch(() => undefined);
-  }
-  if (res.token) memorySessionToken = res.token;
-  activeAuthMode = 'local';
-  return res.user;
+  await createLocalAdminAccount({
+    fullName: params.fullName,
+    username: params.username,
+    email: params.email,
+    password: params.password,
+    isWorkspaceAdmin: true,
+  });
+  return signInLocalAccount({ identifier: params.username, password: params.password });
 }
 
 export async function fetchAdminAccounts(): Promise<AdminAccountItem[]> {
-  if (activeAuthMode !== 'local') return [];
-  const res = await localApi<{ accounts: AdminAccountItem[] }>('/api/workspace-auth/admin-accounts');
-  return res.accounts;
+  if (useSupabaseForSession()) return [];
+  return fetchLocalAdminAccounts();
 }
 
 export async function createAdminAccount(params: {
@@ -892,18 +795,15 @@ export async function createAdminAccount(params: {
   isWorkspaceAdmin?: boolean;
   projectIds?: string[];
 }): Promise<AdminAccountItem> {
-  const res = await localApi<{ account: AdminAccountItem }>(
-    '/api/workspace-auth/admin-accounts',
-    {
-      method: 'POST',
-      body: JSON.stringify(params),
-    },
-  );
-  return res.account;
+  if (useSupabaseForSession()) {
+    throw new Error('Manage team members through project invitations when Supabase Auth is enabled.');
+  }
+  return createLocalAdminAccount(params);
 }
 
 export async function deleteAdminAccount(accountId: string): Promise<void> {
-  await localApi(`/api/workspace-auth/admin-accounts/${accountId}`, {
-    method: 'DELETE',
-  });
+  if (useSupabaseForSession()) {
+    throw new Error('Manage team members through project settings when Supabase Auth is enabled.');
+  }
+  await deleteLocalAdminAccount(accountId);
 }
