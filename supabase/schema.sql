@@ -540,5 +540,32 @@ $$;
 
 grant execute on function public.accept_project_invitation(uuid) to authenticated;
 
+-- ----------------------------------------------------------------------------
+-- 7. Explicit Table & Helper Function Privileges (RLS still enforces row access)
+-- ----------------------------------------------------------------------------
+grant usage on schema public to anon, authenticated;
+
+grant select, insert, update, delete on table
+  public.profiles,
+  public.projects,
+  public.project_members,
+  public.project_invitations,
+  public.project_workspaces,
+  public.requirements,
+  public.test_cases,
+  public.test_data,
+  public.test_plans,
+  public.test_cycles,
+  public.test_runs,
+  public.bugs
+to authenticated;
+
+alter default privileges in schema public
+  grant select, insert, update, delete on tables to authenticated;
+
+grant execute on function public.is_project_member(uuid) to authenticated;
+grant execute on function public.is_project_writer(uuid) to authenticated;
+grant execute on function public.is_project_admin(uuid) to authenticated;
+
 -- Refresh PostgREST schema cache immediately so tables and RPCs are available right away
 notify pgrst, 'reload schema';
