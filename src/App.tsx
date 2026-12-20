@@ -51,6 +51,7 @@ import {
   deleteProjectInStore,
   fetchAccessibleProjects,
   persistProjectInStore,
+  resetDemoProjectInStore,
   verifyProjectAccess,
 } from './services/workspaceBackend';
 import type { ProjectWithRole, UserProfile } from './types/auth';
@@ -766,6 +767,11 @@ function WorkspaceShell({
   };
 
   const handleDeleteProject = async (projectId: string) => {
+    const target = projectsWithRoles.find((entry) => entry.project.id === projectId)?.project;
+    if (target?.isDemo) {
+      setPersistError('The demo reference project cannot be deleted.');
+      return;
+    }
     try {
       await deleteProjectInStore(projectId);
       const remaining = projectsWithRoles.filter((entry) => entry.project.id !== projectId);
@@ -788,6 +794,36 @@ function WorkspaceShell({
       }
     } catch (err) {
       setPersistError(err instanceof Error ? err.message : 'Unable to delete project.');
+    }
+  };
+
+  const handleResetDemoProject = async () => {
+    const editing = projectModalState.editing;
+    if (!editing?.isDemo) return;
+    const role =
+      projectsWithRoles.find((entry) => entry.project.id === editing.id)?.role ??
+      activeProjectRole;
+    if (!role) return;
+    try {
+      const freshDemo = await resetDemoProjectInStore(user.id, role, editing.id);
+      const hydrated = hydrateProjectAutomation(freshDemo);
+      setProjectsWithRoles((prev) =>
+        prev.map((entry) =>
+          entry.project.id === hydrated.id ? { ...entry, project: hydrated } : entry,
+        ),
+      );
+      setActiveSuiteId(hydrated.suites[0]?.id ?? null);
+      setActiveRunId(hydrated.testRuns[0]?.id ?? null);
+      setSelectedCaseId(null);
+      setSelectedBugId(null);
+      recordActivity(
+        hydrated,
+        'project',
+        'Reset demo project data',
+        'Restored original SauceDemo E-Commerce (https://www.saucedemo.com) sample data.',
+      );
+    } catch (err) {
+      setPersistError(err instanceof Error ? err.message : 'Unable to reset demo project.');
     }
   };
 
@@ -2874,6 +2910,7 @@ function WorkspaceShell({
           existingProject={projectModalState.editing}
           initialExpandEnvironments={projectModalState.expandEnvironments}
           onSave={handleSaveProject}
+          onResetDemo={projectModalState.editing?.isDemo ? handleResetDemoProject : undefined}
           onClose={() => setProjectModalState({ open: false, editing: null })}
         />
       )}

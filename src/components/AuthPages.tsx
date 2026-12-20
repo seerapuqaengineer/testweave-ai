@@ -11,7 +11,6 @@ import {
   User,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { isSupabaseConfigured } from '../lib/supabase';
 import {
   claimInitialAdmin,
   completePasswordReset,
@@ -319,14 +318,10 @@ export function LoginPage() {
 
             <div>
               <label htmlFor="login-identifier" className="block text-xs font-medium text-slate-700">
-                {isSupabaseConfigured ? 'Email address' : 'Username or Email'}
+                Username or Email
               </label>
               <div className="relative mt-1.5">
-                {isSupabaseConfigured ? (
-                  <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                ) : (
-                  <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                )}
+                <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                 <input
                   id="login-identifier"
                   type="text"
@@ -334,7 +329,7 @@ export function LoginPage() {
                   required
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder={isSupabaseConfigured ? 'you@company.com' : 'admin or you@company.com'}
+                  placeholder="admin or you@company.com"
                   className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                 />
               </div>
@@ -376,6 +371,40 @@ export function LoginPage() {
               <ArrowRight className="h-4 w-4" />
             </button>
           </form>
+
+          <div className="mt-5 rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-3 text-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 font-semibold text-blue-900">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                  <span>Demo Admin Login</span>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                  Use{' '}
+                  <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] font-semibold text-slate-800 border border-blue-200/80">
+                    admin
+                  </code>{' '}
+                  /{' '}
+                  <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] font-semibold text-slate-800 border border-blue-200/80">
+                    admin
+                  </code>{' '}
+                  to explore the pre-configured SauceDemo E-Commerce app (
+                  <span className="font-mono text-[11px] text-slate-700">saucedemo.com</span>).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setIdentifier('admin');
+                  setPassword('admin');
+                }}
+                className="shrink-0 rounded-md border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-100/60 whitespace-nowrap"
+              >
+                Use Demo
+              </button>
+            </div>
+          </div>
 
           <div className="mt-5 border-t border-slate-200 pt-4 text-center text-xs text-slate-600">
             New to TestWeave AI?{' '}

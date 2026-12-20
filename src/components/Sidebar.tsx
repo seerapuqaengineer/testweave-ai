@@ -429,7 +429,15 @@ export function Sidebar({
                               {proj.key} · {proj.suites.length} suites · {projCases} cases
                             </div>
                           </button>
-                          {isAdmin &&
+                          {proj.isDemo ? (
+                            <span
+                              title="Protected demo reference project"
+                              className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-blue-600"
+                            >
+                              <Lock className="h-3 w-3" />
+                            </span>
+                          ) : (
+                            isAdmin &&
                             (confirmDeleteProjectId === proj.id ? (
                               <div className="ml-1 flex items-center gap-1 text-[11px] shrink-0">
                                 <button
@@ -460,7 +468,8 @@ export function Sidebar({
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
-                            ))}
+                            ))
+                          )}
                         </div>
                       );
                     })}

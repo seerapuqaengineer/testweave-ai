@@ -1,3 +1,7 @@
+import {
+  createDemoEcommerceProject,
+  DEMO_ECOMMERCE_PROJECT_ID,
+} from '../data/demoEcommerceProject';
 import type {
   AdminAccountItem,
   AdminBootstrapStatus,
@@ -13,8 +17,8 @@ import type { QAProject } from '../types/qa';
 const STORE_KEY = 'testweave_local_workspace_v1';
 const SESSION_KEY = 'testweave_local_session_v1';
 const DEFAULT_ADMIN_ID = '00000000-0000-4000-8000-000000000001';
-const DEFAULT_ADMIN_USERNAME = 'admin';
-const DEFAULT_ADMIN_EMAIL = 'admin@testweave.local';
+export const DEFAULT_ADMIN_USERNAME = 'admin';
+export const DEFAULT_ADMIN_EMAIL = 'admin@testweave.local';
 // Precomputed PBKDF2-SHA256 hash (100,000 iterations, random 16-byte salt) for client-only demo mode.
 // Only used when Supabase is not configured; never used on the server or with Supabase Auth.
 const DEFAULT_ADMIN_HASH =
@@ -213,13 +217,15 @@ function buildDefaultAdminUser(): StoredLocalUser {
 }
 
 function createEmptyStore(): LocalWorkspaceStoreData {
-  return {
+  const store: LocalWorkspaceStoreData = {
     users: [buildDefaultAdminUser()],
     projects: [],
     members: [],
     invitations: [],
     resetTokens: [],
   };
+  ensureDefaultDemoProject(store);
+  return store;
 }
 
 function ensureDefaultAdmin(store: LocalWorkspaceStoreData): boolean {
@@ -233,6 +239,45 @@ function ensureDefaultAdmin(store: LocalWorkspaceStoreData): boolean {
     return true;
   }
   return false;
+}
+
+function ensureDefaultDemoProject(store: LocalWorkspaceStoreData): boolean {
+  const adminUser =
+    store.users.find(
+      (u) =>
+        u.username?.toLowerCase() === DEFAULT_ADMIN_USERNAME ||
+        u.email.toLowerCase() === DEFAULT_ADMIN_EMAIL,
+    ) ?? store.users.find((u) => u.isWorkspaceAdmin);
+  if (!adminUser) return false;
+
+  let changed = false;
+  let demoRecord = store.projects.find((p) => p.project.id === DEMO_ECOMMERCE_PROJECT_ID);
+
+  if (!demoRecord) {
+    const demoProject = createDemoEcommerceProject();
+    demoRecord = {
+      ownerId: adminUser.id,
+      project: demoProject,
+    };
+    store.projects.push(demoRecord);
+    changed = true;
+  }
+
+  const hasMember = store.members.some(
+    (m) => m.projectId === DEMO_ECOMMERCE_PROJECT_ID && m.userId === adminUser.id,
+  );
+  if (!hasMember) {
+    store.members.push({
+      id: generateId(),
+      projectId: DEMO_ECOMMERCE_PROJECT_ID,
+      userId: adminUser.id,
+      role: 'admin',
+      joinedAt: demoRecord.project.createdAt,
+    });
+    changed = true;
+  }
+
+  return changed;
 }
 
 function loadStore(): LocalWorkspaceStoreData {
@@ -251,7 +296,9 @@ function loadStore(): LocalWorkspaceStoreData {
       invitations: Array.isArray(parsed.invitations) ? parsed.invitations : [],
       resetTokens: Array.isArray(parsed.resetTokens) ? parsed.resetTokens : [],
     };
-    if (ensureDefaultAdmin(store)) {
+    const adminChanged = ensureDefaultAdmin(store);
+    const demoChanged = ensureDefaultDemoProject(store);
+    if (adminChanged || demoChanged) {
       saveStore(store);
     }
     return store;
@@ -279,6 +326,11 @@ function readSession(): LocalSessionRecord | null {
   } catch {
     return null;
   }
+}
+
+export function hasActiveLocalSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  return readSession() !== null;
 }
 
 function writeSession(userId: string): void {
@@ -579,6 +631,10 @@ export async function deleteLocalProject(projectId: string): Promise<void> {
   const record = store.projects.find((p) => p.project.id === projectId);
   if (!record) return;
 
+  if (record.project.isDemo || record.project.id === DEMO_ECOMMERCE_PROJECT_ID) {
+    throw new Error('The demo reference project cannot be deleted.');
+  }
+
   const role = resolveMemberRole(store, record, user);
   if (role !== 'admin') {
     throw new Error('Only project admins can delete a project.');
@@ -588,6 +644,36 @@ export async function deleteLocalProject(projectId: string): Promise<void> {
   store.members = store.members.filter((m) => m.projectId !== projectId);
   store.invitations = store.invitations.filter((inv) => inv.projectId !== projectId);
   saveStore(store);
+}
+
+export async function resetLocalDemoProject(): Promise<QAProject> {
+  const store = loadStore();
+  const user = requireAuthenticatedLocalUser(store);
+  const freshDemo = createDemoEcommerceProject();
+  const existing = store.projects.find((p) => p.project.id === DEMO_ECOMMERCE_PROJECT_ID);
+
+  if (existing) {
+    const role = resolveMemberRole(store, existing, user);
+    if (role !== 'admin') {
+      throw new Error('Only project admins can reset demo data.');
+    }
+    existing.project = freshDemo;
+  } else {
+    store.projects.push({
+      ownerId: user.id,
+      project: freshDemo,
+    });
+    store.members.push({
+      id: generateId(),
+      projectId: freshDemo.id,
+      userId: user.id,
+      role: 'admin',
+      joinedAt: freshDemo.createdAt,
+    });
+  }
+
+  saveStore(store);
+  return freshDemo;
 }
 
 export async function fetchLocalTeamAndInvites(): Promise<{
