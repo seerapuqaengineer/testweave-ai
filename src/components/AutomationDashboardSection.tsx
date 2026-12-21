@@ -171,17 +171,17 @@ export function AutomationDashboardSection({
         </div>
       </section>
 
-      {/* Project-Wise Automation Frameworks Table */}
+      {/* Automation Framework & VS Code Sync */}
       <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Code2 className="h-4 w-4 text-blue-700 shrink-0" />
             <h2 className="font-display text-sm font-semibold text-slate-900">
-              Project-Wise Automation Frameworks & VS Code Sync
+              Automation Framework &amp; VS Code Sync
             </h2>
           </div>
           <span className="text-xs text-slate-500">
-            Each project maintains its own framework, environments, and local VS Code link
+            Framework, environments, and local VS Code link for this project
           </span>
         </div>
 

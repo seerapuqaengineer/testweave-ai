@@ -1,23 +1,28 @@
 import { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
+  ArrowRight,
   ArrowUpRight,
-  CheckCircle2,
+  ClipboardCheck,
   Clock,
+  Code2,
   FolderKanban,
   PlayCircle,
-  Plus,
-  ShieldAlert,
+  Sparkles,
 } from 'lucide-react';
 import type {
   ActivityEvent,
   QAProject,
-  RiskArea,
   TestCategory,
   TestRun,
   TestRunEntry,
 } from '../types/qa';
-import { ALL_CATEGORIES, CATEGORY_META, isBugActive } from '../types/qa';
+import {
+  ALL_CATEGORIES,
+  AUTOMATION_FRAMEWORK_META,
+  CATEGORY_META,
+  isBugActive,
+} from '../types/qa';
+import { createInitialAutomationWorkspace } from '../utils/automationWorkspace';
 import { EmptyWorkspaceView } from './AccessDeniedView';
 import { AiTestingDashboardSection } from './AiTestingDashboardSection';
 import { AutomationDashboardSection } from './AutomationDashboardSection';
@@ -147,21 +152,13 @@ export function DashboardView({
   onOpenTraceability,
 }: DashboardViewProps) {
   const [dashboardSection, setDashboardSection] = useState<
-    'qa-management' | 'ai-testing' | 'automation'
-  >('qa-management');
+    'overview' | 'manual-qa' | 'ai-testing' | 'automation'
+  >('overview');
   const [runFilter, setRunFilter] = useState<'all' | 'In Progress' | 'Completed'>('all');
-  const [activityProjectFilter, setActivityProjectFilter] = useState<string>('all');
 
-  const portfolio = useMemo(() => {
-    let totalSuites = 0;
-    let totalCases = 0;
-    let totalPlans = 0;
-    let totalRuns = 0;
-    let activeRuns = 0;
-    let totalReqs = 0;
-    let coveredReqs = 0;
-    let totalDatasets = 0;
+  const activeProject = projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
 
+  const projectSummary = useMemo(() => {
     const categoryCounts: Record<TestCategory, number> = {
       positive: 0,
       negative: 0,
@@ -170,78 +167,86 @@ export function DashboardView({
       security: 0,
     };
 
+    if (!activeProject) {
+      return {
+        totalSuites: 0,
+        totalCases: 0,
+        totalPlans: 0,
+        aiPlansCount: 0,
+        totalRuns: 0,
+        aiRunsCount: 0,
+        totalReqs: 0,
+        totalDatasets: 0,
+        automatedCases: 0,
+        automationCoveragePct: 0,
+        automationFilesCount: 0,
+        recordedFlowsCount: 0,
+        automationRunsCount: 0,
+        automationPassed: 0,
+        automationHealed: 0,
+        automationFailed: 0,
+        automationPassRate: 0,
+        pendingHealsCount: 0,
+        frameworkLabel: 'Playwright',
+        categoryCounts,
+        overallExec: computeRunStats([]),
+        flattenedRuns: [] as Array<{ project: QAProject; run: TestRun; stats: RunStats }>,
+      };
+    }
+
+    const ws =
+      activeProject.automationWorkspace ?? createInitialAutomationWorkspace(activeProject, false);
+    const totalSuites = activeProject.suites.length;
+    const totalPlans = activeProject.testPlans.length;
+    const aiPlansCount = activeProject.testPlans.filter((p) => p.createdBy === 'AI').length;
+    const totalRuns = activeProject.testRuns.length;
+    const totalDatasets = activeProject.testDataSets?.length ?? 0;
+
+    let totalCases = 0;
+    let totalReqs = activeProject.customRequirements?.length ?? 0;
+    for (const suite of activeProject.suites) {
+      totalCases += suite.testCases.length;
+      totalReqs += suite.requirements.length;
+      for (const tc of suite.testCases) {
+        categoryCounts[tc.category] = (categoryCounts[tc.category] ?? 0) + 1;
+      }
+    }
+
+    const linkedAutoIds = new Set<string>();
+    ws.files.forEach((f) => f.linkedTestCaseIds.forEach((id) => linkedAutoIds.add(id)));
+    const automatedCases = Math.min(totalCases, linkedAutoIds.size);
+    const automationCoveragePct =
+      totalCases > 0 ? Math.round((automatedCases / totalCases) * 100) : 0;
+
+    const aiRunsCount = activeProject.testRuns.filter(
+      (run) =>
+        run.executionMode === 'AI Playwright' ||
+        run.executionMode === 'Hybrid' ||
+        run.entries.some((e) => e.executionSource === 'AI Playwright'),
+    ).length;
+
+    let automationPassed = 0;
+    let automationHealed = 0;
+    let automationFailed = 0;
+    for (const run of ws.runs) {
+      automationPassed += run.passed;
+      automationHealed += run.healed;
+      automationFailed += run.failed;
+    }
+    const autoExecuted = automationPassed + automationHealed + automationFailed;
+    const automationPassRate =
+      autoExecuted > 0
+        ? Math.round(((automationPassed + automationHealed) / autoExecuted) * 100)
+        : 0;
+    const pendingHealsCount = ws.healEvents.filter((h) => h.status === 'Pending').length;
+
     const allRunEntries: TestRunEntry[] = [];
     const flattenedRuns: Array<{ project: QAProject; run: TestRun; stats: RunStats }> = [];
-    const openIssues: Array<{
-      project: QAProject;
-      run: TestRun;
-      entry: TestRunEntry;
-      testCaseTitle: string;
-    }> = [];
-    const highRisks: Array<{ project: QAProject; suiteTitle: string; risk: RiskArea }> = [];
-
-    for (const project of projects) {
-      totalSuites += project.suites.length;
-      totalPlans += project.testPlans.length;
-      totalRuns += project.testRuns.length;
-      totalDatasets += project.testDataSets?.length ?? 0;
-
-      const caseLookup = new Map<string, string>();
-
-      for (const suite of project.suites) {
-        totalCases += suite.testCases.length;
-        totalReqs += suite.requirements.length;
-
-        const coveredIds = new Set<string>();
-        for (const tc of suite.testCases) {
-          categoryCounts[tc.category] = (categoryCounts[tc.category] ?? 0) + 1;
-          caseLookup.set(`${suite.id}::${tc.id}`, tc.title);
-          for (const reqId of tc.requirementIds) {
-            coveredIds.add(reqId);
-          }
-        }
-        for (const req of suite.requirements) {
-          if (coveredIds.has(req.id)) coveredReqs += 1;
-        }
-
-        for (const risk of suite.riskAreas) {
-          if (risk.severity === 'Critical' || risk.severity === 'High') {
-            highRisks.push({ project, suiteTitle: suite.suiteTitle, risk });
-          }
-        }
-      }
-
-      const customReqs = project.customRequirements ?? [];
-      if (customReqs.length > 0) {
-        totalReqs += customReqs.length;
-        const allProjectCoveredIds = new Set<string>();
-        for (const suite of project.suites) {
-          for (const tc of suite.testCases) {
-            for (const reqId of tc.requirementIds) allProjectCoveredIds.add(reqId);
-          }
-        }
-        for (const req of customReqs) {
-          if (allProjectCoveredIds.has(req.id)) coveredReqs += 1;
-        }
-      }
-
-      for (const run of project.testRuns) {
-        if (run.status === 'In Progress') activeRuns += 1;
-        const stats = computeRunStats(run.entries);
-        flattenedRuns.push({ project, run, stats });
-
-        for (const entry of run.entries) {
-          allRunEntries.push(entry);
-          if (entry.status === 'Fail' || entry.status === 'Blocked') {
-            openIssues.push({
-              project,
-              run,
-              entry,
-              testCaseTitle:
-                caseLookup.get(`${entry.suiteId}::${entry.testCaseId}`) ?? entry.testCaseId,
-            });
-          }
-        }
+    for (const run of activeProject.testRuns) {
+      const stats = computeRunStats(run.entries);
+      flattenedRuns.push({ project: activeProject, run, stats });
+      for (const entry of run.entries) {
+        allRunEntries.push(entry);
       }
     }
 
@@ -249,64 +254,76 @@ export function DashboardView({
       (a, b) => new Date(b.run.updatedAt).getTime() - new Date(a.run.updatedAt).getTime(),
     );
 
-    highRisks.sort((a, b) => {
-      if (a.risk.severity === b.risk.severity) return 0;
-      return a.risk.severity === 'Critical' ? -1 : 1;
-    });
-
     const overallExec = computeRunStats(allRunEntries);
-    const traceabilityPct = totalReqs > 0 ? Math.round((coveredReqs / totalReqs) * 100) : 0;
 
     return {
       totalSuites,
       totalCases,
       totalPlans,
+      aiPlansCount,
       totalRuns,
-      activeRuns,
+      aiRunsCount,
       totalReqs,
-      coveredReqs,
-      traceabilityPct,
       totalDatasets,
+      automatedCases,
+      automationCoveragePct,
+      automationFilesCount: ws.files.length,
+      recordedFlowsCount: ws.recordedFlows.length,
+      automationRunsCount: ws.runs.length,
+      automationPassed,
+      automationHealed,
+      automationFailed,
+      automationPassRate,
+      pendingHealsCount,
+      frameworkLabel: AUTOMATION_FRAMEWORK_META[ws.framework].label,
       categoryCounts,
       overallExec,
       flattenedRuns,
-      openIssues,
-      highRisks,
     };
-  }, [projects]);
+  }, [activeProject]);
 
   const filteredRuns = useMemo(() => {
-    if (runFilter === 'all') return portfolio.flattenedRuns;
-    return portfolio.flattenedRuns.filter((item) => item.run.status === runFilter);
-  }, [portfolio.flattenedRuns, runFilter]);
+    if (runFilter === 'all') return projectSummary.flattenedRuns;
+    return projectSummary.flattenedRuns.filter((item) => item.run.status === runFilter);
+  }, [projectSummary.flattenedRuns, runFilter]);
 
   const filteredActivities = useMemo(() => {
-    const sorted = [...activities].sort(
-      (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
-    );
-    if (activityProjectFilter === 'all') return sorted.slice(0, 14);
-    return sorted.filter((ev) => ev.projectId === activityProjectFilter).slice(0, 14);
-  }, [activities, activityProjectFilter]);
-
-  const activeProject = projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
+    if (!activeProject) return [];
+    return [...activities]
+      .filter((ev) => ev.projectId === activeProject.id)
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 14);
+  }, [activities, activeProject]);
 
   if (!activeProject) {
     return <EmptyWorkspaceView onOpenCreateProject={onOpenCreateProject} />;
   }
 
-  const dashboardHeading = `${activeProject.name} Dashboard`;
+  const dashboardHeading =
+    dashboardSection === 'manual-qa'
+      ? `${activeProject.name} Manual QA Dashboard`
+      : dashboardSection === 'ai-testing'
+        ? `${activeProject.name} AI Testing Dashboard`
+        : dashboardSection === 'automation'
+          ? `${activeProject.name} Automation Studio Dashboard`
+          : `${activeProject.name} QA Management Dashboard`;
+
+  const latestRun = activeProject.testRuns[0];
+  const latestStats = latestRun ? computeRunStats(latestRun.entries) : null;
+  const readiness = getReleaseReadiness(activeProject);
+  const openBugsCount = (activeProject.bugs ?? []).filter((b) => isBugActive(b.status)).length;
 
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-        {/* Header Row + QA Management / AI Testing / Automation Studio Switcher */}
+        {/* Header Row + Overview / Manual QA / AI Testing / Automation Studio Switcher */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
               {dashboardHeading}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Executive views for QA Management, AI Testing, and Automation Studio for{' '}
+              Overview across Manual QA, AI Testing, and Automation Studio for{' '}
               <span className="font-medium text-slate-800">{activeProject.name}</span>.
             </p>
           </div>
@@ -319,15 +336,28 @@ export function DashboardView({
               <button
                 type="button"
                 role="tab"
-                aria-selected={dashboardSection === 'qa-management'}
-                onClick={() => setDashboardSection('qa-management')}
+                aria-selected={dashboardSection === 'overview'}
+                onClick={() => setDashboardSection('overview')}
                 className={`rounded-md px-3 py-1.5 font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  dashboardSection === 'qa-management'
+                  dashboardSection === 'overview'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                QA Management
+                Overview
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={dashboardSection === 'manual-qa'}
+                onClick={() => setDashboardSection('manual-qa')}
+                className={`rounded-md px-3 py-1.5 font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  dashboardSection === 'manual-qa'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Manual QA
               </button>
               <button
                 type="button"
@@ -356,28 +386,19 @@ export function DashboardView({
                 Automation Studio
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={onOpenCreateProject}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>New Project</span>
-            </button>
           </div>
         </div>
 
         {dashboardSection === 'automation' ? (
           <AutomationDashboardSection
-            projects={projects}
-            activeProjectId={activeProjectId}
+            projects={[activeProject]}
+            activeProjectId={activeProject.id}
             onOpenProjectAutomation={onOpenProjectAutomation}
           />
         ) : dashboardSection === 'ai-testing' ? (
           <AiTestingDashboardSection
-            projects={projects}
-            activeProjectId={activeProjectId}
+            projects={[activeProject]}
+            activeProjectId={activeProject.id}
             activities={activities}
             onOpenDesignTestCases={onOpenProject}
             onOpenProjectRun={onOpenProjectRun}
@@ -388,25 +409,357 @@ export function DashboardView({
             onOpenRequirements={onOpenRequirements}
             onOpenTraceability={onOpenTraceability}
           />
+        ) : dashboardSection === 'overview' ? (
+          <>
+            {/* Combined Project Overview KPI Strip */}
+            <section
+              aria-label="Project overview summary metrics"
+              className="grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4"
+            >
+              <div className="p-5">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>Release Readiness</span>
+                  <span className="font-mono text-slate-600">{activeProject.releaseVersion}</span>
+                </div>
+                <div className="mt-1.5">
+                  <span className={`font-display text-lg font-bold ${readiness.toneClass}`}>
+                    {readiness.label}
+                  </span>
+                </div>
+                <div className="mt-2 text-xs text-slate-500 tabular-nums">
+                  {openBugsCount > 0 ? (
+                    <span className="font-medium text-red-700">
+                      {openBugsCount} open {openBugsCount === 1 ? 'bug' : 'bugs'} ·{' '}
+                    </span>
+                  ) : null}
+                  {projectSummary.totalSuites} {projectSummary.totalSuites === 1 ? 'suite' : 'suites'} ·{' '}
+                  {projectSummary.totalReqs} reqs
+                </div>
+              </div>
+
+              <div className="p-5">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>Test Cases &amp; Coverage</span>
+                  <span className="font-mono text-blue-700 tabular-nums">
+                    {projectSummary.automationCoveragePct}% linked
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-baseline gap-2">
+                  <span className="font-display text-2xl font-bold tabular-nums text-slate-900">
+                    {projectSummary.totalCases}
+                  </span>
+                  <span className="text-xs text-slate-500">total test cases</span>
+                </div>
+                <div className="mt-2 text-xs text-slate-500 tabular-nums">
+                  {projectSummary.automatedCases} linked to specs · {projectSummary.totalDatasets} datasets
+                </div>
+              </div>
+
+              <div className="p-5">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>Execution Rate</span>
+                  <span className="font-mono tabular-nums text-slate-700">
+                    {projectSummary.overallExec.executed}/{projectSummary.overallExec.total}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-baseline gap-2">
+                  <span className="font-display text-2xl font-bold tabular-nums text-slate-900">
+                    {projectSummary.overallExec.executionRate}%
+                  </span>
+                  <span className="text-xs text-slate-500 tabular-nums">
+                    across {projectSummary.totalRuns} {projectSummary.totalRuns === 1 ? 'run' : 'runs'}
+                  </span>
+                </div>
+                <div className="mt-2 flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                  <span className="text-emerald-700">Pass {projectSummary.overallExec.pass}</span>
+                  <span className="text-slate-300">·</span>
+                  <span className="text-red-700">Fail {projectSummary.overallExec.fail}</span>
+                  <span className="text-slate-300">·</span>
+                  <span className="text-amber-700">
+                    Blk {projectSummary.overallExec.blocked + projectSummary.overallExec.retest}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-5">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>Automation Health</span>
+                  <span className="font-mono text-slate-600 tabular-nums">
+                    {projectSummary.automationPassRate}% pass
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-baseline gap-2">
+                  <span className="font-display text-2xl font-bold tabular-nums text-slate-900">
+                    {projectSummary.automationFilesCount}
+                  </span>
+                  <span className="text-xs text-slate-500">framework files</span>
+                </div>
+                <div className="mt-2 text-xs text-slate-500 tabular-nums">
+                  {projectSummary.recordedFlowsCount} recorded flows ·{' '}
+                  {projectSummary.pendingHealsCount} pending heals
+                </div>
+              </div>
+            </section>
+
+            {/* Track Breakdown Cards */}
+            <section
+              aria-label="Testing tracks overview"
+              className="grid grid-cols-1 gap-4 md:grid-cols-3"
+            >
+              <button
+                type="button"
+                onClick={() => setDashboardSection('manual-qa')}
+                className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/20"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <ClipboardCheck className="h-4 w-4 text-blue-700 shrink-0" />
+                    <span>Manual QA</span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-700" />
+                </div>
+                <p className="mt-2 text-xs text-slate-600">
+                  Suites, test plans, manual runs, and release sign-off status.
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
+                  <span>{projectSummary.totalSuites} suites</span>
+                  <span className="text-slate-300">·</span>
+                  <span>{projectSummary.totalPlans} plans</span>
+                  <span className="text-slate-300">·</span>
+                  <span>{projectSummary.totalRuns} runs</span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDashboardSection('ai-testing')}
+                className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/20"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <Sparkles className="h-4 w-4 text-blue-700 shrink-0" />
+                    <span>AI Testing</span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-700" />
+                </div>
+                <p className="mt-2 text-xs text-slate-600">
+                  AI-generated cases, AI sprint plans, synced datasets, and AI runs.
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
+                  <span>{projectSummary.totalCases} cases</span>
+                  <span className="text-slate-300">·</span>
+                  <span>{projectSummary.aiPlansCount} AI plans</span>
+                  <span className="text-slate-300">·</span>
+                  <span>{projectSummary.aiRunsCount + projectSummary.automationRunsCount} AI runs</span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDashboardSection('automation')}
+                className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/20"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <Code2 className="h-4 w-4 text-blue-700 shrink-0" />
+                    <span>Automation Studio</span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-700" />
+                </div>
+                <p className="mt-2 text-xs text-slate-600">
+                  {projectSummary.frameworkLabel} framework, VS Code sync, recorded flows, and self-healing.
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
+                  <span>{projectSummary.automationFilesCount} files</span>
+                  <span className="text-slate-300">·</span>
+                  <span>{projectSummary.recordedFlowsCount} flows</span>
+                  <span className="text-slate-300">·</span>
+                  <span>{projectSummary.automationRunsCount} auto runs</span>
+                </div>
+              </button>
+            </section>
+
+            {/* Recent Test Runs & Execution Status */}
+            <section
+              aria-labelledby="overview-runs-heading"
+              className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+                <div className="flex items-center gap-2">
+                  <PlayCircle className="h-4 w-4 text-blue-700 shrink-0" />
+                  <h2
+                    id="overview-runs-heading"
+                    className="font-display text-sm font-semibold text-slate-900"
+                  >
+                    Test Runs &amp; Execution Status
+                  </h2>
+                </div>
+                {onOpenProjectReports && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenProjectReports(activeProject.id)}
+                    className="inline-flex items-center rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    Reports
+                  </button>
+                )}
+              </div>
+
+              {projectSummary.flattenedRuns.length === 0 ? (
+                <div className="px-5 py-12 text-center text-xs text-slate-500">
+                  No test runs started yet for {activeProject.name}. Launch a run from this project&apos;s Test Plans or Test Cases.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {projectSummary.flattenedRuns.slice(0, 6).map(({ project, run, stats }) => (
+                    <div
+                      key={`${project.id}-${run.id}`}
+                      className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between hover:bg-slate-50/70 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-mono text-xs text-slate-500">{run.id}</span>
+                          <span className="truncate text-sm font-medium text-slate-900">
+                            {run.name}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                          <span>{run.environment}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono">{run.buildVersion}</span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={
+                              run.status === 'Completed'
+                                ? 'text-emerald-700 font-medium'
+                                : 'text-blue-700 font-medium'
+                            }
+                          >
+                            {run.status}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-4 shrink-0">
+                        <div className="w-40">
+                          <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                            <span className="text-emerald-700">{stats.pass}P</span>
+                            <span className="text-red-700">{stats.fail}F</span>
+                            <span className="text-amber-700">{stats.blocked + stats.retest}B</span>
+                            <span className="text-slate-500">{stats.notRun}N</span>
+                          </div>
+                          <div className="mt-1 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                            {stats.total > 0 && (
+                              <>
+                                <div
+                                  className="bg-emerald-600"
+                                  style={{ width: `${(stats.pass / stats.total) * 100}%` }}
+                                />
+                                <div
+                                  className="bg-red-600"
+                                  style={{ width: `${(stats.fail / stats.total) * 100}%` }}
+                                />
+                                <div
+                                  className="bg-amber-500"
+                                  style={{
+                                    width: `${((stats.blocked + stats.retest) / stats.total) * 100}%`,
+                                  }}
+                                />
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => onOpenProjectRun(project.id, run.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap"
+                        >
+                          <span>Inspect</span>
+                          <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Recent Updates */}
+            <section
+              aria-labelledby="overview-updates-heading"
+              className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+                <div className="flex items-center gap-2">
+                  <Clock className="h-4 w-4 text-slate-500 shrink-0" />
+                  <h2
+                    id="overview-updates-heading"
+                    className="font-display text-sm font-semibold text-slate-900"
+                  >
+                    Recent Updates
+                  </h2>
+                </div>
+                <span className="font-mono text-xs text-slate-500">
+                  {activeProject.key} · {activeProject.name}
+                </span>
+              </div>
+
+              {filteredActivities.length === 0 ? (
+                <div className="px-5 py-8 text-center text-xs text-slate-500">
+                  No recent activity recorded for {activeProject.name} yet. Generate a test suite, launch a run, or generate test data to see live updates here.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {filteredActivities.map((event) => (
+                    <div
+                      key={event.id}
+                      className="flex flex-col gap-1 px-5 py-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                          <span className="font-medium text-slate-500">
+                            {ACTIVITY_TYPE_LABEL[event.type]}
+                          </span>
+                          <span className="text-slate-400">·</span>
+                          <span className="font-medium text-slate-900">{event.title}</span>
+                        </div>
+                        {event.detail && (
+                          <p className="mt-0.5 text-[11px] text-slate-600">{event.detail}</p>
+                        )}
+                      </div>
+                      <span className="font-mono text-[11px] text-slate-400 shrink-0 tabular-nums">
+                        {formatShortTimestamp(event.timestamp)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
         ) : (
           <>
-        {/* Portfolio KPI Strip (Flat hairline row) */}
+        {/* Project KPI Strip (Flat hairline row) */}
         <section
-          aria-label="Portfolio summary metrics"
-          className="grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4"
+          aria-label="Project summary metrics"
+          className="grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-3 sm:divide-y-0 sm:divide-x"
         >
           <div className="p-5">
-            <div className="text-xs font-medium text-slate-500">Open Projects</div>
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Suites &amp; Test Plans</span>
+              <span className="font-mono text-slate-600">{activeProject.releaseVersion}</span>
+            </div>
             <div className="mt-1.5 flex items-baseline gap-2">
               <span className="font-display text-2xl font-bold tabular-nums text-slate-900">
-                {projects.length}
+                {projectSummary.totalSuites}
               </span>
               <span className="text-xs text-slate-500 tabular-nums">
-                {portfolio.totalSuites} suites · {portfolio.totalPlans} plans
+                {projectSummary.totalSuites === 1 ? 'suite' : 'suites'} · {projectSummary.totalPlans}{' '}
+                {projectSummary.totalPlans === 1 ? 'plan' : 'plans'}
               </span>
             </div>
             <div className="mt-2 text-xs text-slate-500 tabular-nums">
-              {portfolio.totalDatasets} saved test datasets
+              {projectSummary.totalDatasets} saved test datasets · {projectSummary.totalReqs} reqs
             </div>
           </div>
 
@@ -415,7 +768,7 @@ export function DashboardView({
               <span>AI Test Cases</span>
               <button
                 type="button"
-                onClick={() => onOpenProject(activeProjectId)}
+                onClick={() => onOpenProject(activeProject.id)}
                 className="font-medium text-blue-700 hover:underline whitespace-nowrap"
               >
                 Open Test Cases
@@ -423,14 +776,14 @@ export function DashboardView({
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
               <span className="font-display text-2xl font-bold tabular-nums text-slate-900">
-                {portfolio.totalCases}
+                {projectSummary.totalCases}
               </span>
               <span className="text-xs text-slate-500">generated test cases</span>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums text-slate-600">
               {ALL_CATEGORIES.map((cat, idx) => (
                 <span key={cat}>
-                  {CATEGORY_META[cat].shortLabel.slice(0, 3)} {portfolio.categoryCounts[cat]}
+                  {CATEGORY_META[cat].shortLabel.slice(0, 3)} {projectSummary.categoryCounts[cat]}
                   {idx < ALL_CATEGORIES.length - 1 ? ' ·' : ''}
                 </span>
               ))}
@@ -441,516 +794,289 @@ export function DashboardView({
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
               <span>Test Execution Status</span>
               <span className="font-mono tabular-nums text-slate-700">
-                {portfolio.overallExec.executed}/{portfolio.overallExec.total}
+                {projectSummary.overallExec.executed}/{projectSummary.overallExec.total}
               </span>
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
               <span className="font-display text-2xl font-bold tabular-nums text-slate-900">
-                {portfolio.overallExec.executionRate}%
+                {projectSummary.overallExec.executionRate}%
               </span>
               <span className="text-xs text-slate-500 tabular-nums">
-                across {portfolio.totalRuns} runs
+                across {projectSummary.totalRuns} {projectSummary.totalRuns === 1 ? 'run' : 'runs'}
               </span>
             </div>
             <div className="mt-2 flex items-center gap-2 font-mono text-[11px] tabular-nums">
-              <span className="text-emerald-700">Pass {portfolio.overallExec.pass}</span>
+              <span className="text-emerald-700">Pass {projectSummary.overallExec.pass}</span>
               <span className="text-slate-300">·</span>
-              <span className="text-red-700">Fail {portfolio.overallExec.fail}</span>
+              <span className="text-red-700">Fail {projectSummary.overallExec.fail}</span>
               <span className="text-slate-300">·</span>
               <span className="text-amber-700">
-                Blk {portfolio.overallExec.blocked + portfolio.overallExec.retest}
+                Blk {projectSummary.overallExec.blocked + projectSummary.overallExec.retest}
               </span>
-            </div>
-          </div>
-
-          <div className="p-5">
-            <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500">
-              <span>Stakeholder Watch &amp; Traceability</span>
-              {onOpenTraceability && (
-                <button
-                  type="button"
-                  onClick={onOpenTraceability}
-                  className="font-medium text-blue-700 hover:underline whitespace-nowrap"
-                >
-                  Open RTM
-                </button>
-              )}
-            </div>
-            <div className="mt-1.5 flex items-baseline gap-2">
-              <span
-                className={`font-display text-2xl font-bold tabular-nums ${
-                  portfolio.openIssues.length > 0 ? 'text-red-700' : 'text-emerald-700'
-                }`}
-              >
-                {portfolio.openIssues.length}
-              </span>
-              <span className="text-xs text-slate-500">open fail / blocked cases</span>
-            </div>
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 tabular-nums">
-              <span>
-                RTM coverage:{' '}
-                <span className="font-mono font-medium text-slate-900">
-                  {portfolio.traceabilityPct}%
-                </span>{' '}
-                ({portfolio.coveredReqs}/{portfolio.totalReqs} reqs)
-              </span>
-              {onOpenRequirements && (
-                <>
-                  <span aria-hidden="true" className="text-slate-300">
-                    ·
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onOpenRequirements}
-                    className="font-medium text-blue-700 hover:underline whitespace-nowrap"
-                  >
-                    Requirements
-                  </button>
-                </>
-              )}
             </div>
           </div>
         </section>
 
-        {/* Open Projects Portfolio Table */}
+        {/* Project Release Summary */}
         <section
-          aria-labelledby="open-projects-heading"
+          aria-labelledby="project-summary-heading"
           className="rounded-xl border border-slate-200 bg-white overflow-hidden"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
             <div className="flex items-center gap-2">
               <FolderKanban className="h-4 w-4 text-blue-700 shrink-0" />
               <h2
-                id="open-projects-heading"
+                id="project-summary-heading"
                 className="font-display text-sm font-semibold text-slate-900"
               >
-                Open Projects
+                Release Summary
               </h2>
-              <span className="font-mono text-xs text-slate-500 tabular-nums">
-                ({projects.length})
-              </span>
             </div>
+            <span className="font-mono text-xs text-slate-500">
+              {activeProject.key} · {activeProject.releaseVersion}
+            </span>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[780px] text-left text-xs">
+            <table className="w-full min-w-[720px] text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
-                  <th className="px-5 py-2.5">Project & Target Release</th>
-                  <th className="px-4 py-2.5">Suites & Cases</th>
-                  <th className="px-4 py-2.5">Plans & Runs</th>
+                  <th className="px-5 py-2.5">Target Release</th>
+                  <th className="px-4 py-2.5">Suites &amp; Cases</th>
+                  <th className="px-4 py-2.5">Plans &amp; Runs</th>
                   <th className="px-4 py-2.5 w-52">Latest Run Execution</th>
                   <th className="px-4 py-2.5">Release Readiness</th>
-                  <th className="px-5 py-2.5 text-right">Action</th>
+                  {onOpenProjectReports && <th className="px-5 py-2.5 text-right">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {projects.map((project) => {
-                  const isCurrent = project.id === activeProjectId;
-                  const caseCount = project.suites.reduce(
-                    (sum, s) => sum + s.testCases.length,
-                    0,
-                  );
-                  const reqCount =
-                    project.suites.reduce((sum, s) => sum + s.requirements.length, 0) +
-                    (project.customRequirements?.length ?? 0);
-                  const latestRun = project.testRuns[0];
-                  const latestStats = latestRun ? computeRunStats(latestRun.entries) : null;
-                  const readiness = getReleaseReadiness(project);
-
-                  return (
-                    <tr
-                      key={project.id}
-                      onClick={() => onOpenProject(project.id)}
-                      className={`cursor-pointer transition-colors ${
-                        isCurrent ? 'bg-blue-50/35 hover:bg-blue-50/60' : 'hover:bg-slate-50/80'
-                      }`}
-                    >
-                      <td className="px-5 py-3.5 align-top">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-semibold text-blue-700">
-                            {project.key}
-                          </span>
-                          <span className="font-semibold text-slate-900">{project.name}</span>
-                          {isCurrent && (
-                            <span className="text-[11px] text-slate-500">· Active</span>
-                          )}
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
-                          <span className="font-mono">{project.releaseVersion}</span>
-                          {project.description && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="max-w-xs truncate">{project.description}</span>
-                            </>
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3.5 align-top font-mono tabular-nums text-slate-700">
-                        <div>{caseCount} cases</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">
-                          {project.suites.length} suites · {reqCount} reqs
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3.5 align-top font-mono tabular-nums text-slate-700">
-                        <div>{project.testRuns.length} runs</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">
-                          {project.testPlans.length} test plans
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3.5 align-top">
-                        {latestRun && latestStats ? (
-                          <div>
-                            <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-slate-600">
-                              <span className="truncate max-w-[125px]" title={latestRun.name}>
-                                {latestRun.id} · {latestRun.environment}
-                              </span>
-                              <span>{latestStats.executionRate}%</span>
-                            </div>
-                            <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                              {latestStats.total > 0 && (
-                                <>
-                                  <div
-                                    className="bg-emerald-600"
-                                    style={{
-                                      width: `${(latestStats.pass / latestStats.total) * 100}%`,
-                                    }}
-                                  />
-                                  <div
-                                    className="bg-red-600"
-                                    style={{
-                                      width: `${(latestStats.fail / latestStats.total) * 100}%`,
-                                    }}
-                                  />
-                                  <div
-                                    className="bg-amber-500"
-                                    style={{
-                                      width: `${((latestStats.blocked + latestStats.retest) / latestStats.total) * 100}%`,
-                                    }}
-                                  />
-                                </>
-                              )}
-                            </div>
-                            <div className="mt-1 font-mono text-[11px] tabular-nums text-slate-500">
-                              <span className="text-emerald-700">{latestStats.pass}P</span>
-                              {' · '}
-                              <span className="text-red-700">{latestStats.fail}F</span>
-                              {' · '}
-                              <span className="text-amber-700">
-                                {latestStats.blocked + latestStats.retest}B
-                              </span>
-                              {' · '}
-                              <span>{latestStats.notRun}N</span>
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400">No runs started</span>
-                        )}
-                      </td>
-
-                      <td className="px-4 py-3.5 align-top">
-                        <span className={`text-xs ${readiness.toneClass}`}>{readiness.label}</span>
-                        <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                          {(() => {
-                            const openBugs = (project.bugs ?? []).filter((b) =>
-                              isBugActive(b.status),
-                            ).length;
-                            return openBugs > 0 ? (
-                              <span className="font-medium text-red-700">
-                                {openBugs} open bug{openBugs === 1 ? '' : 's'} ·{' '}
-                              </span>
-                            ) : null;
-                          })()}
-                          Updated {formatShortTimestamp(project.updatedAt)}
-                        </div>
-                      </td>
-
-                      <td className="px-5 py-3.5 align-top text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          {onOpenProjectReports && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenProjectReports(project.id);
-                              }}
-                              className="inline-flex items-center rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap"
-                            >
-                              Reports
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenProject(project.id);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap"
-                          >
-                            <span>Test Cases</span>
-                            <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {/* Two-Column Operational Section: Test Runs + Stakeholder Highlights */}
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-          {/* Active & Recent Test Runs */}
-          <section
-            aria-labelledby="runs-overview-heading"
-            className="xl:col-span-7 rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-              <div className="flex items-center gap-2">
-                <PlayCircle className="h-4 w-4 text-blue-700 shrink-0" />
-                <h2
-                  id="runs-overview-heading"
-                  className="font-display text-sm font-semibold text-slate-900"
-                >
-                  Test Runs & Execution Status
-                </h2>
-              </div>
-
-              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
-                {(['all', 'In Progress', 'Completed'] as const).map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    onClick={() => setRunFilter(status)}
-                    className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
-                      runFilter === status
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {status === 'all' ? 'All Runs' : status}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {filteredRuns.length === 0 ? (
-              <div className="px-5 py-12 text-center text-xs text-slate-500">
-                No test runs match this filter yet. Launch a run from any project&apos;s Test Plans or Test Cases.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                {filteredRuns.map(({ project, run, stats }) => (
-                  <div
-                    key={`${project.id}-${run.id}`}
-                    className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between hover:bg-slate-50/70 transition-colors"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span className="font-mono text-xs font-semibold text-blue-700">
-                          {project.key}
-                        </span>
-                        <span className="font-mono text-xs text-slate-500">{run.id}</span>
-                        <span className="truncate text-sm font-medium text-slate-900">
-                          {run.name}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
-                        <span>{run.environment}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{run.buildVersion}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{run.assignee}</span>
-                        <span aria-hidden="true">·</span>
-                        <span
-                          className={
-                            run.status === 'Completed'
-                              ? 'text-emerald-700 font-medium'
-                              : 'text-blue-700 font-medium'
-                          }
-                        >
-                          {run.status}
-                        </span>
-                      </div>
+                <tr className="bg-blue-50/20">
+                  <td className="px-5 py-3.5 align-top">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-blue-700">
+                        {activeProject.key}
+                      </span>
+                      <span className="font-semibold text-slate-900">{activeProject.name}</span>
                     </div>
+                    <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
+                      <span className="font-mono">{activeProject.releaseVersion}</span>
+                      {activeProject.description && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="max-w-xs truncate">{activeProject.description}</span>
+                        </>
+                      )}
+                    </div>
+                  </td>
 
-                    <div className="flex items-center gap-4 shrink-0">
-                      <div className="w-40">
-                        <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
-                          <span className="text-emerald-700">{stats.pass}P</span>
-                          <span className="text-red-700">{stats.fail}F</span>
-                          <span className="text-amber-700">{stats.blocked + stats.retest}B</span>
-                          <span className="text-slate-500">{stats.notRun}N</span>
+                  <td className="px-4 py-3.5 align-top font-mono tabular-nums text-slate-700">
+                    <div>{projectSummary.totalCases} cases</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      {projectSummary.totalSuites} suites · {projectSummary.totalReqs} reqs
+                    </div>
+                  </td>
+
+                  <td className="px-4 py-3.5 align-top font-mono tabular-nums text-slate-700">
+                    <div>{projectSummary.totalRuns} runs</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      {projectSummary.totalPlans} test plans
+                    </div>
+                  </td>
+
+                  <td className="px-4 py-3.5 align-top">
+                    {latestRun && latestStats ? (
+                      <div>
+                        <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-slate-600">
+                          <span className="truncate max-w-[125px]" title={latestRun.name}>
+                            {latestRun.id} · {latestRun.environment}
+                          </span>
+                          <span>{latestStats.executionRate}%</span>
                         </div>
-                        <div className="mt-1 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                          {stats.total > 0 && (
+                        <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                          {latestStats.total > 0 && (
                             <>
                               <div
                                 className="bg-emerald-600"
-                                style={{ width: `${(stats.pass / stats.total) * 100}%` }}
+                                style={{
+                                  width: `${(latestStats.pass / latestStats.total) * 100}%`,
+                                }}
                               />
                               <div
                                 className="bg-red-600"
-                                style={{ width: `${(stats.fail / stats.total) * 100}%` }}
+                                style={{
+                                  width: `${(latestStats.fail / latestStats.total) * 100}%`,
+                                }}
                               />
                               <div
                                 className="bg-amber-500"
                                 style={{
-                                  width: `${((stats.blocked + stats.retest) / stats.total) * 100}%`,
+                                  width: `${((latestStats.blocked + latestStats.retest) / latestStats.total) * 100}%`,
                                 }}
                               />
                             </>
                           )}
                         </div>
+                        <div className="mt-1 font-mono text-[11px] tabular-nums text-slate-500">
+                          <span className="text-emerald-700">{latestStats.pass}P</span>
+                          {' · '}
+                          <span className="text-red-700">{latestStats.fail}F</span>
+                          {' · '}
+                          <span className="text-amber-700">
+                            {latestStats.blocked + latestStats.retest}B
+                          </span>
+                          {' · '}
+                          <span>{latestStats.notRun}N</span>
+                        </div>
                       </div>
+                    ) : (
+                      <span className="text-slate-400">No runs started</span>
+                    )}
+                  </td>
 
+                  <td className="px-4 py-3.5 align-top">
+                    <span className={`text-xs ${readiness.toneClass}`}>{readiness.label}</span>
+                    <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                      {openBugsCount > 0 ? (
+                        <span className="font-medium text-red-700">
+                          {openBugsCount} open bug{openBugsCount === 1 ? '' : 's'} ·{' '}
+                        </span>
+                      ) : null}
+                      Updated {formatShortTimestamp(activeProject.updatedAt)}
+                    </div>
+                  </td>
+
+                  {onOpenProjectReports && (
+                    <td className="px-5 py-3.5 align-top text-right">
                       <button
                         type="button"
-                        onClick={() => onOpenProjectRun(project.id, run.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap"
+                        onClick={() => onOpenProjectReports(activeProject.id)}
+                        className="inline-flex items-center rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap"
                       >
-                        <span>Inspect</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
+                        Reports
                       </button>
+                    </td>
+                  )}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Active & Recent Test Runs */}
+        <section
+          aria-labelledby="runs-overview-heading"
+          className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <PlayCircle className="h-4 w-4 text-blue-700 shrink-0" />
+              <h2
+                id="runs-overview-heading"
+                className="font-display text-sm font-semibold text-slate-900"
+              >
+                Test Runs &amp; Execution Status
+              </h2>
+            </div>
+
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+              {(['all', 'In Progress', 'Completed'] as const).map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  onClick={() => setRunFilter(status)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                    runFilter === status
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {status === 'all' ? 'All Runs' : status}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredRuns.length === 0 ? (
+            <div className="px-5 py-12 text-center text-xs text-slate-500">
+              No test runs match this filter yet. Launch a run from this project&apos;s Test Plans or Test Cases.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {filteredRuns.map(({ project, run, stats }) => (
+                <div
+                  key={`${project.id}-${run.id}`}
+                  className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between hover:bg-slate-50/70 transition-colors"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-mono text-xs text-slate-500">{run.id}</span>
+                      <span className="truncate text-sm font-medium text-slate-900">
+                        {run.name}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                      <span>{run.environment}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono">{run.buildVersion}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{run.assignee}</span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={
+                          run.status === 'Completed'
+                            ? 'text-emerald-700 font-medium'
+                            : 'text-blue-700 font-medium'
+                        }
+                      >
+                        {run.status}
+                      </span>
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
 
-          {/* Stakeholder Alerts: Open Defects / Failures & Critical Risks */}
-          <section
-            aria-labelledby="stakeholder-watch-heading"
-            className="xl:col-span-5 rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col"
-          >
-            <div className="border-b border-slate-200 px-5 py-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <ShieldAlert className="h-4 w-4 text-red-700 shrink-0" />
-                  <h2
-                    id="stakeholder-watch-heading"
-                    className="font-display text-sm font-semibold text-slate-900"
-                  >
-                    Stakeholder Watchlist
-                  </h2>
-                </div>
-                {onOpenProjectBugs && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenProjectBugs(activeProjectId)}
-                    className="text-xs font-medium text-blue-700 hover:text-blue-800 whitespace-nowrap"
-                  >
-                    Bug Reporting
-                  </button>
-                )}
-              </div>
-              <p className="mt-0.5 text-[11px] text-slate-500">
-                Failing or blocked test cases and high-severity QA risks requiring alignment.
-              </p>
-            </div>
-
-            {/* Part A: Failing & Blocked Cases */}
-            <div className="border-b border-slate-200">
-              <div className="flex items-center justify-between bg-slate-50/70 px-5 py-2 text-[11px] font-medium text-slate-600">
-                <span>Open Failures & Blockers</span>
-                <span className="font-mono tabular-nums">{portfolio.openIssues.length}</span>
-              </div>
-
-              {portfolio.openIssues.length === 0 ? (
-                <div className="flex items-center gap-2 px-5 py-4 text-xs text-emerald-700">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>No failing or blocked cases logged across open projects.</span>
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
-                  {portfolio.openIssues.map((issue, index) => (
-                    <button
-                      key={`${issue.project.id}-${issue.run.id}-${issue.entry.testCaseId}-${index}`}
-                      type="button"
-                      onClick={() => onOpenProjectRun(issue.project.id, issue.run.id)}
-                      className="flex w-full flex-col px-5 py-3 text-left transition-colors hover:bg-slate-50"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-mono text-slate-600">
-                          {issue.project.key} · {issue.run.id} · {issue.entry.testCaseId}
-                        </span>
-                        <span
-                          className={
-                            issue.entry.status === 'Fail'
-                              ? 'font-semibold text-red-700'
-                              : 'font-semibold text-amber-700'
-                          }
-                        >
-                          {issue.entry.status}
-                          {issue.entry.defectId ? ` · ${issue.entry.defectId}` : ''}
-                        </span>
+                  <div className="flex items-center gap-4 shrink-0">
+                    <div className="w-40">
+                      <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                        <span className="text-emerald-700">{stats.pass}P</span>
+                        <span className="text-red-700">{stats.fail}F</span>
+                        <span className="text-amber-700">{stats.blocked + stats.retest}B</span>
+                        <span className="text-slate-500">{stats.notRun}N</span>
                       </div>
-                      <div className="mt-1 text-xs font-medium text-slate-900 line-clamp-1">
-                        {issue.testCaseTitle}
+                      <div className="mt-1 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                        {stats.total > 0 && (
+                          <>
+                            <div
+                              className="bg-emerald-600"
+                              style={{ width: `${(stats.pass / stats.total) * 100}%` }}
+                            />
+                            <div
+                              className="bg-red-600"
+                              style={{ width: `${(stats.fail / stats.total) * 100}%` }}
+                            />
+                            <div
+                              className="bg-amber-500"
+                              style={{
+                                width: `${((stats.blocked + stats.retest) / stats.total) * 100}%`,
+                              }}
+                            />
+                          </>
+                        )}
                       </div>
-                      {issue.entry.actualResult && (
-                        <div className="mt-0.5 text-[11px] text-slate-600 line-clamp-2">
-                          {issue.entry.actualResult}
-                        </div>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Part B: Critical & High QA Risk Areas */}
-            <div className="flex-1">
-              <div className="flex items-center justify-between bg-slate-50/70 px-5 py-2 text-[11px] font-medium text-slate-600">
-                <span>Critical & High QA Risk Areas</span>
-                <span className="font-mono tabular-nums">{portfolio.highRisks.length}</span>
-              </div>
-
-              {portfolio.highRisks.length === 0 ? (
-                <div className="px-5 py-4 text-xs text-slate-500">
-                  No Critical or High risk areas recorded across projects.
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
-                  {portfolio.highRisks.slice(0, 6).map((item, idx) => (
-                    <div key={`${item.project.id}-${item.risk.area}-${idx}`} className="px-5 py-3">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="flex items-center gap-1.5 font-medium text-slate-900 min-w-0">
-                          <AlertTriangle
-                            className={`h-3.5 w-3.5 shrink-0 ${
-                              item.risk.severity === 'Critical'
-                                ? 'text-red-700'
-                                : 'text-amber-600'
-                            }`}
-                          />
-                          <span className="truncate">{item.risk.area}</span>
-                        </span>
-                        <span
-                          className={`font-mono text-[11px] shrink-0 ${
-                            item.risk.severity === 'Critical'
-                              ? 'font-semibold text-red-700'
-                              : 'font-medium text-amber-700'
-                          }`}
-                        >
-                          {item.project.key} · {item.risk.severity}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                        {item.risk.clarifyingQuestion}
-                      </p>
                     </div>
-                  ))}
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenProjectRun(project.id, run.id)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <span>Inspect</span>
+                      <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
+                    </button>
+                  </div>
                 </div>
-              )}
+              ))}
             </div>
-          </section>
-        </div>
+          )}
+        </section>
 
         {/* Recent Updates & Activity Log */}
         <section
@@ -967,30 +1093,14 @@ export function DashboardView({
                 Recent Updates
               </h2>
             </div>
-
-            <div className="flex items-center gap-2">
-              <label htmlFor="activity-project-filter" className="sr-only">
-                Filter updates by project
-              </label>
-              <select
-                id="activity-project-filter"
-                value={activityProjectFilter}
-                onChange={(e) => setActivityProjectFilter(e.target.value)}
-                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="all">All Open Projects</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.key} · {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <span className="font-mono text-xs text-slate-500">
+              {activeProject.key} · {activeProject.name}
+            </span>
           </div>
 
           {filteredActivities.length === 0 ? (
             <div className="px-5 py-8 text-center text-xs text-slate-500">
-              No recent activity recorded yet. Generate a test suite, launch a run, or generate test data to see live updates here.
+              No recent activity recorded for {activeProject.name} yet. Generate a test suite, launch a run, or generate test data to see live updates here.
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
@@ -1001,10 +1111,6 @@ export function DashboardView({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                      <span className="font-mono font-semibold text-blue-700">
-                        {event.projectKey}
-                      </span>
-                      <span className="text-slate-400">·</span>
                       <span className="font-medium text-slate-500">
                         {ACTIVITY_TYPE_LABEL[event.type]}
                       </span>

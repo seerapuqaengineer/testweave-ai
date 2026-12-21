@@ -2215,7 +2215,7 @@ function WorkspaceShell({
   };
 
   const dashboardTitle = activeProject
-    ? `${activeProject.name} Dashboard`
+    ? `${activeProject.name} QA Management Dashboard`
     : 'Workspace Dashboard';
 
   const breadcrumbLeaf: Record<WorkspaceView, string> = {

@@ -1,13 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowUpRight,
-  CheckCircle2,
   Clock,
   PlayCircle,
-  ShieldAlert,
   Sparkles,
-  Wrench,
 } from 'lucide-react';
 import type {
   ActivityEvent,
@@ -117,7 +113,7 @@ export function AiTestingDashboardSection({
   onOpenTraceability,
 }: AiTestingDashboardSectionProps) {
   const [runFilter, setRunFilter] = useState<'all' | 'In Progress' | 'Completed'>('all');
-  const [activityProjectFilter, setActivityProjectFilter] = useState<string>('all');
+  const activeProject = projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
 
   const portfolio = useMemo(() => {
     let totalSuites = 0;
@@ -432,28 +428,34 @@ export function AiTestingDashboardSection({
       'report',
       'run',
     ]);
-    const sorted = [...activities]
-      .filter((ev) => aiTypes.has(ev.type))
-      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-    if (activityProjectFilter === 'all') return sorted.slice(0, 14);
-    return sorted.filter((ev) => ev.projectId === activityProjectFilter).slice(0, 14);
-  }, [activities, activityProjectFilter]);
+    if (!activeProject) return [];
+    return [...activities]
+      .filter((ev) => ev.projectId === activeProject.id && aiTypes.has(ev.type))
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 14);
+  }, [activities, activeProject]);
 
   return (
     <>
       {/* AI Testing KPI Strip (Mirrors QA Management 4-column flat hairline strip) */}
       <section
         aria-label="AI Testing summary metrics"
-        className="grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4"
+        className="grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-3 sm:divide-y-0 sm:divide-x"
       >
         <div className="p-5">
-          <div className="text-xs font-medium text-slate-500">AI-Enabled Projects</div>
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>AI Plans &amp; Datasets</span>
+            {activeProject && (
+              <span className="font-mono text-slate-600">{activeProject.releaseVersion}</span>
+            )}
+          </div>
           <div className="mt-1.5 flex items-baseline gap-2">
             <span className="font-display text-2xl font-bold tabular-nums text-slate-900">
-              {projects.length}
+              {portfolio.aiPlansCount}
             </span>
             <span className="text-xs text-slate-500 tabular-nums">
-              {portfolio.totalSuites} suites · {portfolio.aiPlansCount} AI plans
+              AI {portfolio.aiPlansCount === 1 ? 'plan' : 'plans'} · {portfolio.totalSuites}{' '}
+              {portfolio.totalSuites === 1 ? 'suite' : 'suites'}
             </span>
           </div>
           <div className="mt-2 text-xs text-slate-500 tabular-nums">
@@ -509,59 +511,9 @@ export function AiTestingDashboardSection({
             <span className="text-amber-700">Heal/Blk {portfolio.totalAiHealedOrBlocked}</span>
           </div>
         </div>
-
-        <div className="p-5">
-          <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500">
-            <span>AI Watch &amp; Traceability</span>
-            {onOpenTraceability && (
-              <button
-                type="button"
-                onClick={onOpenTraceability}
-                className="font-medium text-blue-700 hover:underline whitespace-nowrap"
-              >
-                Open RTM
-              </button>
-            )}
-          </div>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span
-              className={`font-display text-2xl font-bold tabular-nums ${
-                portfolio.aiWatchItems.length > 0 ? 'text-red-700' : 'text-emerald-700'
-              }`}
-            >
-              {portfolio.aiWatchItems.length}
-            </span>
-            <span className="text-xs text-slate-500 tabular-nums">
-              AI failures · {portfolio.pendingHealsTotal} pending heals
-            </span>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 tabular-nums">
-            <span>
-              RTM coverage:{' '}
-              <span className="font-mono font-medium text-slate-900">
-                {portfolio.traceabilityPct}%
-              </span>{' '}
-              ({portfolio.coveredReqs}/{portfolio.totalReqs} reqs)
-            </span>
-            {onOpenRequirements && (
-              <>
-                <span aria-hidden="true" className="text-slate-300">
-                  ·
-                </span>
-                <button
-                  type="button"
-                  onClick={onOpenRequirements}
-                  className="font-medium text-blue-700 hover:underline whitespace-nowrap"
-                >
-                  Requirements
-                </button>
-              </>
-            )}
-          </div>
-        </div>
       </section>
 
-      {/* Open Projects — AI Testing Portfolio Table */}
+      {/* Project — AI Testing Summary */}
       <section
         aria-labelledby="ai-open-projects-heading"
         className="rounded-xl border border-slate-200 bg-white overflow-hidden"
@@ -573,11 +525,13 @@ export function AiTestingDashboardSection({
               id="ai-open-projects-heading"
               className="font-display text-sm font-semibold text-slate-900"
             >
-              Open Projects · AI Testing
+              AI Testing Readiness
             </h2>
-            <span className="font-mono text-xs text-slate-500 tabular-nums">
-              ({projects.length})
-            </span>
+            {activeProject && (
+              <span className="font-mono text-xs text-slate-500">
+                {activeProject.key} · {activeProject.releaseVersion}
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -744,249 +698,124 @@ export function AiTestingDashboardSection({
         </div>
       </section>
 
-      {/* Two-Column Operational Section: AI Test Runs + AI Stakeholder Watchlist */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* AI Playwright Test Cycles & Runs */}
-        <section
-          aria-labelledby="ai-runs-overview-heading"
-          className="xl:col-span-7 rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-            <div className="flex items-center gap-2">
-              <PlayCircle className="h-4 w-4 text-blue-700 shrink-0" />
-              <h2
-                id="ai-runs-overview-heading"
-                className="font-display text-sm font-semibold text-slate-900"
-              >
-                AI Test Cycles &amp; Execution
-              </h2>
-            </div>
-
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
-              {(['all', 'In Progress', 'Completed'] as const).map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => setRunFilter(status)}
-                  className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
-                    runFilter === status
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {status === 'all' ? 'All Runs' : status}
-                </button>
-              ))}
-            </div>
+      {/* AI Playwright Test Cycles & Runs */}
+      <section
+        aria-labelledby="ai-runs-overview-heading"
+        className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <PlayCircle className="h-4 w-4 text-blue-700 shrink-0" />
+            <h2
+              id="ai-runs-overview-heading"
+              className="font-display text-sm font-semibold text-slate-900"
+            >
+              AI Test Cycles &amp; Execution
+            </h2>
           </div>
 
-          {filteredRuns.length === 0 ? (
-            <div className="px-5 py-12 text-center text-xs text-slate-500">
-              No AI test runs match this filter yet. Launch an AI run from Agentic Execution (Test Cycles &amp; Manual Runs) or Automation Studio.
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {filteredRuns.map((row) => {
-                const denom = row.total || 1;
-                return (
-                  <div
-                    key={row.id}
-                    className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between hover:bg-slate-50/70 transition-colors"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span className="font-mono text-xs font-semibold text-blue-700">
-                          {row.project.key}
-                        </span>
-                        <span className="font-mono text-xs text-slate-500">{row.runId}</span>
-                        <span className="truncate text-sm font-medium text-slate-900">
-                          {row.name}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
-                        <span>{row.environment}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{row.buildVersion}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{row.modeLabel}</span>
-                        <span aria-hidden="true">·</span>
-                        <span
-                          className={
-                            row.status === 'Completed'
-                              ? 'text-emerald-700 font-medium'
-                              : 'text-blue-700 font-medium'
-                          }
-                        >
-                          {row.status}
-                        </span>
-                      </div>
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+            {(['all', 'In Progress', 'Completed'] as const).map((status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setRunFilter(status)}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                  runFilter === status
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {status === 'all' ? 'All Runs' : status}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {filteredRuns.length === 0 ? (
+          <div className="px-5 py-12 text-center text-xs text-slate-500">
+            No AI test runs match this filter yet. Launch an AI run from Agentic Execution (Test Cycles &amp; Manual Runs) or Automation Studio.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {filteredRuns.map((row) => {
+              const denom = row.total || 1;
+              return (
+                <div
+                  key={row.id}
+                  className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between hover:bg-slate-50/70 transition-colors"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-mono text-xs text-slate-500">{row.runId}</span>
+                      <span className="truncate text-sm font-medium text-slate-900">
+                        {row.name}
+                      </span>
                     </div>
-
-                    <div className="flex items-center gap-4 shrink-0">
-                      <div className="w-40">
-                        <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
-                          <span className="text-emerald-700">{row.pass}P</span>
-                          <span className="text-red-700">{row.fail}F</span>
-                          <span className="text-amber-700">{row.healedOrBlocked}H</span>
-                          <span className="text-slate-500">{row.notRun}N</span>
-                        </div>
-                        <div className="mt-1 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                          <div
-                            className="bg-emerald-600"
-                            style={{ width: `${(row.pass / denom) * 100}%` }}
-                          />
-                          <div
-                            className="bg-red-600"
-                            style={{ width: `${(row.fail / denom) * 100}%` }}
-                          />
-                          <div
-                            className="bg-amber-500"
-                            style={{ width: `${(row.healedOrBlocked / denom) * 100}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (row.kind === 'cycle') {
-                            onOpenProjectRun(row.project.id, row.runId);
-                          } else {
-                            onOpenProjectAutomation(row.project.id, 'runs');
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap"
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                      <span>{row.environment}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono">{row.buildVersion}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{row.modeLabel}</span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={
+                          row.status === 'Completed'
+                            ? 'text-emerald-700 font-medium'
+                            : 'text-blue-700 font-medium'
+                        }
                       >
-                        <span>Inspect</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
-                      </button>
+                        {row.status}
+                      </span>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
 
-        {/* AI Stakeholder Watchlist: AI Failures & Self-Healing / High Risks */}
-        <section
-          aria-labelledby="ai-watchlist-heading"
-          className="xl:col-span-5 rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col"
-        >
-          <div className="border-b border-slate-200 px-5 py-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldAlert className="h-4 w-4 text-red-700 shrink-0" />
-                <h2
-                  id="ai-watchlist-heading"
-                  className="font-display text-sm font-semibold text-slate-900"
-                >
-                  AI Testing Watchlist
-                </h2>
-              </div>
-              {onOpenProjectBugs && (
-                <button
-                  type="button"
-                  onClick={() => onOpenProjectBugs(activeProjectId)}
-                  className="text-xs font-medium text-blue-700 hover:text-blue-800 whitespace-nowrap"
-                >
-                  Bug Reporting
-                </button>
-              )}
-            </div>
-            <p className="mt-0.5 text-[11px] text-slate-500">
-              AI Testing failures, pending self-healing selectors, and high-severity risks.
-            </p>
+                  <div className="flex items-center gap-4 shrink-0">
+                    <div className="w-40">
+                      <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                        <span className="text-emerald-700">{row.pass}P</span>
+                        <span className="text-red-700">{row.fail}F</span>
+                        <span className="text-amber-700">{row.healedOrBlocked}H</span>
+                        <span className="text-slate-500">{row.notRun}N</span>
+                      </div>
+                      <div className="mt-1 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="bg-emerald-600"
+                          style={{ width: `${(row.pass / denom) * 100}%` }}
+                        />
+                        <div
+                          className="bg-red-600"
+                          style={{ width: `${(row.fail / denom) * 100}%` }}
+                        />
+                        <div
+                          className="bg-amber-500"
+                          style={{ width: `${(row.healedOrBlocked / denom) * 100}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (row.kind === 'cycle') {
+                          onOpenProjectRun(row.project.id, row.runId);
+                        } else {
+                          onOpenProjectAutomation(row.project.id, 'runs');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <span>Inspect</span>
+                      <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-
-          <div className="border-b border-slate-200">
-            <div className="flex items-center justify-between bg-slate-50/70 px-5 py-2 text-[11px] font-medium text-slate-600">
-              <span>AI Testing Failures &amp; Blockers</span>
-              <span className="font-mono tabular-nums">{portfolio.aiWatchItems.length}</span>
-            </div>
-
-            {portfolio.aiWatchItems.length === 0 ? (
-              <div className="flex items-center gap-2 px-5 py-4 text-xs text-emerald-700">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>No failing AI Testing cases logged across open projects.</span>
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
-                {portfolio.aiWatchItems.map((issue, idx) => (
-                  <button
-                    key={`${issue.project.id}-${issue.caseId}-${idx}`}
-                    type="button"
-                    onClick={() => {
-                      if (issue.runId) onOpenProjectRun(issue.project.id, issue.runId);
-                    }}
-                    className="flex w-full flex-col px-5 py-3 text-left transition-colors hover:bg-slate-50"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-mono text-slate-600">
-                        {issue.project.key} · {issue.caseId}
-                      </span>
-                      <span className="font-semibold text-red-700">{issue.statusLabel}</span>
-                    </div>
-                    <div className="mt-1 text-xs font-medium text-slate-900 line-clamp-1">
-                      {issue.title}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-slate-600 line-clamp-2">
-                      {issue.detail}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1">
-            <div className="flex items-center justify-between bg-slate-50/70 px-5 py-2 text-[11px] font-medium text-slate-600">
-              <span>Self-Healing Alerts &amp; High Risks</span>
-              <span className="font-mono tabular-nums">{portfolio.healAndRiskItems.length}</span>
-            </div>
-
-            {portfolio.healAndRiskItems.length === 0 ? (
-              <div className="px-5 py-4 text-xs text-slate-500">
-                No pending self-heals or Critical/High risks recorded.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
-                {portfolio.healAndRiskItems.slice(0, 6).map((item, idx) => (
-                  <button
-                    key={`${item.project.id}-${item.title}-${idx}`}
-                    type="button"
-                    onClick={() => {
-                      if (item.kind === 'heal') {
-                        onOpenProjectAutomation(item.project.id, 'self-healing');
-                      } else {
-                        onOpenDesignTestCases(item.project.id);
-                      }
-                    }}
-                    className="flex w-full flex-col px-5 py-3 text-left hover:bg-slate-50"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="flex items-center gap-1.5 font-medium text-slate-900 min-w-0">
-                        {item.kind === 'heal' ? (
-                          <Wrench className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                        ) : (
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                        )}
-                        <span className="truncate">{item.title}</span>
-                      </span>
-                      <span className="font-mono text-[11px] font-medium text-slate-600 shrink-0">
-                        {item.severityLabel}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600 line-clamp-2">
-                      {item.detail}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
+        )}
+      </section>
 
       {/* Recent AI Testing Updates */}
       <section
@@ -1004,24 +833,11 @@ export function AiTestingDashboardSection({
             </h2>
           </div>
 
-          <div className="flex items-center gap-2">
-            <label htmlFor="ai-activity-project-filter" className="sr-only">
-              Filter AI testing updates by project
-            </label>
-            <select
-              id="ai-activity-project-filter"
-              value={activityProjectFilter}
-              onChange={(e) => setActivityProjectFilter(e.target.value)}
-              className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
-            >
-              <option value="all">All Open Projects</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.key} · {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {activeProject && (
+            <span className="font-mono text-xs text-slate-500">
+              {activeProject.key} · {activeProject.name}
+            </span>
+          )}
         </div>
 
         {filteredActivities.length === 0 ? (
