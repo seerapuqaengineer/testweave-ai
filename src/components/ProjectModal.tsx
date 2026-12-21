@@ -4,12 +4,14 @@ import {
   ChevronRight,
   Globe,
   Lock,
+  Plus,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react';
-import type { ProjectEnvironmentUrls, QAProject } from '../types/qa';
+import type { CustomEnvironmentUrl, ProjectEnvironmentUrls, QAProject } from '../types/qa';
 import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
 
 export type ProjectEnvironmentSeed = ProjectEnvironmentUrls;
@@ -141,8 +143,37 @@ export function ProjectModal({
     ? getProjectConfiguredEnvironments(existingProject)
     : [];
   const existingDev = configuredEnvs.find((e) => e.name === 'Dev');
-  const existingQa = configuredEnvs.find((e) => e.name === 'QA');
   const existingLive = configuredEnvs.find((e) => e.name === 'Live' || e.name === 'Production');
+
+  const initialCustomEnvs = useMemo<CustomEnvironmentUrl[]>(() => {
+    const items: CustomEnvironmentUrl[] = [];
+    const seen = new Set<string>(['dev', 'live', 'production']);
+
+    const pushIfNew = (item: CustomEnvironmentUrl) => {
+      const keyName = item.name.trim().toLowerCase();
+      if (!keyName || seen.has(keyName) || !item.url.trim()) return;
+      seen.add(keyName);
+      items.push({ id: item.id, name: item.name.trim(), url: item.url.trim() });
+    };
+
+    for (const c of existingProject?.environmentUrls?.customEnvironments ?? []) {
+      pushIfNew(c);
+    }
+    // Preserve any legacy QA URL as an editable custom environment row
+    const legacyQaUrl =
+      existingProject?.environmentUrls?.qaUrl ??
+      configuredEnvs.find((e) => e.name === 'QA')?.baseUrl ??
+      '';
+    if (legacyQaUrl.trim()) {
+      pushIfNew({ id: 'env-qa', name: 'QA', url: legacyQaUrl });
+    }
+    // Surface any other project-configured custom environments from automationWorkspace
+    for (const env of configuredEnvs) {
+      pushIfNew({ id: env.id, name: env.name, url: env.baseUrl });
+    }
+    return items;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [existingProject?.id]);
 
   const [name, setName] = useState(existingProject?.name ?? '');
   const [key, setKey] = useState(existingProject?.key ?? '');
@@ -152,13 +183,10 @@ export function ProjectModal({
   );
   const [description, setDescription] = useState(existingProject?.description ?? '');
 
-  // Collapsible optional Environment URLs (collapsed by default unless explicitly expanded by caller)
+  // Collapsible optional Environment URLs (two defaults: Dev & Live, plus custom environments)
   const [showEnvUrls, setShowEnvUrls] = useState(initialExpandEnvironments);
   const [devUrl, setDevUrl] = useState(
     existingProject?.environmentUrls?.devUrl ?? existingDev?.baseUrl ?? '',
-  );
-  const [qaUrl, setQaUrl] = useState(
-    existingProject?.environmentUrls?.qaUrl ?? existingQa?.baseUrl ?? '',
   );
   const [liveUrl, setLiveUrl] = useState(
     existingProject?.environmentUrls?.liveUrl ?? existingLive?.baseUrl ?? '',
@@ -166,6 +194,7 @@ export function ProjectModal({
   const [liveSafeMode, setLiveSafeMode] = useState(
     existingProject?.environmentUrls?.liveSafeMode ?? existingLive?.safeMode ?? true,
   );
+  const [customEnvs, setCustomEnvs] = useState<CustomEnvironmentUrl[]>(initialCustomEnvs);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirmingReset, setConfirmingReset] = useState(false);
 
@@ -174,7 +203,35 @@ export function ProjectModal({
   const isDuplicateKey = Boolean(conflictingProjectName);
   const isInvalidKeyLength = normalizedKey.length > 0 && normalizedKey.length < 2;
 
-  const filledUrlCount = [devUrl, qaUrl, liveUrl].filter((u) => u.trim().length > 0).length;
+  const filledUrlCount =
+    [devUrl, liveUrl].filter((u) => u.trim().length > 0).length +
+    customEnvs.filter((c) => c.name.trim().length > 0 && c.url.trim().length > 0).length;
+
+  const handleAddCustomEnv = () => {
+    setShowEnvUrls(true);
+    setCustomEnvs((prev) => [
+      ...prev,
+      {
+        id: `env-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: '',
+        url: '',
+      },
+    ]);
+    if (submitError) setSubmitError(null);
+  };
+
+  const handleUpdateCustomEnv = (
+    id: string,
+    patch: Partial<Pick<CustomEnvironmentUrl, 'name' | 'url'>>,
+  ) => {
+    setCustomEnvs((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    if (submitError) setSubmitError(null);
+  };
+
+  const handleRemoveCustomEnv = (id: string) => {
+    setCustomEnvs((prev) => prev.filter((c) => c.id !== id));
+    if (submitError) setSubmitError(null);
+  };
 
   const handleNameChange = (value: string) => {
     setName(value);
@@ -226,18 +283,45 @@ export function ProjectModal({
       setSubmitError('Enter a valid Dev URL (e.g. https://dev.example.com) or leave it blank.');
       return;
     }
-    const normalizedQa = normalizeOptionalUrl(qaUrl);
-    if (normalizedQa === null) {
-      setShowEnvUrls(true);
-      setSubmitError('Enter a valid QA URL (e.g. https://qa.example.com) or leave it blank.');
-      return;
-    }
     const normalizedLive = normalizeOptionalUrl(liveUrl);
     if (normalizedLive === null) {
       setShowEnvUrls(true);
       setSubmitError('Enter a valid Live URL (e.g. https://example.com) or leave it blank.');
       return;
     }
+
+    const normalizedCustom: CustomEnvironmentUrl[] = [];
+    const usedNames = new Set<string>(['dev', 'live', 'production']);
+    for (const item of customEnvs) {
+      const trimmedName = item.name.trim();
+      const trimmedUrl = item.url.trim();
+      if (!trimmedName && !trimmedUrl) continue;
+      if (!trimmedName) {
+        setShowEnvUrls(true);
+        setSubmitError('Enter an Environment Name for every custom environment URL.');
+        return;
+      }
+      const lower = trimmedName.toLowerCase();
+      if (usedNames.has(lower)) {
+        setShowEnvUrls(true);
+        setSubmitError(
+          `Environment name "${trimmedName}" is already used. Choose a unique name.`,
+        );
+        return;
+      }
+      const normUrl = normalizeOptionalUrl(trimmedUrl);
+      if (!normUrl) {
+        setShowEnvUrls(true);
+        setSubmitError(
+          `Enter a valid URL for "${trimmedName}" (e.g. https://staging.example.com).`,
+        );
+        return;
+      }
+      usedNames.add(lower);
+      normalizedCustom.push({ id: item.id, name: trimmedName, url: normUrl });
+    }
+
+    const qaCustom = normalizedCustom.find((c) => c.name.toLowerCase() === 'qa');
 
     onSave({
       name: name.trim(),
@@ -246,9 +330,10 @@ export function ProjectModal({
       description: description.trim(),
       environmentUrls: {
         devUrl: normalizedDev || undefined,
-        qaUrl: normalizedQa || undefined,
+        qaUrl: qaCustom?.url || undefined,
         liveUrl: normalizedLive || undefined,
         liveSafeMode,
+        customEnvironments: normalizedCustom,
       },
     });
     onClose();
@@ -466,7 +551,8 @@ export function ProjectModal({
               <div className="border-t border-slate-200 bg-white px-3.5 py-3.5 space-y-3 rounded-b-lg">
                 <p className="text-[11px] leading-relaxed text-slate-500">
                   Saved directly into this project&apos;s Environments configuration for Playwright MCP
-                  execution and live discovery. Leave any field blank to configure later.
+                  execution and guided walkthroughs. Leave any field blank or add custom
+                  environments below.
                 </p>
 
                 <div>
@@ -482,31 +568,6 @@ export function ProjectModal({
                       if (submitError) setSubmitError(null);
                     }}
                     placeholder="https://dev.example.com"
-                    className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor="env-qa-url"
-                      className="block text-xs font-semibold text-slate-700"
-                    >
-                      QA
-                    </label>
-                    <span className="text-[11px] text-blue-700 font-medium">
-                      Default execution target when filled
-                    </span>
-                  </div>
-                  <input
-                    id="env-qa-url"
-                    type="text"
-                    value={qaUrl}
-                    onChange={(e) => {
-                      setQaUrl(e.target.value);
-                      if (submitError) setSubmitError(null);
-                    }}
-                    placeholder="https://qa.example.com"
                     className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                   />
                 </div>
@@ -546,6 +607,61 @@ export function ProjectModal({
                       </span>
                     </span>
                   </label>
+                </div>
+
+                {/* Custom Environments */}
+                {customEnvs.length > 0 && (
+                  <div className="space-y-2 border-t border-slate-100 pt-3">
+                    <div className="text-[11px] font-semibold text-slate-600">
+                      Custom Environments
+                    </div>
+                    {customEnvs.map((env) => (
+                      <div
+                        key={env.id}
+                        className="grid grid-cols-1 gap-2 rounded-md border border-slate-200 bg-slate-50/70 p-2.5 sm:grid-cols-[140px_1fr_auto] sm:items-center"
+                      >
+                        <input
+                          type="text"
+                          value={env.name}
+                          onChange={(e) =>
+                            handleUpdateCustomEnv(env.id, { name: e.target.value })
+                          }
+                          placeholder="e.g. QA, Staging"
+                          aria-label="Custom environment name"
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                        />
+                        <input
+                          type="text"
+                          value={env.url}
+                          onChange={(e) =>
+                            handleUpdateCustomEnv(env.id, { url: e.target.value })
+                          }
+                          placeholder="https://staging.example.com"
+                          aria-label={`URL for ${env.name || 'custom environment'}`}
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCustomEnv(env.id)}
+                          aria-label={`Remove ${env.name || 'custom environment'}`}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-700 justify-self-end"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={handleAddCustomEnv}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:border-blue-300 hover:bg-blue-50/60 transition-colors"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add Environment</span>
+                  </button>
                 </div>
               </div>
             )}

@@ -1211,8 +1211,8 @@ export function AppDiscoveryView({
             </h1>
             <p className="mt-1 text-sm leading-relaxed text-slate-600">
               {activeTab === 'locators'
-                ? 'Verify and lock Playwright locators (Discovered → Verified → Locked) captured from Guided Live Explore or Autonomous Crawl before scaffolding Page Objects.'
-                : 'Capture live routes, verified Playwright locators, forms, and user flows by navigating your target system—or run an autonomous crawl.'}
+                ? 'Verify and lock Playwright locators (Discovered → Verified → Locked) captured from Guided Walkthrough or Autonomous Crawl before scaffolding Page Objects.'
+                : 'Capture routes, verified Playwright locators, forms, and user flows by navigating your target system—or run an autonomous crawl.'}
             </p>
           </div>
 
@@ -1265,7 +1265,7 @@ export function AppDiscoveryView({
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
             >
               <Radio className="h-3.5 w-3.5" />
-              <span>Guided Live Explore</span>
+              <span>Guided Walkthrough</span>
             </button>
           </div>
         </div>
@@ -1330,7 +1330,7 @@ export function AppDiscoveryView({
             }`}
           >
             <Radio className="h-3.5 w-3.5" />
-            <span>Guided Live Explore</span>
+            <span>Guided Walkthrough</span>
           </button>
 
           <button
@@ -1810,7 +1810,7 @@ export function AppDiscoveryView({
             No App Map or Locator Inventory yet
           </h2>
           <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
-            Navigate your real application with <strong>Guided Live Explore</strong>, connect your{' '}
+            Navigate your real application with <strong>Guided Walkthrough</strong>, connect your{' '}
             <strong>Git Repository</strong> to extract routes and validation schemas directly from
             source code, or run an <strong>Autonomous Crawl</strong> for a quick public-page sweep.
           </p>
@@ -1821,7 +1821,7 @@ export function AppDiscoveryView({
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap"
             >
               <Radio className="h-3.5 w-3.5" />
-              <span>Start Guided Live Explore</span>
+              <span>Start Guided Walkthrough</span>
             </button>
             <button
               type="button"

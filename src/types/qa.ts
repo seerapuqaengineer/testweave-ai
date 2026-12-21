@@ -671,16 +671,23 @@ export type FrameworkArchitecture = 'pom' | 'screenplay' | 'hybrid';
 
 export type AutomationBrowser = 'Chromium' | 'Firefox' | 'WebKit';
 
+export interface CustomEnvironmentUrl {
+  id: string;
+  name: string;
+  url: string;
+}
+
 export interface ProjectEnvironmentUrls {
   devUrl?: string;
   qaUrl?: string;
   liveUrl?: string;
   liveSafeMode?: boolean;
+  customEnvironments?: CustomEnvironmentUrl[];
 }
 
 export interface ProjectEnvironmentConfig {
   id: string;
-  name: RunEnvironment | 'Demo' | 'Dev' | 'Live' | 'Local';
+  name: RunEnvironment | 'Demo' | 'Dev' | 'Live' | 'Local' | (string & {});
   baseUrl: string;
   apiBaseUrl: string;
   browser: AutomationBrowser;

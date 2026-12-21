@@ -611,7 +611,7 @@ export function GuidedExplorePanel({
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-3.5">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
           {[
-            { id: 'capture', num: '01', label: 'Navigate & Live Capture' },
+            { id: 'capture', num: '01', label: 'Navigate & Capture' },
             { id: 'questions', num: '02', label: 'Answer Contextual QA Questions' },
             { id: 'complete', num: '03', label: 'Build App Map, Locators & Test Data' },
           ].map((step) => {
@@ -742,7 +742,7 @@ export function GuidedExplorePanel({
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="max-w-2xl">
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Guided Live System Exploration
+                  Guided System Walkthrough
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
                   Navigate your real target app (including SPAs, modals, and authenticated flows).
@@ -760,7 +760,7 @@ export function GuidedExplorePanel({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap shrink-0"
                   >
                     <Square className="h-3.5 w-3.5" />
-                    <span>Stop Live Capture</span>
+                    <span>Stop Walkthrough</span>
                   </button>
                 ) : (
                   <button
@@ -769,7 +769,7 @@ export function GuidedExplorePanel({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
                   >
                     <Radio className="h-3.5 w-3.5" />
-                    <span>Start Live Capture Session</span>
+                    <span>Start Walkthrough Session</span>
                   </button>
                 )}
               </div>
@@ -1078,7 +1078,7 @@ export function GuidedExplorePanel({
                       className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      <span>Add to Live Capture</span>
+                      <span>Add to Walkthrough</span>
                     </button>
                   </div>
                 </div>
@@ -1150,7 +1150,7 @@ export function GuidedExplorePanel({
                   Waiting for your first captured screen or interaction
                 </h3>
                 <p className="mx-auto mt-1 max-w-lg text-xs leading-relaxed text-slate-500">
-                  Click <strong>Start Live Capture Session</strong> above, attach the Bookmarklet or
+                  Click <strong>Start Walkthrough Session</strong> above, attach the Bookmarklet or
                   Chrome Extension on your target app, and walk through your flow (e.g., open
                   registration, fill inputs, trigger a validation error). Everything captured appears
                   here in real time.
@@ -1265,7 +1265,7 @@ export function GuidedExplorePanel({
                 <div className="p-5 lg:col-span-7">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-semibold text-slate-900">
-                      Live Captured Events &amp; Verified Playwright Locators
+                      Captured Events &amp; Verified Playwright Locators
                     </h3>
                     <span className="font-mono text-[11px] tabular-nums text-slate-500">
                       Showing {visibleEvents.length} item{visibleEvents.length === 1 ? '' : 's'}
@@ -1378,7 +1378,7 @@ export function GuidedExplorePanel({
                 onClick={() => setStage('capture')}
                 className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
               >
-                ← Back to Live Capture
+                ← Back to Capture
               </button>
             </div>
 

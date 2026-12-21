@@ -525,7 +525,7 @@ export function RepoExplorePanel({
             <div className="flex items-baseline gap-1.5">
               <span className="text-blue-700">Live Explore Synergy</span>
               <span className="font-medium text-blue-700">
-                Active (auto-injected into Guided Live Explore Q&amp;A)
+                Active (auto-injected into Guided Walkthrough Q&amp;A)
               </span>
             </div>
           </div>
@@ -621,7 +621,7 @@ export function RepoExplorePanel({
                 Give Explore System direct visibility into your routes,{' '}
                 <code className="font-mono">data-testid</code> / ARIA locators, form validation
                 schemas (Zod/Yup/HTML5), and API contracts. Codebase rules automatically combine
-                with <strong>Guided Live Explore</strong> and surface sharper product-intent QA
+                with <strong>Guided Walkthrough</strong> and surface sharper product-intent QA
                 questions instead of guesswork.
               </p>
             </div>

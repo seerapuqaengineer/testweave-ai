@@ -90,6 +90,7 @@ import {
   createDefaultDemoEnvironment,
   createExplorationAutomationRun,
   createInitialAutomationWorkspace,
+  deriveEnvironmentUrlsFromWorkspace,
   mergeAutomationFiles,
 } from './utils/automationWorkspace';
 import {
@@ -99,6 +100,7 @@ import {
   triggerFileDownload,
 } from './utils/exportSuite';
 import { formatKnowledgeBaseContext } from './utils/knowledgeBasePrompt';
+import { migrateProjectToV2 } from './utils/migrateProject';
 
 const VIEW_TO_SLUG: Record<WorkspaceView, string> = {
   dashboard: 'dashboard',
@@ -656,10 +658,20 @@ function WorkspaceShell({
     updateActiveProject((proj) => {
       const currentWs =
         proj.automationWorkspace ?? createInitialAutomationWorkspace(proj, false);
+      const nextWs = updater(currentWs);
+      const envsChanged = nextWs.environments !== currentWs.environments;
       return {
         ...proj,
         updatedAt: now,
-        automationWorkspace: updater(currentWs),
+        ...(envsChanged
+          ? {
+              environmentUrls: deriveEnvironmentUrlsFromWorkspace(
+                nextWs.environments,
+                proj.environmentUrls,
+              ),
+            }
+          : {}),
+        automationWorkspace: nextWs,
       };
     });
   };
@@ -667,7 +679,10 @@ function WorkspaceShell({
   const handleSaveProject = async (data: ProjectSavePayload) => {
     const now = new Date().toISOString();
     const hasConfiguredUrl = Boolean(
-      data.environmentUrls.devUrl || data.environmentUrls.qaUrl || data.environmentUrls.liveUrl,
+      data.environmentUrls.devUrl ||
+        data.environmentUrls.qaUrl ||
+        data.environmentUrls.liveUrl ||
+        (data.environmentUrls.customEnvironments?.length ?? 0) > 0,
     );
     if (projectModalState.editing) {
       const editId = projectModalState.editing.id;
@@ -704,8 +719,8 @@ function WorkspaceShell({
       }
       const envParts = [
         data.environmentUrls.devUrl ? 'Dev' : '',
-        data.environmentUrls.qaUrl ? 'QA' : '',
         data.environmentUrls.liveUrl ? 'Live' : '',
+        ...(data.environmentUrls.customEnvironments ?? []).map((c) => c.name),
       ].filter(Boolean);
       recordActivity(
         { id: editId, key: data.key, name: data.name },
@@ -734,7 +749,7 @@ function WorkspaceShell({
         bugs: [],
         testDataSets: [],
       };
-      const baseHydrated = hydrateProjectAutomation(draftProject);
+      const baseHydrated = migrateProjectToV2(hydrateProjectAutomation(draftProject));
       const hydratedProject: QAProject = baseHydrated.automationWorkspace
         ? {
             ...baseHydrated,
@@ -748,7 +763,7 @@ function WorkspaceShell({
 
       try {
         const created = await createProjectInStore(hydratedProject, user.id);
-        const createdHydrated = hydrateProjectAutomation(created.project);
+        const createdHydrated = migrateProjectToV2(hydrateProjectAutomation(created.project));
         setProjectsWithRoles((prev) => [{ ...created, project: createdHydrated }, ...prev]);
         setLastSelectedProjectId(createdHydrated.id);
         setActiveSuiteId(null);
@@ -757,8 +772,8 @@ function WorkspaceShell({
         navigate(`/projects/${createdHydrated.id}/dashboard`);
         const envParts = [
           data.environmentUrls.devUrl ? 'Dev' : '',
-          data.environmentUrls.qaUrl ? 'QA' : '',
           data.environmentUrls.liveUrl ? 'Live' : '',
+          ...(data.environmentUrls.customEnvironments ?? []).map((c) => c.name),
         ].filter(Boolean);
         recordActivity(
           createdHydrated,
@@ -2207,7 +2222,7 @@ function WorkspaceShell({
     dashboard: dashboardTitle,
     discovery:
       activeDiscoveryTab === 'live'
-        ? 'Explore System / Guided Live Explore'
+        ? 'Explore System / Guided Walkthrough'
         : activeDiscoveryTab === 'repo'
           ? 'Explore System / Connect Git Repo'
           : activeDiscoveryTab === 'locators'

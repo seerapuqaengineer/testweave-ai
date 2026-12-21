@@ -24,7 +24,10 @@ import type {
 } from '../types/qa';
 import { AUTOMATION_FRAMEWORK_META } from '../types/qa';
 import { formatKnowledgeBaseContext } from '../utils/knowledgeBasePrompt';
-import { exportAutomationRunToCsv } from '../utils/automationWorkspace';
+import {
+  exportAutomationRunToCsv,
+  getProjectConfiguredEnvironments,
+} from '../utils/automationWorkspace';
 import { slugifyFilename, triggerFileDownload } from '../utils/exportSuite';
 
 interface AutomationRunnerReportsPanelProps {
@@ -46,9 +49,13 @@ export function AutomationRunnerReportsPanel({
   onApplyHealPatchToFile,
   onRecordRunActivity,
 }: AutomationRunnerReportsPanelProps) {
+  const projectEnvironments = useMemo(
+    () => getProjectConfiguredEnvironments(project),
+    [project],
+  );
   const activeEnv =
-    workspace.environments.find((e) => e.id === workspace.activeEnvironmentId) ??
-    workspace.environments[0];
+    projectEnvironments.find((e) => e.id === workspace.activeEnvironmentId) ??
+    projectEnvironments[0];
 
   const [selectedEnvId, setSelectedEnvId] = useState(activeEnv?.id ?? '');
   const [selectedBrowser, setSelectedBrowser] = useState<AutomationBrowser>(
@@ -86,7 +93,7 @@ export function AutomationRunnerReportsPanel({
   const [diagnosisResult, setDiagnosisResult] = useState<SelfHealLocatorResponse | null>(null);
 
   const chosenEnv =
-    workspace.environments.find((e) => e.id === selectedEnvId) ?? workspace.environments[0];
+    projectEnvironments.find((e) => e.id === selectedEnvId) ?? projectEnvironments[0];
 
   const allScenarios = useMemo(() => {
     const specFiles = workspace.files.filter((f) => f.kind === 'spec');
@@ -696,7 +703,7 @@ export function AutomationRunnerReportsPanel({
               value={selectedEnvId}
               onChange={(e) => {
                 setSelectedEnvId(e.target.value);
-                const env = workspace.environments.find((x) => x.id === e.target.value);
+                const env = projectEnvironments.find((x) => x.id === e.target.value);
                 if (env) {
                   setSelectedBrowser(env.browser);
                   setHeadless(env.headless);
@@ -704,11 +711,15 @@ export function AutomationRunnerReportsPanel({
               }}
               className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
             >
-              {workspace.environments.map((env) => (
-                <option key={env.id} value={env.id}>
-                  {env.name} — {env.baseUrl}
-                </option>
-              ))}
+              {projectEnvironments.length === 0 ? (
+                <option value="">No project environments configured</option>
+              ) : (
+                projectEnvironments.map((env) => (
+                  <option key={env.id} value={env.id}>
+                    {env.name} — {env.baseUrl}
+                  </option>
+                ))
+              )}
             </select>
           </div>
 

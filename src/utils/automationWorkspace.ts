@@ -380,7 +380,7 @@ export function createInitialAutomationWorkspace(
   includeSampleHistory = false,
 ): ProjectAutomationWorkspace {
   const now = new Date().toISOString();
-  const envs = createDefaultEnvironments(project.key);
+  const envs = includeSampleHistory ? createDefaultEnvironments(project.key) : [];
   const files = createStarterFrameworkFiles(project, 'playwright-ts');
   const firstSuite = project.suites[0];
   const firstSpecPath =
@@ -395,7 +395,7 @@ export function createInitialAutomationWorkspace(
     architecture: 'pom',
     localProjectPath: `~/qa-frameworks/${project.key.toLowerCase()}-automation`,
     autoSelfHeal: true,
-    activeEnvironmentId: demoEnv.id, // Demo (Rahul Shetty EventHub) as default
+    activeEnvironmentId: demoEnv?.id ?? '',
     environments: envs,
     files,
     recordedFlows: includeSampleHistory && firstSuite
@@ -937,6 +937,7 @@ export function applyProjectEnvironmentSeed(
     qaUrl?: string;
     liveUrl?: string;
     liveSafeMode?: boolean;
+    customEnvironments?: Array<{ id: string; name: string; url: string }>;
   },
   projectKey?: string,
 ): ProjectAutomationWorkspace {
@@ -954,7 +955,7 @@ export function applyProjectEnvironmentSeed(
     const idx = nextEnvs.findIndex(
       (e) =>
         e.id === opts.id ||
-        e.name === name ||
+        e.name.toLowerCase() === name.toLowerCase() ||
         (name === 'Live' && e.name === 'Production'),
     );
     if (idx >= 0) {
@@ -994,6 +995,7 @@ export function applyProjectEnvironmentSeed(
   let devId: string | null = null;
   let qaId: string | null = null;
   let liveId: string | null = null;
+  let firstCustomId: string | null = null;
 
   if (seed.liveUrl?.trim()) {
     liveId = upsertEnv('Live', seed.liveUrl, {
@@ -1019,40 +1021,109 @@ export function applyProjectEnvironmentSeed(
     nextEnvs = nextEnvs.filter((e) => e.id !== 'env-dev' && e.name !== 'Dev');
   }
 
+  // Upsert custom environments (and remove previously project-configured custom ones deleted by user)
+  const incomingCustom = (seed.customEnvironments ?? []).filter(
+    (c) => c.name.trim() && c.url.trim(),
+  );
+  const incomingCustomIds = new Set(incomingCustom.map((c) => c.id));
+  const incomingCustomNames = new Set(incomingCustom.map((c) => c.name.trim().toLowerCase()));
+
+  if (seed.customEnvironments !== undefined) {
+    nextEnvs = nextEnvs.filter((e) => {
+      if (!e.configuredAtProjectLevel) return true;
+      if (e.id === 'env-dev' || e.name === 'Dev') return true;
+      if (e.id === 'env-live' || e.name === 'Live' || e.name === 'Production') return true;
+      return incomingCustomIds.has(e.id) || incomingCustomNames.has(e.name.trim().toLowerCase());
+    });
+  }
+
+  for (const custom of incomingCustom) {
+    const cleanName = custom.name.trim();
+    const isQa = cleanName.toLowerCase() === 'qa';
+    const createdId = upsertEnv(cleanName, custom.url, {
+      id: isQa ? 'env-qa' : custom.id,
+      notes: `Custom environment (${cleanName}) configured at project level`,
+      headless: true,
+    });
+    if (!firstCustomId) firstCustomId = createdId;
+    if (isQa) qaId = createdId;
+  }
+
   if (seed.qaUrl?.trim()) {
     qaId = upsertEnv('QA', seed.qaUrl, {
       id: 'env-qa',
       notes: 'Primary QA execution environment',
       headless: true,
     });
-  } else {
-    const slug = (projectKey || 'app').toLowerCase().replace(/[^a-z0-9]/g, '') || 'app';
-    nextEnvs = nextEnvs.map((e) =>
-      e.id === 'env-qa' || e.name === 'QA'
-        ? {
-            ...e,
-            baseUrl: `https://qa.${slug}.example.com`,
-            apiBaseUrl: `https://api-qa.${slug}.example.com`,
-            configuredAtProjectLevel: false,
-            notes: 'Primary QA integration cluster with seeded test accounts',
-          }
-        : e,
-    );
+  } else if (!incomingCustomNames.has('qa')) {
+    nextEnvs = nextEnvs.filter((e) => e.id !== 'env-qa' && e.name !== 'QA');
   }
 
-  // Mark QA as default execution target when provided; otherwise Dev, then Live, then existing active
+  // Strip any unconfigured auto-seeded placeholders (Demo, *.example.com, Local)
+  // so Automation Studio matches Project Environments strictly.
+  nextEnvs = nextEnvs.filter((e) => {
+    const lower = e.name.trim().toLowerCase();
+    if (lower === 'dev' && seed.devUrl?.trim()) return true;
+    if ((lower === 'live' || lower === 'production') && seed.liveUrl?.trim()) return true;
+    if (lower === 'qa' && (seed.qaUrl?.trim() || incomingCustomNames.has('qa'))) return true;
+    if (incomingCustomIds.has(e.id) || incomingCustomNames.has(lower)) return true;
+    return false;
+  });
+
+  // Prefer Dev -> first custom/QA -> Live -> existing active
   const currentStillExists = nextEnvs.some((e) => e.id === workspace.activeEnvironmentId);
   const nextActiveId =
     qaId ??
+    firstCustomId ??
     devId ??
     liveId ??
-    (currentStillExists ? workspace.activeEnvironmentId : nextEnvs[0]?.id ?? 'env-demo');
+    (currentStillExists ? workspace.activeEnvironmentId : nextEnvs[0]?.id ?? '');
 
   return {
     ...workspace,
     activeEnvironmentId: nextActiveId,
     environments: nextEnvs,
     updatedAt: now,
+  };
+}
+
+/**
+ * Derives the canonical project.environmentUrls object from
+ * automationWorkspace.environments so edits made in Automation Studio stay
+ * 100% synced back to Edit QA Project, Explore System, Sidebar, and runners.
+ */
+export function deriveEnvironmentUrlsFromWorkspace(
+  environments: ProjectEnvironmentConfig[],
+  previous?: QAProject['environmentUrls'],
+): NonNullable<QAProject['environmentUrls']> {
+  let devUrl: string | undefined;
+  let qaUrl: string | undefined;
+  let liveUrl: string | undefined;
+  let liveSafeMode = previous?.liveSafeMode ?? true;
+  const customEnvironments: Array<{ id: string; name: string; url: string }> = [];
+
+  for (const env of environments) {
+    const name = env.name.trim();
+    const url = env.baseUrl.trim().replace(/\/$/, '');
+    if (!name || !url) continue;
+    const lower = name.toLowerCase();
+    if (lower === 'dev') {
+      devUrl = url;
+    } else if (lower === 'live' || lower === 'production') {
+      liveUrl = url;
+      if (typeof env.safeMode === 'boolean') liveSafeMode = env.safeMode;
+    } else {
+      if (lower === 'qa') qaUrl = url;
+      customEnvironments.push({ id: env.id, name, url });
+    }
+  }
+
+  return {
+    ...(devUrl ? { devUrl } : {}),
+    ...(qaUrl ? { qaUrl } : {}),
+    ...(liveUrl ? { liveUrl } : {}),
+    liveSafeMode,
+    customEnvironments,
   };
 }
 
@@ -1091,10 +1162,40 @@ export function getProjectConfiguredEnvironments(project: QAProject): ProjectEnv
       });
     };
 
-    // Order: QA (default execution target) -> Dev -> Live
-    addFromSeed('QA', 'env-qa', urls.qaUrl);
+    // Order: Dev -> Live -> Custom environments (plus legacy QA when set)
     addFromSeed('Dev', 'env-dev', urls.devUrl);
     addFromSeed('Live', 'env-live', urls.liveUrl, urls.liveSafeMode);
+    if (urls.qaUrl) {
+      addFromSeed('QA', 'env-qa', urls.qaUrl);
+    }
+
+    for (const custom of urls.customEnvironments ?? []) {
+      const cleanName = custom.name.trim();
+      const cleanUrl = custom.url.trim().replace(/\/$/, '');
+      if (!cleanName || !cleanUrl) continue;
+      if (
+        ordered.some(
+          (o) =>
+            o.id === custom.id || o.name.toLowerCase() === cleanName.toLowerCase(),
+        )
+      ) {
+        continue;
+      }
+      const existing = wsEnvs.find(
+        (e) => e.id === custom.id || e.name.toLowerCase() === cleanName.toLowerCase(),
+      );
+      ordered.push({
+        id: existing?.id ?? custom.id,
+        name: cleanName,
+        baseUrl: cleanUrl,
+        apiBaseUrl: existing?.apiBaseUrl || `${cleanUrl}/api`,
+        browser: existing?.browser ?? 'Chromium',
+        viewport: existing?.viewport ?? '1440x900',
+        headless: existing?.headless ?? true,
+        configuredAtProjectLevel: true,
+        notes: existing?.notes,
+      });
+    }
 
     // Include any additional explicitly project-configured environments
     for (const env of wsEnvs) {

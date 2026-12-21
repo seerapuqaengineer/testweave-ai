@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import type { ProjectRole, UserProfile } from '../types/auth';
 import { isBugActive, type QAProject } from '../types/qa';
+import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
 import type { AutomationSubTab } from './AutomationStudioView';
 
 export type DiscoveryNavTab = 'live' | 'repo' | 'map' | 'locators' | 'flows' | 'questions';
@@ -257,7 +258,7 @@ export function Sidebar({
     {
       id: 'environments',
       label: 'Environments',
-      count: automationWs?.environments.length ?? 0,
+      count: activeProject ? getProjectConfiguredEnvironments(activeProject).length : 0,
       icon: Globe,
     },
     {
@@ -525,7 +526,7 @@ export function Sidebar({
       <div className="flex-1 overflow-y-auto">
         {activeProject && (
           <>
-        {/* 1. Explore System (Guided Live Explore, App Map & Flows, Locators, Requirements) */}
+        {/* 1. Explore System (Guided Walkthrough, App Map & Flows, Locators, Requirements) */}
         <nav aria-label="Explore System" className="border-t border-slate-200 px-3 py-2.5">
           <button
             type="button"
@@ -574,7 +575,7 @@ export function Sidebar({
                         : 'text-slate-400'
                     }`}
                   />
-                  <span className="truncate">Guided Live Explore</span>
+                  <span className="truncate">Guided Walkthrough</span>
                 </span>
               </button>
 

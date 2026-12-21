@@ -23,7 +23,10 @@ import type {
   SelfHealEvent,
 } from '../types/qa';
 import { AUTOMATION_FRAMEWORK_META } from '../types/qa';
-import { exportAutomationRunToCsv } from '../utils/automationWorkspace';
+import {
+  exportAutomationRunToCsv,
+  getProjectConfiguredEnvironments,
+} from '../utils/automationWorkspace';
 import { slugifyFilename, triggerFileDownload } from '../utils/exportSuite';
 
 interface AutomationTestRunsPanelProps {
@@ -78,9 +81,13 @@ export function AutomationTestRunsPanel({
   onRecordRunActivity,
   onJumpToSelfHealing,
 }: AutomationTestRunsPanelProps) {
+  const projectEnvironments = useMemo(
+    () => getProjectConfiguredEnvironments(project),
+    [project],
+  );
   const defaultEnv =
-    workspace.environments.find((e) => e.id === workspace.activeEnvironmentId) ??
-    workspace.environments[0];
+    projectEnvironments.find((e) => e.id === workspace.activeEnvironmentId) ??
+    projectEnvironments[0];
 
   // List & filter state
   const [selectedRunId, setSelectedRunId] = useState<string | null>(workspace.runs[0]?.id ?? null);
@@ -133,10 +140,10 @@ export function AutomationTestRunsPanel({
 
   const envOptions = useMemo(() => {
     const names = new Set<string>();
-    workspace.environments.forEach((e) => names.add(e.name));
+    projectEnvironments.forEach((e) => names.add(e.name));
     workspace.runs.forEach((r) => names.add(r.environmentName));
     return Array.from(names);
-  }, [workspace.environments, workspace.runs]);
+  }, [projectEnvironments, workspace.runs]);
 
   const filteredRuns = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -893,7 +900,7 @@ export function AutomationTestRunsPanel({
                       value={modalEnvId}
                       onChange={(e) => {
                         setModalEnvId(e.target.value);
-                        const env = workspace.environments.find((x) => x.id === e.target.value);
+                        const env = projectEnvironments.find((x) => x.id === e.target.value);
                         if (env) {
                           setModalBrowser(env.browser);
                           setModalHeadless(env.headless);
@@ -901,11 +908,15 @@ export function AutomationTestRunsPanel({
                       }}
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                     >
-                      {workspace.environments.map((env) => (
-                        <option key={env.id} value={env.id}>
-                          {env.name} — {env.baseUrl}
-                        </option>
-                      ))}
+                      {projectEnvironments.length === 0 ? (
+                        <option value="">No project environments configured</option>
+                      ) : (
+                        projectEnvironments.map((env) => (
+                          <option key={env.id} value={env.id}>
+                            {env.name} — {env.baseUrl}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
 

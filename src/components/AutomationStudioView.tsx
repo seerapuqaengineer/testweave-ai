@@ -45,6 +45,7 @@ import {
   buildSafeVsCodeUri,
   createInitialAutomationWorkspace,
   generateNodeSyncScript,
+  getProjectConfiguredEnvironments,
   mergeAutomationFiles,
   pickLocalDirectory,
   PRACTICE_SITE_PRESETS,
@@ -207,7 +208,7 @@ export function AutomationStudioView({
   const [syncError, setSyncError] = useState<string | null>(null);
 
   // Add & edit environment state
-  const [newEnvName, setNewEnvName] = useState<ProjectEnvironmentConfig['name']>('QA');
+  const [newEnvName, setNewEnvName] = useState<string>('');
   const [newEnvBaseUrl, setNewEnvBaseUrl] = useState('');
   const [newEnvApiUrl, setNewEnvApiUrl] = useState('');
   const [newEnvBrowser, setNewEnvBrowser] = useState<AutomationBrowser>('Chromium');
@@ -226,9 +227,15 @@ export function AutomationStudioView({
 
   const isSafeHttpUrl = (url: string) => /^https?:\/\//i.test(url.trim());
 
+  // Single source of truth: strictly match project-configured environments
+  const projectEnvironments = useMemo(
+    () => getProjectConfiguredEnvironments(project),
+    [project],
+  );
+
   const activeEnv =
-    workspace.environments.find((e) => e.id === workspace.activeEnvironmentId) ??
-    workspace.environments[0];
+    projectEnvironments.find((e) => e.id === workspace.activeEnvironmentId) ??
+    projectEnvironments[0];
 
   const selectedFile =
     workspace.files.find((f) => f.path === selectedFilePath) ?? workspace.files[0] ?? null;
@@ -936,56 +943,86 @@ export function AutomationStudioView({
 
   const handleAddEnvironment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newEnvBaseUrl.trim() || !isSafeHttpUrl(newEnvBaseUrl)) return;
+    const cleanName = newEnvName.trim();
+    if (!cleanName || !newEnvBaseUrl.trim() || !isSafeHttpUrl(newEnvBaseUrl)) return;
+    const isDuplicate = projectEnvironments.some(
+      (env) => env.name.trim().toLowerCase() === cleanName.toLowerCase(),
+    );
+    if (isDuplicate) {
+      setEnvNotice(`Environment "${cleanName}" already exists in ${project.key}.`);
+      return;
+    }
     const created: ProjectEnvironmentConfig = {
-      id: `env-${Date.now()}`,
-      name: newEnvName,
-      baseUrl: newEnvBaseUrl.trim(),
+      id:
+        cleanName.toLowerCase() === 'dev'
+          ? 'env-dev'
+          : cleanName.toLowerCase() === 'live'
+            ? 'env-live'
+            : cleanName.toLowerCase() === 'qa'
+              ? 'env-qa'
+              : `env-custom-${Date.now()}`,
+      name: cleanName,
+      baseUrl: newEnvBaseUrl.trim().replace(/\/$/, ''),
       apiBaseUrl:
         newEnvApiUrl.trim() || `${newEnvBaseUrl.trim().replace(/\/$/, '')}/api`,
       browser: newEnvBrowser,
       viewport: '1440x900',
-      headless: newEnvName !== 'Demo' && newEnvName !== 'Local' && newEnvName !== 'Dev',
-      safeMode: newEnvName === 'Live' || newEnvName === 'Production',
+      headless:
+        cleanName.toLowerCase() !== 'demo' &&
+        cleanName.toLowerCase() !== 'local' &&
+        cleanName.toLowerCase() !== 'dev',
+      safeMode:
+        cleanName.toLowerCase() === 'live' || cleanName.toLowerCase() === 'production',
+      configuredAtProjectLevel: true,
     };
-    onUpdateWorkspace((ws) => ({
-      ...ws,
-      activeEnvironmentId: created.id,
-      environments: [...ws.environments, created],
-      updatedAt: new Date().toISOString(),
-    }));
+    onUpdateWorkspace((ws) => {
+      const baseList = getProjectConfiguredEnvironments(project);
+      return {
+        ...ws,
+        activeEnvironmentId: created.id,
+        environments: [...baseList, created],
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    setNewEnvName('');
     setNewEnvBaseUrl('');
     setNewEnvApiUrl('');
-    setEnvNotice(`Added ${created.name} (${created.baseUrl}) and set as default for ${project.key}.`);
+    setEnvNotice(
+      `Added "${created.name}" (${created.baseUrl}) and synced across Project Environments & all modules.`,
+    );
   };
 
   const handleSaveEditedEnvironment = (envId: string) => {
-    if (!envDraft || !isSafeHttpUrl(envDraft.baseUrl)) return;
+    if (!envDraft || !envDraft.name.trim() || !isSafeHttpUrl(envDraft.baseUrl)) return;
     const now = new Date().toISOString();
-    onUpdateWorkspace((ws) => ({
-      ...ws,
-      updatedAt: now,
-      environments: ws.environments.map((env) =>
-        env.id === envId
-          ? {
-              ...env,
-              name: envDraft.name,
-              baseUrl: envDraft.baseUrl.trim(),
-              apiBaseUrl:
-                envDraft.apiBaseUrl.trim() ||
-                `${envDraft.baseUrl.trim().replace(/\/$/, '')}/api`,
-              browser: envDraft.browser,
-              viewport: envDraft.viewport.trim() || '1440x900',
-              headless: envDraft.headless,
-              safeMode: envDraft.safeMode,
-              notes: envDraft.notes.trim(),
-            }
-          : env,
-      ),
-    }));
+    onUpdateWorkspace((ws) => {
+      const syncedBase = getProjectConfiguredEnvironments(project);
+      return {
+        ...ws,
+        updatedAt: now,
+        environments: syncedBase.map((env) =>
+          env.id === envId
+            ? {
+                ...env,
+                name: envDraft.name.trim(),
+                baseUrl: envDraft.baseUrl.trim().replace(/\/$/, ''),
+                apiBaseUrl:
+                  envDraft.apiBaseUrl.trim() ||
+                  `${envDraft.baseUrl.trim().replace(/\/$/, '')}/api`,
+                browser: envDraft.browser,
+                viewport: envDraft.viewport.trim() || '1440x900',
+                headless: envDraft.headless,
+                safeMode: envDraft.safeMode,
+                configuredAtProjectLevel: true,
+                notes: envDraft.notes.trim(),
+              }
+            : env,
+        ),
+      };
+    });
     setEditingEnvId(null);
     setEnvDraft(null);
-    setEnvNotice(`Updated ${envDraft.name} environment for ${project.key}.`);
+    setEnvNotice(`Updated ${envDraft.name} and synced across ${project.key}.`);
   };
 
   const handleApplyPracticePresetToDemo = (preset: PracticeSitePreset) => {
@@ -1036,9 +1073,9 @@ export function AutomationStudioView({
   };
 
   const handleDeleteEnvironment = (envId: string) => {
-    if (workspace.environments.length <= 1) return;
     onUpdateWorkspace((ws) => {
-      const remaining = ws.environments.filter((e) => e.id !== envId);
+      const syncedBase = getProjectConfiguredEnvironments(project);
+      const remaining = syncedBase.filter((e) => e.id !== envId);
       const nextActive =
         ws.activeEnvironmentId === envId ? (remaining[0]?.id ?? '') : ws.activeEnvironmentId;
       return {
@@ -1062,7 +1099,7 @@ export function AutomationStudioView({
   const tabs: Array<{ id: AutomationSubTab; label: string; count?: number; icon: typeof Code2 }> = [
     { id: 'framework', label: 'Framework & VS Code', count: workspace.files.length, icon: Code2 },
     { id: 'runs', label: 'Automated Runs', count: workspace.runs.length, icon: PlayCircle },
-    { id: 'environments', label: 'Environments', count: workspace.environments.length, icon: Globe },
+    { id: 'environments', label: 'Environments', count: projectEnvironments.length, icon: Globe },
     {
       id: 'recorder',
       label: 'Play & Record',
@@ -2016,11 +2053,18 @@ export function AutomationStudioView({
                       Configured Test Execution Environments ({project.key})
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Each project maintains its own Demo and environment URLs. Edit any URL below or set a different practice site per project.
+                      Synced directly with {project.name}&apos;s project environments. Any add, edit, or delete here automatically updates Edit Project, Explore System, and test runners.
                     </p>
                   </div>
                   <div className="divide-y divide-slate-100">
-                    {workspace.environments.map((env) => {
+                    {projectEnvironments.length === 0 ? (
+                      <div className="px-5 py-10 text-center text-xs text-slate-500">
+                        No environments configured for <strong>{project.name}</strong> yet. Use{' '}
+                        <strong>Add Environment</strong> on the right (e.g. Dev, Live, Staging) or
+                        edit your project settings.
+                      </div>
+                    ) : (
+                      projectEnvironments.map((env) => {
                       const isActive = env.id === workspace.activeEnvironmentId;
                       const isEditing = editingEnvId === env.id && envDraft !== null;
 
@@ -2047,24 +2091,18 @@ export function AutomationStudioView({
                                 <label className="block text-[11px] font-medium text-slate-600">
                                   Environment Name
                                 </label>
-                                <select
+                                <input
+                                  type="text"
                                   value={envDraft.name}
                                   onChange={(e) =>
                                     setEnvDraft({
                                       ...envDraft,
-                                      name: e.target.value as ProjectEnvironmentConfig['name'],
+                                      name: e.target.value,
                                     })
                                   }
+                                  placeholder="e.g. Dev, Live, Staging, QA"
                                   className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                                >
-                                  {(['Dev', 'QA', 'Staging', 'UAT', 'Live', 'Production', 'Demo', 'Local'] as const).map(
-                                    (n) => (
-                                      <option key={n} value={n}>
-                                        {n}
-                                      </option>
-                                    ),
-                                  )}
-                                </select>
+                                />
                               </div>
                               <div>
                                 <label className="block text-[11px] font-medium text-slate-600">
@@ -2268,20 +2306,19 @@ export function AutomationStudioView({
                                 Set Default
                               </button>
                             )}
-                            {workspace.environments.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteEnvironment(env.id)}
-                                aria-label={`Delete ${env.name} environment`}
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteEnvironment(env.id)}
+                              aria-label={`Delete ${env.name} environment`}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </div>
                       );
-                    })}
+                    })
+                    )}
                   </div>
                 </div>
 
@@ -2348,26 +2385,24 @@ export function AutomationStudioView({
                 className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-5 space-y-3 h-fit"
               >
                 <h3 className="font-display text-sm font-semibold text-slate-900">
-                  Add Custom Environment
+                  Add Environment
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Add another Demo, QA, Staging, UAT, or custom practice URL for {project.key}.
+                  Creates an environment for {project.key} and syncs it directly with Project
+                  Settings, Explore System, and all test runners.
                 </p>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700">Environment</label>
-                  <select
+                  <label className="block text-xs font-medium text-slate-700">
+                    Environment Name
+                  </label>
+                  <input
+                    type="text"
+                    required
                     value={newEnvName}
-                    onChange={(e) =>
-                      setNewEnvName(e.target.value as ProjectEnvironmentConfig['name'])
-                    }
+                    onChange={(e) => setNewEnvName(e.target.value)}
+                    placeholder="e.g. Dev, Live, Staging, QA, UAT"
                     className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                  >
-                    {(['Dev', 'QA', 'Staging', 'UAT', 'Live', 'Production', 'Demo', 'Local'] as const).map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700">Web Base URL</label>
