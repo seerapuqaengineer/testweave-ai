@@ -2,6 +2,11 @@ import {
   createDemoEcommerceProject,
   DEMO_ECOMMERCE_PROJECT_ID,
 } from '../data/demoEcommerceProject';
+import {
+  createDemoPortfolioProjects,
+  createDemoProjectByKeyOrId,
+  DEMO_PORTFOLIO_IDS,
+} from '../data/demoPortfolioProjects';
 import type {
   AdminAccountItem,
   AdminBootstrapStatus,
@@ -13,6 +18,7 @@ import type {
   UserProfile,
 } from '../types/auth';
 import type { QAProject } from '../types/qa';
+import { migrateProjectToV2 } from '../utils/migrateProject';
 
 const STORE_KEY = 'testweave_local_workspace_v1';
 const SESSION_KEY = 'testweave_local_session_v1';
@@ -251,30 +257,37 @@ function ensureDefaultDemoProject(store: LocalWorkspaceStoreData): boolean {
   if (!adminUser) return false;
 
   let changed = false;
-  let demoRecord = store.projects.find((p) => p.project.id === DEMO_ECOMMERCE_PROJECT_ID);
+  const portfolioProjects = createDemoPortfolioProjects();
 
-  if (!demoRecord) {
-    const demoProject = createDemoEcommerceProject();
-    demoRecord = {
-      ownerId: adminUser.id,
-      project: demoProject,
-    };
-    store.projects.push(demoRecord);
-    changed = true;
-  }
+  for (const demoProject of portfolioProjects) {
+    let demoRecord = store.projects.find(
+      (p) =>
+        p.project.id === demoProject.id ||
+        p.project.key.toUpperCase() === demoProject.key.toUpperCase(),
+    );
 
-  const hasMember = store.members.some(
-    (m) => m.projectId === DEMO_ECOMMERCE_PROJECT_ID && m.userId === adminUser.id,
-  );
-  if (!hasMember) {
-    store.members.push({
-      id: generateId(),
-      projectId: DEMO_ECOMMERCE_PROJECT_ID,
-      userId: adminUser.id,
-      role: 'admin',
-      joinedAt: demoRecord.project.createdAt,
-    });
-    changed = true;
+    if (!demoRecord) {
+      demoRecord = {
+        ownerId: adminUser.id,
+        project: demoProject,
+      };
+      store.projects.push(demoRecord);
+      changed = true;
+    }
+
+    const hasMember = store.members.some(
+      (m) => m.projectId === demoRecord!.project.id && m.userId === adminUser.id,
+    );
+    if (!hasMember) {
+      store.members.push({
+        id: generateId(),
+        projectId: demoRecord.project.id,
+        userId: adminUser.id,
+        role: 'admin',
+        joinedAt: demoRecord.project.createdAt,
+      });
+      changed = true;
+    }
   }
 
   return changed;
@@ -536,7 +549,7 @@ export async function fetchLocalProjects(): Promise<ProjectWithRole[]> {
     const role = resolveMemberRole(store, record, user);
     if (role) {
       results.push({
-        project: record.project,
+        project: migrateProjectToV2(record.project),
         role,
         ownerId: record.ownerId,
       });
@@ -564,7 +577,7 @@ export async function verifyLocalProjectAccess(
   return {
     allowed: true,
     item: {
-      project: record.project,
+      project: migrateProjectToV2(record.project),
       role,
       ownerId: record.ownerId,
     },
@@ -631,7 +644,11 @@ export async function deleteLocalProject(projectId: string): Promise<void> {
   const record = store.projects.find((p) => p.project.id === projectId);
   if (!record) return;
 
-  if (record.project.isDemo || record.project.id === DEMO_ECOMMERCE_PROJECT_ID) {
+  if (
+    record.project.isDemo ||
+    record.project.id === DEMO_ECOMMERCE_PROJECT_ID ||
+    DEMO_PORTFOLIO_IDS.includes(record.project.id)
+  ) {
     throw new Error('The demo reference project cannot be deleted.');
   }
 
@@ -646,32 +663,38 @@ export async function deleteLocalProject(projectId: string): Promise<void> {
   saveStore(store);
 }
 
-export async function resetLocalDemoProject(): Promise<QAProject> {
+export async function resetLocalDemoProject(projectKeyOrId?: string): Promise<QAProject> {
   const store = loadStore();
   const user = requireAuthenticatedLocalUser(store);
-  const freshDemo = createDemoEcommerceProject();
-  const existing = store.projects.find((p) => p.project.id === DEMO_ECOMMERCE_PROJECT_ID);
+  const freshDemo =
+    createDemoProjectByKeyOrId(projectKeyOrId) ?? createDemoEcommerceProject();
+  const existing = store.projects.find(
+    (p) =>
+      p.project.id === freshDemo.id ||
+      p.project.key.toUpperCase() === freshDemo.key.toUpperCase(),
+  );
 
   if (existing) {
     const role = resolveMemberRole(store, existing, user);
     if (role !== 'admin') {
       throw new Error('Only project admins can reset demo data.');
     }
-    existing.project = freshDemo;
-  } else {
-    store.projects.push({
-      ownerId: user.id,
-      project: freshDemo,
-    });
-    store.members.push({
-      id: generateId(),
-      projectId: freshDemo.id,
-      userId: user.id,
-      role: 'admin',
-      joinedAt: freshDemo.createdAt,
-    });
+    existing.project = { ...freshDemo, id: existing.project.id };
+    saveStore(store);
+    return existing.project;
   }
 
+  store.projects.push({
+    ownerId: user.id,
+    project: freshDemo,
+  });
+  store.members.push({
+    id: generateId(),
+    projectId: freshDemo.id,
+    userId: user.id,
+    role: 'admin',
+    joinedAt: freshDemo.createdAt,
+  });
   saveStore(store);
   return freshDemo;
 }

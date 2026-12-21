@@ -11,6 +11,7 @@ import { ChevronDown, Download, Loader2, Menu } from 'lucide-react';
 import { AccessDeniedView, EmptyWorkspaceView } from './components/AccessDeniedView';
 import { AppDiscoveryView } from './components/AppDiscoveryView';
 import {
+  EmailVerifiedPage,
   ForgotPasswordPage,
   LoginPage,
   ResetPasswordPage,
@@ -29,6 +30,7 @@ import type {
 } from './components/ExplorationView';
 import { GeneratorView, type GeneratorModeTab } from './components/GeneratorView';
 import { InviteAcceptPage } from './components/InviteAcceptPage';
+import { KnowledgeBaseView } from './components/KnowledgeBaseView';
 import { ProjectModal, type ProjectSavePayload } from './components/ProjectModal';
 import { ReportsView } from './components/ReportsView';
 import {
@@ -96,10 +98,12 @@ import {
   slugifyFilename,
   triggerFileDownload,
 } from './utils/exportSuite';
+import { formatKnowledgeBaseContext } from './utils/knowledgeBasePrompt';
 
 const VIEW_TO_SLUG: Record<WorkspaceView, string> = {
   dashboard: 'dashboard',
   discovery: 'explore',
+  knowledge: 'knowledge-base',
   requirements: 'requirements',
   generator: 'generator',
   cases: 'test-cases',
@@ -117,6 +121,7 @@ const VIEW_TO_SLUG: Record<WorkspaceView, string> = {
 const SLUG_TO_VIEW: Record<string, WorkspaceView> = {
   dashboard: 'dashboard',
   explore: 'discovery',
+  'knowledge-base': 'knowledge',
   requirements: 'requirements',
   generator: 'generator',
   'test-cases': 'cases',
@@ -277,6 +282,7 @@ export default function App() {
           )
         }
       />
+      <Route path="/email-verified" element={<EmailVerifiedPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route
@@ -805,7 +811,7 @@ function WorkspaceShell({
       activeProjectRole;
     if (!role) return;
     try {
-      const freshDemo = await resetDemoProjectInStore(user.id, role, editing.id);
+      const freshDemo = await resetDemoProjectInStore(user.id, role, editing.id, editing.key);
       const hydrated = hydrateProjectAutomation(freshDemo);
       setProjectsWithRoles((prev) =>
         prev.map((entry) =>
@@ -820,7 +826,7 @@ function WorkspaceShell({
         hydrated,
         'project',
         'Reset demo project data',
-        'Restored original SauceDemo E-Commerce (https://www.saucedemo.com) sample data.',
+        `Restored original ${hydrated.name} (${hydrated.environmentUrls?.qaUrl || hydrated.environmentUrls?.devUrl || 'demo environment'}) sample data.`,
       );
     } catch (err) {
       setPersistError(err instanceof Error ? err.message : 'Unable to reset demo project.');
@@ -837,7 +843,12 @@ function WorkspaceShell({
     setIsGenerating(true);
     setGenerateError(null);
     try {
-      const result = await generateTestSuite(request);
+      const result = await generateTestSuite({
+        ...request,
+        knowledgeBaseContext: formatKnowledgeBaseContext(currentProject, {
+          moduleName: request.moduleName,
+        }),
+      });
       const now = new Date().toISOString();
       const suiteId = `suite-${Date.now()}`;
       const datasetId = result.syncedTestData ? `data-${Date.now()}` : undefined;
@@ -2206,6 +2217,7 @@ function WorkspaceShell({
       activeGeneratorTab === 'explore'
         ? 'AI Test Generator / Play, Explore & Generate'
         : 'AI Test Generator',
+    knowledge: 'Explore System / Knowledge Base',
     requirements: 'Explore System / Requirements',
     cases: activeSuite
       ? `Agentic QA Workspace / AI Test Cases / ${activeSuite.suiteTitle}`
@@ -2581,6 +2593,21 @@ function WorkspaceShell({
             </div>
           )}
 
+          {activeView === 'knowledge' && (
+            <KnowledgeBaseView
+              key={activeProject.id}
+              project={activeProject}
+              onUpdateKnowledgeBase={(nextKb) => {
+                const now = new Date().toISOString();
+                updateActiveProject((proj) => ({
+                  ...proj,
+                  updatedAt: now,
+                  knowledgeBase: nextKb,
+                }));
+              }}
+            />
+          )}
+
           {activeView === 'requirements' && (
             <RequirementsView
               key={activeProject.id}
@@ -2768,6 +2795,40 @@ function WorkspaceShell({
               onUpdateRun={handleUpdateRun}
               onDeleteRun={handleDeleteRun}
               onSavePlanWithCycles={handleSavePlanWithCycles}
+              onSaveMatrixCycle={(cycle) => {
+                const now = new Date().toISOString();
+                updateActiveProject((proj) => ({
+                  ...proj,
+                  updatedAt: now,
+                  testCycles: [
+                    cycle,
+                    ...(proj.testCycles ?? []).filter((c) => c.id !== cycle.id),
+                  ],
+                }));
+              }}
+              onDeleteMatrixCycle={(cycleId) => {
+                const now = new Date().toISOString();
+                updateActiveProject((proj) => ({
+                  ...proj,
+                  updatedAt: now,
+                  testCycles: (proj.testCycles ?? []).filter((c) => c.id !== cycleId),
+                }));
+              }}
+              onLaunchMatrixRuns={(cycle, runs) => {
+                const now = new Date().toISOString();
+                updateActiveProject((proj) => ({
+                  ...proj,
+                  updatedAt: now,
+                  testCycles: (proj.testCycles ?? []).map((c) =>
+                    c.id === cycle.id ? { ...c, status: 'In Progress', updatedAt: now } : c,
+                  ),
+                  testRuns: [...runs, ...proj.testRuns],
+                }));
+                if (runs[0]) {
+                  setActiveRunId(runs[0].id);
+                  setActiveView('runs');
+                }
+              }}
               onOpenGenerator={() => setActiveView('generator')}
             />
           )}

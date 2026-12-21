@@ -23,6 +23,7 @@ import type {
   SelfHealEvent,
 } from '../types/qa';
 import { AUTOMATION_FRAMEWORK_META } from '../types/qa';
+import { formatKnowledgeBaseContext } from '../utils/knowledgeBasePrompt';
 import { exportAutomationRunToCsv } from '../utils/automationWorkspace';
 import { slugifyFilename, triggerFileDownload } from '../utils/exportSuite';
 
@@ -254,6 +255,7 @@ export function AutomationRunnerReportsPanel({
         stepDescription: stepDesc,
         domSnippet,
         filePath: targetFilePath,
+        knowledgeBaseContext: formatKnowledgeBaseContext(project),
       });
       setDiagnosisResult(result);
 

@@ -1,6 +1,10 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { createDemoEcommerceProject } from '../data/demoEcommerceProject';
 import {
+  createDemoPortfolioProjects,
+  createDemoProjectByKeyOrId,
+} from '../data/demoPortfolioProjects';
+import {
   acceptLocalInvitationByToken,
   completeLocalPasswordReset,
   createLocalAdminAccount,
@@ -38,12 +42,13 @@ import type {
   UserProfile,
 } from '../types/auth';
 import type { QAProject } from '../types/qa';
+import { migrateProjectToV2 } from '../utils/migrateProject';
 
 export const DEMO_ADMIN_SUPABASE_EMAIL =
   (import.meta.env.VITE_DEMO_ADMIN_EMAIL as string | undefined)?.trim().toLowerCase() ||
   'admin@testweave.ai';
 
-let inFlightDemoSeed: Promise<ProjectWithRole> | null = null;
+let inFlightDemoSeed: Promise<ProjectWithRole[]> | null = null;
 
 function isDemoAdminSupabaseUser(user: {
   email?: string | null;
@@ -108,14 +113,20 @@ export async function signUpAccount(params: {
   fullName: string;
   email: string;
   password: string;
+  inviteToken?: string | null;
 }): Promise<{ user: UserProfile | null; needsEmailConfirmation: boolean }> {
   if (useSupabaseForSession() && supabase) {
+    const redirectUrl = new URL('/email-verified', window.location.origin);
+    if (params.inviteToken) {
+      redirectUrl.searchParams.set('invite', params.inviteToken);
+    }
+
     const { data, error } = await supabase.auth.signUp({
       email: params.email.trim().toLowerCase(),
       password: params.password,
       options: {
         data: { full_name: params.fullName.trim() },
-        emailRedirectTo: `${window.location.origin}/login`,
+        emailRedirectTo: redirectUrl.toString(),
       },
     });
     if (error) {
@@ -140,6 +151,29 @@ export async function signUpAccount(params: {
   }
 
   return signUpLocalAccount(params);
+}
+
+export async function resendVerificationEmail(params: {
+  email: string;
+  inviteToken?: string | null;
+}): Promise<void> {
+  if (useSupabaseForSession() && supabase) {
+    const redirectUrl = new URL('/email-verified', window.location.origin);
+    if (params.inviteToken) {
+      redirectUrl.searchParams.set('invite', params.inviteToken);
+    }
+
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: params.email.trim().toLowerCase(),
+      options: {
+        emailRedirectTo: redirectUrl.toString(),
+      },
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
+  }
 }
 
 export async function signInAccount(params: {
@@ -273,15 +307,31 @@ function formatSupabaseQueryError(message: string): string {
   return message;
 }
 
-async function ensureDemoProjectInSupabase(userId: string): Promise<ProjectWithRole> {
+async function ensureDemoPortfolioInSupabase(
+  userId: string,
+  existingProjects: ProjectWithRole[],
+): Promise<ProjectWithRole[]> {
+  const existingKeys = new Set(existingProjects.map((item) => item.project.key.toUpperCase()));
+  const missingProjects = createDemoPortfolioProjects().filter(
+    (proj) => !existingKeys.has(proj.key.toUpperCase()),
+  );
+  if (missingProjects.length === 0) return [];
+
   if (!inFlightDemoSeed) {
     inFlightDemoSeed = (async () => {
-      const freshDemo = createDemoEcommerceProject();
-      const created = await createProjectInStore(freshDemo, userId);
-      await syncNormalizedQaTablesInSupabase(created.project, userId).catch((err) => {
-        console.warn('Background demo QA table sync warning:', err);
-      });
-      return created;
+      const createdList: ProjectWithRole[] = [];
+      for (const proj of missingProjects) {
+        try {
+          const created = await createProjectInStore(proj, userId);
+          createdList.push(created);
+          await syncNormalizedQaTablesInSupabase(created.project, userId).catch((err) => {
+            console.warn(`Background demo QA table sync warning (${proj.key}):`, err);
+          });
+        } catch (err) {
+          console.warn(`Failed to seed demo project ${proj.key} in Supabase:`, err);
+        }
+      }
+      return createdList;
     })().finally(() => {
       inFlightDemoSeed = null;
     });
@@ -306,8 +356,8 @@ export async function fetchAccessibleProjects(userId: string): Promise<ProjectWi
 
     if (!projectRows || projectRows.length === 0) {
       if (isDemoAdmin) {
-        const seeded = await ensureDemoProjectInSupabase(userId);
-        return [seeded];
+        const seeded = await ensureDemoPortfolioInSupabase(userId, []);
+        return seeded;
       }
       return [];
     }
@@ -342,7 +392,7 @@ export async function fetchAccessibleProjects(userId: string): Promise<ProjectWi
       const wsPayload = wsMap.get(row.id) ?? {};
       const role: ProjectRole =
         row.owner_id === userId ? 'admin' : (roleMap.get(row.id) ?? 'viewer');
-      const project: QAProject = {
+      const project: QAProject = migrateProjectToV2({
         suites: [],
         customRequirements: [],
         testPlans: [],
@@ -358,13 +408,15 @@ export async function fetchAccessibleProjects(userId: string): Promise<ProjectWi
         environmentUrls: (row.environment_urls as QAProject['environmentUrls']) ?? {},
         createdAt: row.created_at,
         updatedAt: row.updated_at,
-      };
+      });
       return { project, role, ownerId: row.owner_id };
     });
 
-    if (isDemoAdmin && !mapped.some((item) => item.project.isDemo)) {
-      const seeded = await ensureDemoProjectInSupabase(userId);
-      return [seeded, ...mapped];
+    if (isDemoAdmin) {
+      const newlySeeded = await ensureDemoPortfolioInSupabase(userId, mapped);
+      if (newlySeeded.length > 0) {
+        return [...mapped, ...newlySeeded];
+      }
     }
 
     return mapped;
@@ -412,7 +464,7 @@ export async function verifyProjectAccess(
       item: {
         role,
         ownerId: row.owner_id,
-        project: {
+        project: migrateProjectToV2({
           suites: [],
           customRequirements: [],
           testPlans: [],
@@ -428,7 +480,7 @@ export async function verifyProjectAccess(
           environmentUrls: (row.environment_urls as QAProject['environmentUrls']) ?? {},
           createdAt: row.created_at,
           updatedAt: row.updated_at,
-        },
+        }),
       },
     };
   }
@@ -512,7 +564,21 @@ async function syncNormalizedQaTablesInSupabase(project: QAProject, userId: stri
     await supabase.from('test_plans').upsert(planRows, { onConflict: 'project_id,id' });
   }
 
-  // Upsert test_runs & test_cycles
+  // Upsert test_cycles (separate from test_runs)
+  const cycleRows = (project.testCycles ?? []).map((c) => ({
+    id: c.id,
+    project_id: project.id,
+    created_by: userId,
+    name: c.name,
+    status: c.status,
+    payload: c,
+    updated_at: now,
+  }));
+  if (cycleRows.length > 0) {
+    await supabase.from('test_cycles').upsert(cycleRows, { onConflict: 'project_id,id' });
+  }
+
+  // Upsert test_runs
   const runRows = project.testRuns.map((r) => ({
     id: r.id,
     project_id: project.id,
@@ -524,7 +590,6 @@ async function syncNormalizedQaTablesInSupabase(project: QAProject, userId: stri
   }));
   if (runRows.length > 0) {
     await supabase.from('test_runs').upsert(runRows, { onConflict: 'project_id,id' });
-    await supabase.from('test_cycles').upsert(runRows, { onConflict: 'project_id,id' });
   }
 
   // Upsert bugs
@@ -672,9 +737,12 @@ export async function resetDemoProjectInStore(
   userId: string,
   role: ProjectRole,
   existingProjectId?: string,
+  projectKey?: string,
 ): Promise<QAProject> {
+  const freshDemo =
+    createDemoProjectByKeyOrId(projectKey ?? existingProjectId) ?? createDemoEcommerceProject();
+
   if (useSupabaseForSession() && supabase) {
-    const freshDemo = createDemoEcommerceProject();
     if (existingProjectId) {
       const updatedDemo: QAProject = {
         ...freshDemo,
@@ -691,7 +759,7 @@ export async function resetDemoProjectInStore(
     return created.project;
   }
 
-  return resetLocalDemoProject();
+  return resetLocalDemoProject(projectKey ?? existingProjectId);
 }
 
 export async function fetchTeamAndInvites(): Promise<{

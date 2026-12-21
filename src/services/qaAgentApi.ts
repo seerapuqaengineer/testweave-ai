@@ -170,6 +170,7 @@ export interface SelfHealLocatorRequest {
   domSnippet: string;
   filePath?: string;
   currentCodeLine?: string;
+  knowledgeBaseContext?: string;
 }
 
 export interface SelfHealLocatorResponse {
@@ -710,6 +711,7 @@ export interface AutonomousDiscoverRequest {
     skipByDefault?: boolean;
   }>;
   rememberedRules?: RememberedDiscoveryRule[];
+  knowledgeBaseContext?: string;
 }
 
 export interface AutonomousDiscoverResponse {
@@ -744,6 +746,7 @@ export interface ResumeDiscoveryBranchRequest {
   answer: string;
   existingRoutes: string[];
   rememberedRules?: RememberedDiscoveryRule[];
+  knowledgeBaseContext?: string;
 }
 
 export interface ResumeDiscoveryBranchResponse {
@@ -865,6 +868,7 @@ export interface AnalyzeGitRepoRequest {
   diffText?: string;
   existingRoutes?: string[];
   rememberedRules?: RememberedDiscoveryRule[];
+  knowledgeBaseContext?: string;
 }
 
 export interface AnalyzeGitRepoResponse {
@@ -879,6 +883,43 @@ export async function analyzeGitRepoForExplore(
   request: AnalyzeGitRepoRequest,
 ): Promise<AnalyzeGitRepoResponse> {
   return fetchAgentJson<AnalyzeGitRepoResponse>('/api/agent/repo-explore/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+}
+
+export interface ExecuteLocalPlaywrightRequest {
+  framework: 'playwright-ts' | 'playwright-python' | 'playwright-java' | 'playwright-dotnet';
+  localProjectPath: string;
+  tagFilter?: string;
+}
+
+export interface ExecuteLocalPlaywrightResponse {
+  exitCode: number;
+  timedOut: boolean;
+  command: string;
+  cwd: string;
+  durationMs: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+  reportFormat?: 'playwright-json' | 'junit-xml' | 'trx-xml';
+  results: Array<{
+    title: string;
+    file: string;
+    status: 'Pass' | 'Fail' | 'Skipped';
+    durationMs: number;
+    errorMessage?: string;
+  }>;
+  stdout: string;
+  stderr: string;
+}
+
+export async function executeLocalPlaywright(
+  request: ExecuteLocalPlaywrightRequest,
+): Promise<ExecuteLocalPlaywrightResponse> {
+  return fetchAgentJson<ExecuteLocalPlaywrightResponse>('/api/automation/execute-local', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),

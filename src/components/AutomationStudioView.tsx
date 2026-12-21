@@ -22,7 +22,11 @@ import {
   Trash2,
   Wrench,
 } from 'lucide-react';
-import { generateAutomationFramework } from '../services/qaAgentApi';
+import {
+  executeLocalPlaywright,
+  generateAutomationFramework,
+  type ExecuteLocalPlaywrightResponse,
+} from '../services/qaAgentApi';
 import type {
   AutomationBrowser,
   AutomationFrameworkFile,
@@ -53,6 +57,11 @@ import {
   type ScaffoldTargetMode,
 } from '../utils/automationWorkspace';
 import { triggerFileDownload } from '../utils/exportSuite';
+import {
+  compilePlaywrightProject,
+  isPlaywrightCompilerTarget,
+  reconcileRepoFilesWithProject,
+} from '../utils/playwrightCompiler';
 import { AutomationRunnerReportsPanel } from './AutomationRunnerReportsPanel';
 import { AutomationTestRunsPanel } from './AutomationTestRunsPanel';
 import { PlayRecordPanel } from './PlayRecordPanel';
@@ -93,11 +102,14 @@ interface AutomationStudioViewProps {
 
 const FRAMEWORKS: AutomationFrameworkKind[] = [
   'playwright-ts',
+  'playwright-python',
+  'playwright-java',
+  'playwright-dotnet',
+  'api-playwright',
   'cypress-ts',
   'selenium-java',
   'selenium-python',
   'webdriverio-ts',
-  'api-playwright',
 ];
 
 const ARCHITECTURES: Array<{ value: FrameworkArchitecture; label: string }> = [
@@ -158,6 +170,11 @@ export function AutomationStudioView({
   const [isGenerating, setIsGenerating] = useState(false);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [frameworkSummary, setFrameworkSummary] = useState<string | null>(null);
+  const [localRunTag, setLocalRunTag] = useState<string>('');
+  const [isRunningLocal, setIsRunningLocal] = useState(false);
+  const [localRunError, setLocalRunError] = useState<string | null>(null);
+  const [localRunResult, setLocalRunResult] =
+    useState<ExecuteLocalPlaywrightResponse | null>(null);
   const [copiedFile, setCopiedFile] = useState(false);
 
   // Add / Edit / Delete Framework File state
@@ -288,19 +305,129 @@ export function AutomationStudioView({
         localDirRef.current,
         workspace.files,
       );
+      const syncResult = reconcileRepoFilesWithProject(project, updatedFiles);
+      for (const item of syncResult.updatedTestCases) {
+        onUpdateManualTestCase(item.suiteId, item.testCase);
+      }
       onUpdateWorkspace((ws) => ({
         ...ws,
         files: updatedFiles,
+        syncConflicts: syncResult.conflicts,
         lastSyncedAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       }));
+      const { stats } = syncResult;
+      const details = [
+        `${changedCount} modified file(s)`,
+        stats.anchorsFound > 0 ? `${stats.anchorsFound} @tw-id anchors parsed` : null,
+        stats.casesUpdated > 0 ? `${stats.casesUpdated} test cases updated` : null,
+        stats.customBlocksFound > 0
+          ? `${stats.customBlocksFound} @tw-custom blocks preserved`
+          : null,
+        stats.conflictsDetected > 0 ? `${stats.conflictsDetected} conflicts flagged` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
       setSyncNotice(
-        changedCount > 0
-          ? `Pulled ${changedCount} modified file(s) from "${linkedFolderName}" (VS Code -> Studio).`
+        changedCount > 0 || stats.casesUpdated > 0 || stats.conflictsDetected > 0
+          ? `Pulled from "${linkedFolderName}" (VS Code -> Studio): ${details}.`
           : `Studio is already up to date with "${linkedFolderName}".`,
       );
     } catch (err) {
       setSyncError(err instanceof Error ? err.message : 'Unable to pull files from local folder.');
+    }
+  };
+
+  const handleResolveSyncConflict = (
+    testCaseId: string,
+    resolution: 'keep-studio' | 'accept-repo',
+  ) => {
+    const conflict = (workspace.syncConflicts ?? []).find(
+      (c) => c.testCaseId === testCaseId,
+    );
+    if (!conflict) return;
+
+    const syncedResult = reconcileRepoFilesWithProject(
+      {
+        ...project,
+        suites: project.suites.map((s) => ({
+          ...s,
+          testCases: s.testCases.map((tc) =>
+            tc.id === testCaseId
+              ? {
+                  ...tc,
+                  syncMeta: { ...tc.syncMeta, syncState: 'in-sync' as const },
+                }
+              : tc,
+          ),
+        })),
+      },
+      workspace.files,
+    );
+
+    if (resolution === 'accept-repo') {
+      const target = syncedResult.updatedTestCases.find(
+        (u) => u.testCase.id === testCaseId,
+      );
+      if (target) {
+        onUpdateManualTestCase(target.suiteId, target.testCase);
+      }
+    } else {
+      for (const s of project.suites) {
+        const tc = s.testCases.find((item) => item.id === testCaseId);
+        if (tc) {
+          onUpdateManualTestCase(s.id, {
+            ...tc,
+            syncMeta: {
+              ...tc.syncMeta,
+              lastSyncedAt: new Date().toISOString(),
+              syncState: 'studio-ahead',
+            },
+          });
+          break;
+        }
+      }
+    }
+
+    onUpdateWorkspace((ws) => ({
+      ...ws,
+      syncConflicts: (ws.syncConflicts ?? []).filter(
+        (c) => c.testCaseId !== testCaseId,
+      ),
+      updatedAt: new Date().toISOString(),
+    }));
+    setSyncNotice(
+      resolution === 'accept-repo'
+        ? `Accepted repository changes for ${testCaseId}.`
+        : `Kept Studio metadata for ${testCaseId} (re-compile to push back to repo).`,
+    );
+  };
+
+  const handleRunLocalPlaywright = async () => {
+    if (!isPlaywrightCompilerTarget(workspace.framework)) {
+      setLocalRunError('Select a Playwright target (TS, Python, Java, or .NET) to run locally.');
+      return;
+    }
+    setIsRunningLocal(true);
+    setLocalRunError(null);
+    setLocalRunResult(null);
+    try {
+      const result = await executeLocalPlaywright({
+        framework: workspace.framework,
+        localProjectPath: workspace.localProjectPath,
+        tagFilter: localRunTag.trim() || undefined,
+      });
+      setLocalRunResult(result);
+      onRecordAutomationActivity(
+        `Local Playwright run (${AUTOMATION_FRAMEWORK_META[workspace.framework].language})`,
+        `${result.command} · exit=${result.exitCode} · ${result.passed} pass / ${result.failed} fail / ${result.skipped} skip (${Math.round(result.durationMs / 1000)}s).`,
+      );
+    } catch (err) {
+      setLocalRunError(
+        err instanceof Error ? err.message : 'Unable to execute local Playwright suite.',
+      );
+    } finally {
+      setIsRunningLocal(false);
     }
   };
 
@@ -711,6 +838,43 @@ export function AutomationStudioView({
     void autoSyncFilesToLocalFolder(result.files, `${modeLabel} Playwright scaffold`);
   };
 
+  const handleCompileMultiLanguagePlaywright = () => {
+    const target = isPlaywrightCompilerTarget(workspace.framework)
+      ? workspace.framework
+      : 'playwright-ts';
+    const result = compilePlaywrightProject(project, {
+      target,
+      approvedLocatorsOnly,
+      includeHybridCases,
+      existingFiles: workspace.files,
+    });
+    const now = new Date().toISOString();
+    onUpdateWorkspace((ws) => ({
+      ...ws,
+      framework: target,
+      files: mergeAutomationFiles(ws.files, result.files),
+      updatedAt: now,
+    }));
+    const firstSpec =
+      result.files.find((f) => f.kind === 'spec') ??
+      result.files.find((f) => f.kind === 'page-object') ??
+      result.files[0];
+    if (firstSpec) setSelectedFilePath(firstSpec.path);
+    const { stats } = result;
+    const typeSummary = Object.entries(stats.byTestType)
+      .map(([t, n]) => `${t}: ${n}`)
+      .join(', ');
+    setFrameworkSummary(
+      `Compiled ${AUTOMATION_FRAMEWORK_META[target].label} (${result.files.length} files, 0 API credits): ${stats.moduleCount} modules · ${stats.includedCases} automated cases${typeSummary ? ` (${typeSummary})` : ''} · ${stats.includedLocators} locators${stats.preservedCustomBlocks > 0 ? ` · ${stats.preservedCustomBlocks} @tw-custom blocks preserved` : ''}.`,
+    );
+    setGenerateError(null);
+    onRecordAutomationActivity(
+      `Compiled ${AUTOMATION_FRAMEWORK_META[target].label}`,
+      `${result.files.length} files · ${stats.includedCases} cases · ${stats.preservedCustomBlocks} custom blocks preserved.`,
+    );
+    void autoSyncFilesToLocalFolder(result.files, `${AUTOMATION_FRAMEWORK_META[target].label} compile`);
+  };
+
   const handleApplyHealPatchToFile = (event: SelfHealEvent) => {
     const now = new Date().toISOString();
     const patchedFiles: AutomationFrameworkFile[] = [];
@@ -1110,25 +1274,183 @@ export function AutomationStudioView({
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={isGenerating}
-                onClick={handleGenerateFramework}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                {isGenerating ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Generating Framework...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-3.5 w-3.5 text-blue-700" />
-                    <span>AI Generate ({project.suites.length} Modules)</span>
-                  </>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {isPlaywrightCompilerTarget(workspace.framework) && (
+                  <button
+                    type="button"
+                    onClick={handleCompileMultiLanguagePlaywright}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-800 whitespace-nowrap shrink-0"
+                  >
+                    <Code2 className="h-3.5 w-3.5" />
+                    <span>
+                      Compile {AUTOMATION_FRAMEWORK_META[workspace.framework].language} (0 Credits)
+                    </span>
+                  </button>
                 )}
-              </button>
+
+                <button
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={handleGenerateFramework}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {isGenerating ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Generating Framework...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5 text-blue-700" />
+                      <span>AI Generate ({project.suites.length} Modules)</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
+
+            {/* VS Code / Git Sync Conflict Resolution Panel */}
+            {(workspace.syncConflicts?.length ?? 0) > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-900">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+                  <span>
+                    {workspace.syncConflicts!.length} bidirectional sync conflict
+                    {workspace.syncConflicts!.length === 1 ? '' : 's'} detected
+                  </span>
+                </div>
+                <div className="divide-y divide-amber-200/80 rounded-lg border border-amber-200 bg-white">
+                  {workspace.syncConflicts!.map((conflict) => (
+                    <div
+                      key={conflict.testCaseId}
+                      className="flex flex-col gap-2 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-mono font-semibold text-slate-900">
+                          {conflict.testCaseId}{' '}
+                          <span className="font-sans font-normal text-slate-500">
+                            in {conflict.filePath}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          <span className="font-medium text-blue-700">Studio:</span>{' '}
+                          {conflict.studioSummary}
+                          <span className="mx-1.5 text-slate-300">|</span>
+                          <span className="font-medium text-emerald-700">Repo:</span>{' '}
+                          {conflict.repoSummary}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleResolveSyncConflict(conflict.testCaseId, 'keep-studio')
+                          }
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          Keep Studio
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleResolveSyncConflict(conflict.testCaseId, 'accept-repo')
+                          }
+                          className="rounded-md bg-emerald-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-800"
+                        >
+                          Accept Repo
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Local Playwright Runner (Executes real compiled suite on disk) */}
+            {isPlaywrightCompilerTarget(workspace.framework) && (
+              <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Play className="h-4 w-4 text-blue-700 shrink-0" />
+                      <h2 className="text-sm font-semibold text-slate-900">
+                        Run Real Local Playwright Suite
+                      </h2>
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Executes <code className="font-mono">{AUTOMATION_FRAMEWORK_META[workspace.framework].runnerCmd}</code>{' '}
+                      against <code className="font-mono">{workspace.localProjectPath || '(set local path)'}</code>{' '}
+                      via the local server bridge.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Filter local Playwright run by suite tag"
+                      value={localRunTag}
+                      onChange={(e) => setLocalRunTag(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                    >
+                      <option value="">All Tests</option>
+                      <option value="smoke">Smoke (@smoke)</option>
+                      <option value="sanity">Sanity (@sanity)</option>
+                      <option value="regression">Regression (@regression)</option>
+                      <option value="type-api">API Tests</option>
+                      <option value="type-accessibility">Accessibility (a11y)</option>
+                      <option value="type-visual">Visual Regression</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={isRunningLocal}
+                      onClick={() => void handleRunLocalPlaywright()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {isRunningLocal ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>Running...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3.5 w-3.5" />
+                          <span>Run Locally</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {localRunError && (
+                  <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{localRunError}</span>
+                  </div>
+                )}
+
+                {localRunResult && (
+                  <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono font-medium text-slate-800">
+                        $ {localRunResult.command}
+                      </span>
+                      <div className="flex items-center gap-3 font-mono tabular-nums">
+                        <span className={localRunResult.exitCode === 0 ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}>
+                          exit {localRunResult.exitCode}{localRunResult.timedOut ? ' (timeout)' : ''}
+                        </span>
+                        <span className="text-emerald-700">{localRunResult.passed} pass</span>
+                        <span className="text-red-700">{localRunResult.failed} fail</span>
+                        <span className="text-slate-500">{localRunResult.skipped} skip</span>
+                        <span className="text-slate-500">{Math.round(localRunResult.durationMs / 1000)}s</span>
+                      </div>
+                    </div>
+                    {(localRunResult.stdout || localRunResult.stderr) && (
+                      <pre className="max-h-48 overflow-auto rounded border border-slate-200 bg-slate-900 p-2.5 font-mono text-[11px] leading-relaxed text-slate-100 whitespace-pre-wrap">
+                        {[localRunResult.stdout, localRunResult.stderr].filter(Boolean).join('\n')}
+                      </pre>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Deterministic Zero-Credit Playwright POM Scaffolder from AI App Discovery */}
             <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">

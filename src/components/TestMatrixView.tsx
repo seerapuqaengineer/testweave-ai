@@ -34,19 +34,27 @@ import {
   ALL_AUTOMATION_READINESS,
   ALL_CATEGORIES,
   ALL_REVIEW_STATUSES,
+  ALL_TEST_TYPES,
   CATEGORY_META,
+  CORE_SUITE_TAGS,
+  TEST_TYPE_META,
   inferModuleName,
   resolveAutomationReadiness,
+  resolveSuiteTags,
+  resolveTestType,
   type AutomationReadiness,
   type ExecutionStatus,
   type FeatureSuite,
   type QAProject,
+  type SuiteTag,
   type TestCase,
   type TestCaseRef,
   type TestCaseReviewStatus,
   type TestCategory,
   type TestPriority,
+  type TestType,
 } from '../types/qa';
+import { buildDefaultSavedGroups, filterTestCasesByGroup } from '../utils/migrateProject';
 import { AddTestCaseModal } from './AddTestCaseModal';
 import { RiskAnalysisView } from './RiskAnalysisView';
 import { TestCaseInspector } from './TestCaseInspector';
@@ -95,6 +103,7 @@ interface TestMatrixViewProps {
 
 type FolderScope =
   | { kind: 'all' }
+  | { kind: 'group'; groupId: string }
   | { kind: 'module'; moduleName: string }
   | { kind: 'suite'; suiteId: string };
 
@@ -173,6 +182,8 @@ export function TestMatrixView({
   );
   const [subTab, setSubTab] = useState<'cases' | 'risks'>('cases');
   const [categoryFilter, setCategoryFilter] = useState<'all' | TestCategory>('all');
+  const [testTypeFilter, setTestTypeFilter] = useState<'all' | TestType>('all');
+  const [suiteTagFilter, setSuiteTagFilter] = useState<'all' | SuiteTag>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | TestPriority>('all');
   const [reviewFilter, setReviewFilter] = useState<'all' | TestCaseReviewStatus>('all');
   const [automationFilter, setAutomationFilter] = useState<'all' | AutomationReadiness>('all');
@@ -228,7 +239,17 @@ export function TestMatrixView({
     setEditingHeaderGoal(false);
     setSelectedRowKeys(new Set());
     setBulkMoveTargetId('');
-  }, [scope.kind, scope.kind === 'suite' ? scope.suiteId : scope.kind === 'module' ? scope.moduleName : '', project.id]);
+  }, [
+    scope.kind,
+    scope.kind === 'suite'
+      ? scope.suiteId
+      : scope.kind === 'module'
+        ? scope.moduleName
+        : scope.kind === 'group'
+          ? scope.groupId
+          : '',
+    project.id,
+  ]);
 
   // Compute sorted list of module folders and suites grouped under each module
   const moduleGroups = useMemo(() => {
@@ -265,6 +286,41 @@ export function TestMatrixView({
   const totalProjectCases = useMemo(
     () => project.suites.reduce((sum, s) => sum + s.testCases.length, 0),
     [project.suites],
+  );
+
+  // Dynamic saved groups (Smoke, Sanity, Regression, Functional & UI, API & Network, Quality Checks)
+  const savedGroups = useMemo(
+    () =>
+      project.savedGroups && project.savedGroups.length > 0
+        ? project.savedGroups
+        : buildDefaultSavedGroups(),
+    [project.savedGroups],
+  );
+
+  const savedGroupStats = useMemo(() => {
+    const map = new Map<string, { count: number; keySet: Set<string> }>();
+    for (const group of savedGroups) {
+      const matches = filterTestCasesByGroup(project, group);
+      map.set(group.id, {
+        count: matches.length,
+        keySet: new Set(matches.map((m) => `${m.suiteId}::${m.testCaseId}`)),
+      });
+    }
+    return map;
+  }, [project, savedGroups]);
+
+  const activeGroup = useMemo(() => {
+    if (scope.kind !== 'group') return null;
+    return savedGroups.find((g) => g.id === scope.groupId) ?? null;
+  }, [scope, savedGroups]);
+
+  const suiteGroups = useMemo(
+    () => savedGroups.filter((g) => Boolean(g.filter.suiteTags?.length)),
+    [savedGroups],
+  );
+  const typeGroups = useMemo(
+    () => savedGroups.filter((g) => Boolean(g.filter.testTypes?.length)),
+    [savedGroups],
   );
 
   // Active suite (only when scope is a specific suite)
@@ -340,6 +396,19 @@ export function TestMatrixView({
 
   // Flattened case rows for current scope
   const scopedCaseRows = useMemo(() => {
+    if (scope.kind === 'group' && activeGroup) {
+      const keySet = savedGroupStats.get(activeGroup.id)?.keySet ?? new Set<string>();
+      const rows: Array<{ suite: FeatureSuite; moduleName: string; tc: TestCase }> = [];
+      for (const s of project.suites) {
+        const mod = getSuiteModule(s);
+        for (const tc of s.testCases) {
+          if (keySet.has(`${s.id}::${tc.id}`)) {
+            rows.push({ suite: s, moduleName: mod, tc });
+          }
+        }
+      }
+      return rows;
+    }
     const rows: Array<{ suite: FeatureSuite; moduleName: string; tc: TestCase }> = [];
     for (const s of scopedSuites) {
       const mod = getSuiteModule(s);
@@ -348,7 +417,7 @@ export function TestMatrixView({
       }
     }
     return rows;
-  }, [scopedSuites]);
+  }, [scope.kind, activeGroup, savedGroupStats, project.suites, scopedSuites]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<TestCategory, number> = {
@@ -368,6 +437,8 @@ export function TestMatrixView({
     const q = searchQuery.trim().toLowerCase();
     return scopedCaseRows.filter(({ suite: s, moduleName, tc }) => {
       if (categoryFilter !== 'all' && tc.category !== categoryFilter) return false;
+      if (testTypeFilter !== 'all' && resolveTestType(tc) !== testTypeFilter) return false;
+      if (suiteTagFilter !== 'all' && !resolveSuiteTags(tc).includes(suiteTagFilter)) return false;
       if (priorityFilter !== 'all' && tc.priority !== priorityFilter) return false;
       const reviewStatus: TestCaseReviewStatus = tc.reviewStatus ?? 'Draft';
       if (reviewFilter !== 'all' && reviewStatus !== reviewFilter) return false;
@@ -380,12 +451,23 @@ export function TestMatrixView({
         tc.testData.toLowerCase().includes(q) ||
         s.suiteTitle.toLowerCase().includes(q) ||
         moduleName.toLowerCase().includes(q) ||
+        resolveTestType(tc).toLowerCase().includes(q) ||
+        resolveSuiteTags(tc).some((t) => t.toLowerCase().includes(q)) ||
         tc.requirementIds.some((r) => r.toLowerCase().includes(q)) ||
         tc.steps.some((st) => st.toLowerCase().includes(q)) ||
         tc.expectedResults.some((r) => r.toLowerCase().includes(q))
       );
     });
-  }, [scopedCaseRows, categoryFilter, priorityFilter, reviewFilter, automationFilter, searchQuery]);
+  }, [
+    scopedCaseRows,
+    categoryFilter,
+    testTypeFilter,
+    suiteTagFilter,
+    priorityFilter,
+    reviewFilter,
+    automationFilter,
+    searchQuery,
+  ]);
 
   // Bulk selection derived helpers
   const visibleRowKeys = useMemo(
@@ -648,6 +730,8 @@ export function TestMatrixView({
 
   const hasActiveFilters =
     categoryFilter !== 'all' ||
+    testTypeFilter !== 'all' ||
+    suiteTagFilter !== 'all' ||
     priorityFilter !== 'all' ||
     reviewFilter !== 'all' ||
     automationFilter !== 'all' ||
@@ -655,6 +739,8 @@ export function TestMatrixView({
 
   const clearFilters = () => {
     setCategoryFilter('all');
+    setTestTypeFilter('all');
+    setSuiteTagFilter('all');
     setPriorityFilter('all');
     setReviewFilter('all');
     setAutomationFilter('all');
@@ -786,8 +872,89 @@ export function TestMatrixView({
           </span>
         </button>
 
+        {/* Dynamic Suites (no duplicated tests) */}
+        {suiteGroups.length > 0 && (
+          <div className="pt-2.5 pb-1">
+            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              Dynamic Suites
+            </div>
+            <div className="space-y-0.5">
+              {suiteGroups.map((group) => {
+                const isSelected = scope.kind === 'group' && scope.groupId === group.id;
+                const count = savedGroupStats.get(group.id)?.count ?? 0;
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectSuite(null);
+                      setScope({ kind: 'group', groupId: group.id });
+                      setSubTab('cases');
+                      onSelectCase(null);
+                      setMobileFoldersOpen(false);
+                    }}
+                    title={group.description}
+                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-white text-blue-900 font-semibold shadow-xs border border-slate-200'
+                        : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="truncate">{group.name}</span>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Testing Type Views */}
+        {typeGroups.length > 0 && (
+          <div className="pt-2 pb-1.5 border-b border-slate-200/80">
+            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              By Testing Type
+            </div>
+            <div className="space-y-0.5">
+              {typeGroups.map((group) => {
+                const isSelected = scope.kind === 'group' && scope.groupId === group.id;
+                const count = savedGroupStats.get(group.id)?.count ?? 0;
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectSuite(null);
+                      setScope({ kind: 'group', groupId: group.id });
+                      setSubTab('cases');
+                      onSelectCase(null);
+                      setMobileFoldersOpen(false);
+                    }}
+                    title={group.description}
+                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-white text-blue-900 font-semibold shadow-xs border border-slate-200'
+                        : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="truncate">{group.name}</span>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Module Folders */}
-        <div className="pt-1 space-y-1">
+        <div className="pt-2 space-y-1">
+          <div className="px-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            Modules
+          </div>
           {moduleGroups.length === 0 ? (
             <div className="px-2.5 py-4 text-center text-xs text-slate-500">
               No module folders yet. Create a folder or generate a test suite.
@@ -1367,6 +1534,11 @@ export function TestMatrixView({
                     {activeSuite.suiteTitle}
                   </span>
                 </>
+              ) : scope.kind === 'group' && activeGroup ? (
+                <>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-300" aria-hidden="true" />
+                  <span className="font-semibold text-blue-800">{activeGroup.name}</span>
+                </>
               ) : scope.kind === 'module' ? (
                 <>
                   <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-300" aria-hidden="true" />
@@ -1573,7 +1745,11 @@ export function TestMatrixView({
               )
             ) : (
               <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-                {scope.kind === 'module' ? scope.moduleName : 'AI Test Cases'}
+                {scope.kind === 'group' && activeGroup
+                  ? activeGroup.name
+                  : scope.kind === 'module'
+                    ? scope.moduleName
+                    : 'AI Test Cases'}
               </h1>
             )}
 
@@ -1623,9 +1799,11 @@ export function TestMatrixView({
               )
             ) : (
               <p className="mt-1 text-sm leading-relaxed text-slate-600">
-                {scope.kind === 'module'
-                  ? `AI-generated and curated suites organized in the ${scope.moduleName} module folder.`
-                  : 'AI-generated and curated test cases organized by suites and folders.'}
+                {scope.kind === 'group' && activeGroup
+                  ? `${activeGroup.description} (dynamic view — tests stay stored once under their module).`
+                  : scope.kind === 'module'
+                    ? `AI-generated and curated suites organized in the ${scope.moduleName} module folder.`
+                    : 'AI-generated and curated test cases organized by suites and folders.'}
               </p>
             )}
           </div>
@@ -1885,6 +2063,34 @@ export function TestMatrixView({
                     className="w-56 rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                   />
                 </div>
+
+                <select
+                  value={testTypeFilter}
+                  onChange={(e) => setTestTypeFilter(e.target.value as 'all' | TestType)}
+                  aria-label="Filter by testing type"
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="all">All Types</option>
+                  {ALL_TEST_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {TEST_TYPE_META[t].shortLabel}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={suiteTagFilter}
+                  onChange={(e) => setSuiteTagFilter(e.target.value as 'all' | SuiteTag)}
+                  aria-label="Filter by suite tag"
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="all">All Suite Tags</option>
+                  {CORE_SUITE_TAGS.map((tag) => (
+                    <option key={tag} value={tag}>
+                      {tag}
+                    </option>
+                  ))}
+                </select>
 
                 <select
                   value={reviewFilter}
@@ -2209,13 +2415,31 @@ export function TestMatrixView({
                             <div className="font-medium leading-snug text-slate-900">
                               {tc.title}
                             </div>
-                            <div className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 tabular-nums">
+                              <span className="rounded bg-slate-100 px-1.5 py-px text-[10px] font-medium text-slate-700">
+                                {TEST_TYPE_META[resolveTestType(tc)].shortLabel}
+                              </span>
+                              {resolveSuiteTags(tc).slice(0, 3).map((tag) => (
+                                <span
+                                  key={tag}
+                                  className={`rounded px-1.5 py-px text-[10px] font-medium ${
+                                    tag === 'smoke'
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : tag === 'sanity'
+                                        ? 'bg-amber-50 text-amber-700'
+                                        : 'bg-blue-50 text-blue-700'
+                                  }`}
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                              <span aria-hidden="true">·</span>
                               <span>{tc.steps.length} steps</span>
-                              <span aria-hidden="true"> · </span>
+                              <span aria-hidden="true">·</span>
                               <span>{tc.expectedResults.length} expected results</span>
                               {tc.apiDetails?.endpoint && (
                                 <>
-                                  <span aria-hidden="true"> · </span>
+                                  <span aria-hidden="true">·</span>
                                   <span className="font-mono text-slate-600">
                                     {tc.apiDetails.method || 'GET'} {tc.apiDetails.endpoint}
                                   </span>

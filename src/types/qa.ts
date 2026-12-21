@@ -5,6 +5,88 @@ export type TestCategory =
   | 'api'
   | 'security';
 
+export type TestType =
+  | 'e2e'
+  | 'functional'
+  | 'ui'
+  | 'api'
+  | 'component'
+  | 'visual'
+  | 'accessibility'
+  | 'network-mock';
+
+export type TestTechnique = 'positive' | 'negative' | 'boundary' | 'security';
+
+export type CoreSuiteTag = 'smoke' | 'sanity' | 'regression' | 'critical-path' | 'flaky';
+export type SuiteTag = CoreSuiteTag | (string & {});
+
+export const ALL_TEST_TYPES: TestType[] = [
+  'e2e',
+  'functional',
+  'ui',
+  'api',
+  'component',
+  'visual',
+  'accessibility',
+  'network-mock',
+];
+
+export const ALL_TEST_TECHNIQUES: TestTechnique[] = [
+  'positive',
+  'negative',
+  'boundary',
+  'security',
+];
+
+export const CORE_SUITE_TAGS: CoreSuiteTag[] = [
+  'smoke',
+  'sanity',
+  'regression',
+  'critical-path',
+  'flaky',
+];
+
+export const TEST_TYPE_META: Record<
+  TestType,
+  { label: string; shortLabel: string; group: 'Core' | 'Technical' | 'Quality' }
+> = {
+  e2e: { label: 'End-to-End (E2E)', shortLabel: 'E2E', group: 'Core' },
+  functional: { label: 'Functional', shortLabel: 'Functional', group: 'Core' },
+  ui: { label: 'UI / UX', shortLabel: 'UI/UX', group: 'Core' },
+  api: { label: 'API / Integration', shortLabel: 'API', group: 'Technical' },
+  'network-mock': { label: 'Network Mock / Intercept', shortLabel: 'Mock', group: 'Technical' },
+  component: { label: 'Component Testing', shortLabel: 'Component', group: 'Technical' },
+  visual: { label: 'Visual Regression', shortLabel: 'Visual', group: 'Quality' },
+  accessibility: { label: 'Accessibility (a11y)', shortLabel: 'A11y', group: 'Quality' },
+};
+
+export function resolveTestType(
+  tc: Pick<TestCase, 'testType' | 'category' | 'apiDetails'>,
+): TestType {
+  if (tc.testType) return tc.testType;
+  if (tc.category === 'api' || tc.apiDetails?.endpoint) return 'api';
+  return 'functional';
+}
+
+export function resolveTestTechnique(
+  tc: Pick<TestCase, 'technique' | 'category'>,
+): TestTechnique {
+  if (tc.technique) return tc.technique;
+  if (tc.category === 'api') return 'positive';
+  return tc.category;
+}
+
+export function resolveSuiteTags(
+  tc: Pick<TestCase, 'suiteTags' | 'priority' | 'category'>,
+): SuiteTag[] {
+  if (tc.suiteTags && tc.suiteTags.length > 0) return tc.suiteTags;
+  const tags: SuiteTag[] = ['regression'];
+  if (tc.priority === 'P0' && (tc.category === 'positive' || tc.category === 'api')) {
+    tags.unshift('smoke', 'critical-path');
+  }
+  return tags;
+}
+
 export type TestPriority = 'P0' | 'P1' | 'P2' | 'P3';
 
 export type TestSeverity = 'Critical' | 'High' | 'Medium' | 'Low';
@@ -154,10 +236,82 @@ export interface ProjectRequirement extends RequirementItem {
   createdAt: string;
 }
 
+export type StructuredStepAction =
+  | 'navigate'
+  | 'click'
+  | 'fill'
+  | 'select'
+  | 'check'
+  | 'hover'
+  | 'press'
+  | 'assertVisible'
+  | 'assertText'
+  | 'assertUrl'
+  | 'assertScreenshot'
+  | 'apiRequest'
+  | 'mockRoute'
+  | 'waitForApi'
+  | 'axeAudit'
+  | 'custom';
+
+export interface StructuredStepApiSpec {
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  path: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+  expectedStatus?: number;
+  jsonAssertions?: Array<{
+    path: string;
+    operator: 'eq' | 'exists' | 'contains' | 'matches';
+    value?: unknown;
+  }>;
+  mockResponse?: { status: number; body?: unknown; delayMs?: number };
+}
+
+export interface StructuredStepVisualSpec {
+  baselineName: string;
+  fullPage?: boolean;
+  maxDiffPixelRatio?: number;
+  maskLocatorIds?: string[];
+}
+
+export interface StructuredStepA11ySpec {
+  standard: 'wcag2a' | 'wcag2aa' | 'wcag21aa' | 'wcag22aa';
+  includeLocatorId?: string;
+  excludeLocatorIds?: string[];
+  failOnImpact: Array<'critical' | 'serious' | 'moderate' | 'minor'>;
+}
+
+export interface StructuredStep {
+  id: string;
+  intent: string;
+  action: StructuredStepAction;
+  pageId?: string;
+  locatorId?: string;
+  value?: string;
+  dataRef?: string;
+  apiSpec?: StructuredStepApiSpec;
+  visualSpec?: StructuredStepVisualSpec;
+  a11ySpec?: StructuredStepA11ySpec;
+  expected?: string;
+  customCodeByLang?: Partial<Record<'ts' | 'python' | 'java' | 'csharp', string>>;
+}
+
+export interface TestCaseSyncMeta {
+  externalSpecPath?: string;
+  externalLine?: number;
+  lastSyncedAt?: string;
+  lastSyncedHash?: string;
+  syncState?: 'in-sync' | 'studio-ahead' | 'repo-ahead' | 'conflict';
+}
+
 export interface TestCase {
   id: string;
   title: string;
   category: TestCategory;
+  testType?: TestType;
+  technique?: TestTechnique;
+  suiteTags?: SuiteTag[];
   priority: TestPriority;
   severity: TestSeverity;
   reviewStatus?: TestCaseReviewStatus;
@@ -167,8 +321,10 @@ export interface TestCase {
   testData: string;
   steps: string[];
   expectedResults: string[];
+  structuredSteps?: StructuredStep[];
   apiDetails?: ApiDetails;
   isCustom?: boolean;
+  syncMeta?: TestCaseSyncMeta;
 }
 
 export interface RiskArea {
@@ -241,19 +397,137 @@ export interface TestRunEntry {
   executedAt?: string;
 }
 
+export interface TestGroupFilter {
+  moduleNames?: string[];
+  testTypes?: TestType[];
+  techniques?: TestTechnique[];
+  suiteTags?: SuiteTag[];
+  priorities?: TestPriority[];
+  automationReadiness?: AutomationReadiness[];
+  changedSinceRef?: string;
+}
+
+export interface SavedTestGroup {
+  id: string;
+  name: string;
+  description: string;
+  kind: 'built-in' | 'custom';
+  filter: TestGroupFilter;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type KnowledgeEntryCategory =
+  | 'auth'
+  | 'role-permission'
+  | 'test-input'
+  | 'destructive-guard'
+  | 'business-rule'
+  | 'api-contract'
+  | 'ui-convention'
+  | 'accessibility-standard'
+  | 'visual-baseline'
+  | 'automation-standard'
+  | 'glossary';
+
+export interface KnowledgeEntry {
+  id: string;
+  category: KnowledgeEntryCategory;
+  title: string;
+  content: string;
+  routePattern?: string;
+  moduleName?: string;
+  source: 'manual' | 'discovery-answer' | 'repo-scan' | 'openapi' | 'figma';
+  enabled: boolean;
+  updatedAt: string;
+}
+
+export interface ProjectKnowledgeBase {
+  summary: string;
+  entries: KnowledgeEntry[];
+  locatorPriority: DiscoveryLocatorTier[];
+  defaultA11yStandard: 'wcag2a' | 'wcag2aa' | 'wcag21aa' | 'wcag22aa';
+  defaultVisualDiffRatio: number;
+  openApiSpec?: {
+    sourceUrl?: string;
+    rawJsonOrYaml?: string;
+    lastImportedAt: string;
+    endpointCount: number;
+  };
+  codingStandards: {
+    namingStyle: 'camelCase' | 'snake_case' | 'PascalCase';
+    bddStyle: boolean;
+    assertionStyle: 'expect-web-first' | 'soft-assertions';
+    customPromptNotes?: string;
+  };
+  updatedAt: string;
+}
+
+export interface DeviceProfile {
+  name: string;
+  browser: AutomationBrowser;
+  viewport: string;
+  isMobile?: boolean;
+  hasTouch?: boolean;
+  locale?: string;
+  timezoneId?: string;
+}
+
+export interface ExecutionMatrix {
+  environments: RunEnvironment[];
+  devices: DeviceProfile[];
+  headless: boolean;
+  retries: number;
+  workers: number;
+}
+
+export interface TestCycle {
+  id: string;
+  name: string;
+  sprintOrMilestone?: string;
+  planId?: string;
+  kind: 'smoke' | 'sanity' | 'regression' | 'exploratory' | 'release' | 'custom';
+  groupId?: string;
+  testCaseRefs: TestCaseRef[];
+  matrix: ExecutionMatrix;
+  status: 'Planned' | 'In Progress' | 'Completed' | 'Archived';
+  startDate?: string;
+  endDate?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ExecutionEngine =
+  | 'manual'
+  | 'ai-simulated'
+  | 'playwright-local'
+  | 'playwright-ci';
+
+export interface TestRunArtifacts {
+  htmlReportUrl?: string;
+  traceZipUrl?: string;
+  jsonReportPath?: string;
+  visualDiffCount?: number;
+  a11yViolationCount?: number;
+}
+
 export interface TestRun {
   id: string;
   name: string;
+  cycleId?: string;
   cycleName?: string;
   sprintOrMilestone?: string;
   planId?: string;
   executionMode?: ExecutionMode;
+  executionEngine?: ExecutionEngine;
   environment: RunEnvironment;
   browser?: AutomationBrowser;
+  deviceProfile?: DeviceProfile;
   buildVersion: string;
   assignee: string;
   status: 'In Progress' | 'Completed';
   linkedAutomationRunId?: string;
+  artifacts?: TestRunArtifacts;
   createdAt: string;
   updatedAt: string;
   entries: TestRunEntry[];
@@ -365,11 +639,33 @@ export interface ActivityEvent {
 
 export type AutomationFrameworkKind =
   | 'playwright-ts'
+  | 'playwright-python'
+  | 'playwright-java'
+  | 'playwright-dotnet'
   | 'cypress-ts'
   | 'selenium-java'
   | 'selenium-python'
   | 'webdriverio-ts'
   | 'api-playwright';
+
+export interface GitSyncConfig {
+  provider: 'github' | 'gitlab' | 'azure-devops' | 'local-git';
+  repoUrl?: string;
+  defaultBranch: string;
+  targetBranch?: string;
+  rootSubdir?: string;
+  lastSyncedCommitSha?: string;
+  lastSyncedAt?: string;
+  syncMode: 'pr' | 'direct-branch' | 'local-folder';
+}
+
+export interface SyncConflictRecord {
+  testCaseId: string;
+  filePath: string;
+  studioSummary: string;
+  repoSummary: string;
+  detectedAt: string;
+}
 
 export type FrameworkArchitecture = 'pom' | 'screenplay' | 'hybrid';
 
@@ -399,7 +695,16 @@ export interface AutomationFrameworkFile {
   path: string;
   moduleName: string;
   kind: 'config' | 'page-object' | 'spec' | 'fixture' | 'helper' | 'readme';
-  language: 'typescript' | 'javascript' | 'java' | 'python' | 'json' | 'markdown';
+  language:
+    | 'typescript'
+    | 'javascript'
+    | 'java'
+    | 'python'
+    | 'csharp'
+    | 'json'
+    | 'xml'
+    | 'yaml'
+    | 'markdown';
   content: string;
   linkedTestCaseIds: string[];
   updatedAt: string;
@@ -498,6 +803,8 @@ export interface ProjectAutomationWorkspace {
   lastSyncedAt?: string;
   lastManualSyncAt?: string;
   syncMethod?: 'local-folder' | 'bundle-export' | 'vscode-uri';
+  gitSync?: GitSyncConfig;
+  syncConflicts?: SyncConflictRecord[];
   autoSelfHeal: boolean;
   activeEnvironmentId: string;
   environments: ProjectEnvironmentConfig[];
@@ -675,14 +982,18 @@ export interface QAProject {
   name: string;
   description: string;
   releaseVersion: string;
+  schemaVersion?: 1 | 2;
   isDemo?: boolean;
   createdAt: string;
   updatedAt: string;
   moduleFolders?: string[];
   environmentUrls?: ProjectEnvironmentUrls;
+  knowledgeBase?: ProjectKnowledgeBase;
+  savedGroups?: SavedTestGroup[];
   customRequirements?: ProjectRequirement[];
   suites: FeatureSuite[];
   testPlans: TestPlan[];
+  testCycles?: TestCycle[];
   testRuns: TestRun[];
   bugs?: BugReport[];
   releaseBrief?: ReleaseReportBrief;
@@ -703,6 +1014,7 @@ export interface GenerateSuiteRequest {
   depth: GenerationDepth;
   outputStyle: OutputStyle;
   projectName?: string;
+  knowledgeBaseContext?: string;
 }
 
 export interface ExpandCategoryRequest {
@@ -773,6 +1085,24 @@ export const AUTOMATION_FRAMEWORK_META: Record<
     language: 'TypeScript',
     runnerCmd: 'npx playwright test',
     fileExt: 'ts',
+  },
+  'playwright-python': {
+    label: 'Playwright (Python + Pytest)',
+    language: 'Python',
+    runnerCmd: 'pytest -v',
+    fileExt: 'py',
+  },
+  'playwright-java': {
+    label: 'Playwright (Java + JUnit 5)',
+    language: 'Java',
+    runnerCmd: 'mvn test',
+    fileExt: 'java',
+  },
+  'playwright-dotnet': {
+    label: 'Playwright (.NET + NUnit)',
+    language: 'C#',
+    runnerCmd: 'dotnet test',
+    fileExt: 'cs',
   },
   'cypress-ts': {
     label: 'Cypress (TypeScript)',

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   BarChart3,
+  BookOpen,
   Bug,
   CalendarRange,
   ChevronDown,
@@ -42,6 +43,7 @@ export type DiscoveryNavTab = 'live' | 'repo' | 'map' | 'locators' | 'flows' | '
 export type WorkspaceView =
   | 'dashboard'
   | 'discovery'
+  | 'knowledge'
   | 'generator'
   | 'requirements'
   | 'cases'
@@ -213,7 +215,12 @@ export function Sidebar({
   ];
 
   const isExplorerActive =
-    !activeSettingsTab && (activeView === 'discovery' || activeView === 'requirements');
+    !activeSettingsTab &&
+    (activeView === 'discovery' ||
+      activeView === 'knowledge' ||
+      activeView === 'requirements');
+  const activeKnowledgeCount =
+    activeProject?.knowledgeBase?.entries.filter((e) => e.enabled).length ?? 0;
   const isQaWorkspaceActive =
     !activeSettingsTab &&
     (activeView === 'cases' ||
@@ -700,6 +707,37 @@ export function Sidebar({
                   {approvedLocatorsCount > 0
                     ? `${approvedLocatorsCount}/${totalLocatorsCount}`
                     : totalLocatorsCount}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectView('knowledge');
+                  onCloseMobile();
+                }}
+                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  activeView === 'knowledge'
+                    ? 'bg-slate-100 text-slate-900 font-semibold'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <BookOpen
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      activeView === 'knowledge' ? 'text-blue-700' : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="truncate">Knowledge Base</span>
+                </span>
+                <span
+                  className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                    activeView === 'knowledge'
+                      ? 'text-slate-900 font-semibold'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {activeKnowledgeCount}
                 </span>
               </button>
 

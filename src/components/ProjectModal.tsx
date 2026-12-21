@@ -287,9 +287,9 @@ export function ProjectModal({
                       Protected Demo Reference Project
                     </p>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">
-                      This SauceDemo e-commerce workspace is always kept available so you can explore
-                      every module end-to-end. It cannot be deleted, and you can restore its clean
-                      sample data at any time.
+                      {existingProject.name} is always kept available so clients can explore this
+                      domain end-to-end. It cannot be deleted, and you can restore its clean sample
+                      data at any time.
                     </p>
                   </div>
                 </div>
@@ -299,7 +299,7 @@ export function ProjectModal({
                   {confirmingReset ? (
                     <>
                       <span className="text-[11px] font-medium text-slate-700">
-                        Restore original SauceDemo sample data?
+                        Restore original sample data?
                       </span>
                       <button
                         type="button"

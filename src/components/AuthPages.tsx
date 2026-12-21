@@ -7,6 +7,8 @@ import {
   KeyRound,
   Lock,
   Mail,
+  MailCheck,
+  RotateCw,
   ShieldCheck,
   User,
 } from 'lucide-react';
@@ -16,6 +18,7 @@ import {
   completePasswordReset,
   getAdminBootstrapStatus,
   requestPasswordReset,
+  resendVerificationEmail,
   signInAccount,
   signUpAccount,
 } from '../services/workspaceBackend';
@@ -53,7 +56,9 @@ function AuthShell({
 function getSafeRedirectTarget(raw: string | null | undefined, fallback: string): string {
   if (!raw || typeof raw !== 'string') return fallback;
   if (!raw.startsWith('/') || raw.startsWith('//')) return fallback;
-  if (raw.startsWith('/login') || raw.startsWith('/signup')) return fallback;
+  if (raw.startsWith('/login') || raw.startsWith('/signup') || raw.startsWith('/email-verified')) {
+    return fallback;
+  }
   return raw;
 }
 
@@ -388,8 +393,8 @@ export function LoginPage() {
                   <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] font-semibold text-slate-800 border border-blue-200/80">
                     admin
                   </code>{' '}
-                  to explore the pre-configured SauceDemo E-Commerce app (
-                  <span className="font-mono text-[11px] text-slate-700">saucedemo.com</span>).
+                  to explore 10 pre-configured demo projects (E-Commerce, SaaS, Healthcare, CRM,
+                  PeopleSoft, Web Developer, Travpro Mobile &amp; more).
                 </p>
               </div>
               <button
@@ -436,17 +441,23 @@ export function SignupPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [confirmationNotice, setConfirmationNotice] = useState<string | null>(null);
+  const [verificationSentTo, setVerificationSentTo] = useState<string | null>(null);
+  const [resendState, setResendState] = useState<{
+    loading: boolean;
+    message: string | null;
+    error: string | null;
+  }>({ loading: false, message: null, error: null });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    document.title = 'Sign Up | TestWeave AI';
-  }, []);
+    document.title = verificationSentTo
+      ? 'Verify Your Email | TestWeave AI'
+      : 'Sign Up | TestWeave AI';
+  }, [verificationSentTo]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    setConfirmationNotice(null);
 
     const cleanName = fullName.trim();
     const cleanEmail = email.trim().toLowerCase();
@@ -474,12 +485,12 @@ export function SignupPage() {
         fullName: cleanName,
         email: cleanEmail,
         password,
+        inviteToken,
       });
 
       if (result.needsEmailConfirmation) {
-        setConfirmationNotice(
-          `We sent a confirmation link to ${cleanEmail}. Verify your email to sign in.`,
-        );
+        setResendState({ loading: false, message: null, error: null });
+        setVerificationSentTo(cleanEmail);
         return;
       }
 
@@ -498,6 +509,109 @@ export function SignupPage() {
     }
   };
 
+  const handleResend = async () => {
+    if (!verificationSentTo || resendState.loading) return;
+    setResendState({ loading: true, message: null, error: null });
+    try {
+      await resendVerificationEmail({ email: verificationSentTo, inviteToken });
+      setResendState({
+        loading: false,
+        message: 'A new verification link has been sent to your inbox.',
+        error: null,
+      });
+    } catch (err) {
+      setResendState({
+        loading: false,
+        message: null,
+        error: err instanceof Error ? err.message : 'Unable to resend verification email.',
+      });
+    }
+  };
+
+  if (verificationSentTo) {
+    return (
+      <AuthShell
+        title="Verify your email"
+        subtitle="One last step to activate your TestWeave AI account."
+      >
+        <div className="space-y-5 text-center">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50">
+            <MailCheck className="h-7 w-7 text-emerald-600" />
+          </div>
+
+          <div className="space-y-2">
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Verification link sent
+            </h2>
+            <p className="text-sm leading-relaxed text-slate-600">
+              We sent a confirmation link to{' '}
+              <span className="font-semibold text-slate-900 break-all">{verificationSentTo}</span>.
+              Click the link in that email to verify your account and go straight to your dashboard.
+            </p>
+            <p className="text-xs text-slate-500">
+              Didn&apos;t see it? Check your spam or junk folder — it can take a minute to arrive.
+            </p>
+          </div>
+
+          {resendState.message && (
+            <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-left text-xs text-emerald-800">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{resendState.message}</span>
+            </div>
+          )}
+
+          {resendState.error && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-left text-xs text-red-700"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{resendState.error}</span>
+            </div>
+          )}
+
+          <div className="space-y-2.5 pt-1">
+            <button
+              type="button"
+              onClick={handleResend}
+              disabled={resendState.loading}
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+            >
+              <RotateCw className={`h-4 w-4 ${resendState.loading ? 'animate-spin' : ''}`} />
+              <span>
+                {resendState.loading ? 'Sending...' : 'Resend verification email'}
+              </span>
+            </button>
+
+            <Link
+              to={inviteToken ? `/login?invite=${encodeURIComponent(inviteToken)}` : '/login'}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+            >
+              <span>Back to Sign In</span>
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+
+          <div className="border-t border-slate-200 pt-4 text-xs text-slate-600">
+            Entered the wrong email?{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setVerificationSentTo(null);
+                setPassword('');
+                setConfirmPassword('');
+                setError(null);
+              }}
+              className="font-semibold text-blue-700 hover:underline"
+            >
+              Use a different email
+            </button>
+          </div>
+        </div>
+      </AuthShell>
+    );
+  }
+
   return (
     <AuthShell
       title="Create your TestWeave AI account"
@@ -511,13 +625,6 @@ export function SignupPage() {
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{error}</span>
-          </div>
-        )}
-
-        {confirmationNotice && (
-          <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
-            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{confirmationNotice}</span>
           </div>
         )}
 
@@ -847,6 +954,132 @@ export function ResetPasswordPage() {
           <ArrowRight className="h-4 w-4" />
         </button>
       </form>
+    </AuthShell>
+  );
+}
+
+export function EmailVerifiedPage() {
+  const { user, isAuthReady } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const [secondsLeft, setSecondsLeft] = useState(3);
+
+  const inviteToken = searchParams.get('invite');
+  const destination = inviteToken ? `/invite/${inviteToken}?auto=1` : '/dashboard';
+
+  // Supabase may report expired/invalid verification links via query or hash params
+  const hashParams = new URLSearchParams(
+    location.hash.startsWith('#') ? location.hash.slice(1) : location.hash,
+  );
+  const errorMessage =
+    searchParams.get('error_description') ||
+    hashParams.get('error_description') ||
+    (searchParams.get('error') || hashParams.get('error')
+      ? 'This verification link is invalid or has expired.'
+      : null);
+
+  useEffect(() => {
+    document.title = errorMessage
+      ? 'Verification Failed | TestWeave AI'
+      : 'Email Verified | TestWeave AI';
+  }, [errorMessage]);
+
+  useEffect(() => {
+    if (errorMessage || !isAuthReady || !user) return;
+
+    const countdown = window.setInterval(() => {
+      setSecondsLeft((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    const redirect = window.setTimeout(() => {
+      navigate(destination, { replace: true });
+    }, 3000);
+
+    return () => {
+      window.clearInterval(countdown);
+      window.clearTimeout(redirect);
+    };
+  }, [errorMessage, isAuthReady, user, navigate, destination]);
+
+  if (errorMessage) {
+    return (
+      <AuthShell
+        title="Verification link expired"
+        subtitle="We could not verify your email with this link."
+      >
+        <div className="space-y-5 text-center">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-red-200 bg-red-50">
+            <AlertCircle className="h-7 w-7 text-red-600" />
+          </div>
+          <p className="text-sm leading-relaxed text-slate-600">{errorMessage}</p>
+          <div className="space-y-2.5 pt-1">
+            <Link
+              to="/login"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+            >
+              <span>Go to Sign In</span>
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+            <Link
+              to="/signup"
+              className="block text-xs font-semibold text-blue-700 hover:underline"
+            >
+              Create a new account
+            </Link>
+          </div>
+        </div>
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AuthShell
+      title="Email verified!"
+      subtitle="Welcome to TestWeave AI."
+    >
+      <div className="space-y-5 text-center">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50">
+          <CheckCircle2 className="h-7 w-7 text-emerald-600" />
+        </div>
+
+        <div className="space-y-2">
+          <h2 className="font-display text-base font-semibold text-slate-900">
+            {user?.fullName
+              ? `Congratulations, ${user.fullName}!`
+              : 'Congratulations! Your email is verified.'}
+          </h2>
+          <p className="text-sm leading-relaxed text-slate-600">
+            {user
+              ? 'Your account is now active and ready to use.'
+              : 'Your account is now verified. Sign in to access your workspace.'}
+          </p>
+        </div>
+
+        {user ? (
+          <div className="space-y-3 pt-1">
+            <p className="text-xs font-medium text-slate-500">
+              Redirecting you to your dashboard in {secondsLeft}{' '}
+              {secondsLeft === 1 ? 'second' : 'seconds'}...
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate(destination, { replace: true })}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+            >
+              <span>Go to Dashboard Now</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        ) : (
+          <Link
+            to={inviteToken ? `/login?invite=${encodeURIComponent(inviteToken)}` : '/login'}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
+          >
+            <span>Continue to Sign In</span>
+            <ArrowRight className="h-4 w-4" />
+          </Link>
+        )}
+      </div>
     </AuthShell>
   );
 }

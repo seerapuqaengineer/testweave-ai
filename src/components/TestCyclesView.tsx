@@ -13,12 +13,15 @@ import {
 import {
   formatExecutionMode,
   isBugActive,
+  type DeviceProfile,
   type ExecutionMode,
   type QAProject,
   type RunEnvironment,
+  type TestCycle,
   type TestPlan,
   type TestRun,
 } from '../types/qa';
+import { buildDefaultSavedGroups, filterTestCasesByGroup } from '../utils/migrateProject';
 import { AiSprintPlannerModal } from './AiSprintPlannerModal';
 
 interface TestCyclesViewProps {
@@ -30,8 +33,18 @@ interface TestCyclesViewProps {
   onUpdateRun: (run: TestRun) => void;
   onDeleteRun: (runId: string) => void;
   onSavePlanWithCycles: (plan: TestPlan, cycles: TestRun[]) => void;
+  onSaveMatrixCycle?: (cycle: TestCycle) => void;
+  onDeleteMatrixCycle?: (cycleId: string) => void;
+  onLaunchMatrixRuns?: (cycle: TestCycle, runs: TestRun[]) => void;
   onOpenGenerator: () => void;
 }
+
+const DEFAULT_DEVICE_PROFILES: DeviceProfile[] = [
+  { name: 'Desktop Chrome', browser: 'Chromium', viewport: '1440x900' },
+  { name: 'Desktop Firefox', browser: 'Firefox', viewport: '1440x900' },
+  { name: 'Desktop Safari', browser: 'WebKit', viewport: '1440x900' },
+  { name: 'Mobile Chrome', browser: 'Chromium', viewport: '390x844', isMobile: true, hasTouch: true },
+];
 
 const ENVIRONMENTS: Array<'all' | RunEnvironment> = ['all', 'QA', 'Staging', 'UAT', 'Production'];
 
@@ -44,6 +57,9 @@ export function TestCyclesView({
   onUpdateRun,
   onDeleteRun,
   onSavePlanWithCycles,
+  onSaveMatrixCycle,
+  onDeleteMatrixCycle,
+  onLaunchMatrixRuns,
   onOpenGenerator,
 }: TestCyclesViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -53,6 +69,97 @@ export function TestCyclesView({
   const [modeFilter, setModeFilter] = useState<'all' | ExecutionMode>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'In Progress' | 'Completed'>('all');
   const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [matrixModalOpen, setMatrixModalOpen] = useState(false);
+  const [matrixName, setMatrixName] = useState(`${project.releaseVersion} Regression Matrix`);
+  const [matrixKind, setMatrixKind] = useState<TestCycle['kind']>('regression');
+  const [matrixGroupId, setMatrixGroupId] = useState<string>('all');
+  const [matrixEnvs, setMatrixEnvs] = useState<RunEnvironment[]>(['QA']);
+  const [matrixDevices, setMatrixDevices] = useState<string[]>(['Desktop Chrome']);
+
+  const savedGroups = useMemo(
+    () =>
+      project.savedGroups && project.savedGroups.length > 0
+        ? project.savedGroups
+        : buildDefaultSavedGroups(),
+    [project.savedGroups],
+  );
+  const matrixCycles = project.testCycles ?? [];
+
+  const handleCreateMatrixCycle = () => {
+    if (!onSaveMatrixCycle || !matrixName.trim() || matrixEnvs.length === 0 || matrixDevices.length === 0) {
+      return;
+    }
+    const now = new Date().toISOString();
+    const selectedGroup = savedGroups.find((g) => g.id === matrixGroupId);
+    const testCaseRefs = selectedGroup
+      ? filterTestCasesByGroup(project, selectedGroup).map((m) => ({
+          suiteId: m.suiteId,
+          testCaseId: m.testCaseId,
+        }))
+      : project.suites.flatMap((s) =>
+          s.testCases.map((tc) => ({ suiteId: s.id, testCaseId: tc.id })),
+        );
+    const devices = DEFAULT_DEVICE_PROFILES.filter((d) => matrixDevices.includes(d.name));
+    const cycle: TestCycle = {
+      id: `cyc-${Date.now()}`,
+      name: matrixName.trim(),
+      kind: matrixKind,
+      ...(selectedGroup ? { groupId: selectedGroup.id } : {}),
+      testCaseRefs,
+      matrix: {
+        environments: matrixEnvs,
+        devices,
+        headless: true,
+        retries: 1,
+        workers: 2,
+      },
+      status: 'Planned',
+      createdAt: now,
+      updatedAt: now,
+    };
+    onSaveMatrixCycle(cycle);
+    setMatrixModalOpen(false);
+  };
+
+  const handleLaunchCycleMatrix = (cycle: TestCycle) => {
+    if (!onLaunchMatrixRuns) return;
+    const now = new Date().toISOString();
+    const runs: TestRun[] = [];
+    for (const env of cycle.matrix.environments) {
+      for (const device of cycle.matrix.devices) {
+        runs.push({
+          id: `RUN-${Date.now()}-${runs.length + 1}`,
+          name: `${cycle.name} — ${env} / ${device.name}`,
+          cycleId: cycle.id,
+          cycleName: cycle.name,
+          sprintOrMilestone: cycle.sprintOrMilestone,
+          planId: cycle.planId,
+          executionMode: 'Manual',
+          executionEngine: 'manual',
+          environment: env,
+          browser: device.browser,
+          deviceProfile: device,
+          buildVersion: project.releaseVersion,
+          assignee: 'Unassigned',
+          status: 'In Progress',
+          createdAt: now,
+          updatedAt: now,
+          entries: cycle.testCaseRefs.map((ref) => ({
+            suiteId: ref.suiteId,
+            testCaseId: ref.testCaseId,
+            status: 'Not Run',
+            actualResult: '',
+            defectId: '',
+            notes: '',
+            completedSteps: [],
+          })),
+        });
+      }
+    }
+    if (runs.length > 0) {
+      onLaunchMatrixRuns(cycle, runs);
+    }
+  };
 
   const totalProjectCases = useMemo(
     () => project.suites.reduce((sum, s) => sum + s.testCases.length, 0),
@@ -182,6 +289,17 @@ export function TestCyclesView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onSaveMatrixCycle && (
+              <button
+                type="button"
+                disabled={totalProjectCases === 0}
+                onClick={() => setMatrixModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Repeat className="h-3.5 w-3.5" />
+                <span>New Matrix Campaign</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={totalProjectCases === 0}
@@ -243,6 +361,73 @@ export function TestCyclesView({
             </div>
           </div>
         </section>
+
+        {/* Matrix Campaigns (Parent TestCycle entities distinct from individual TestRuns) */}
+        {matrixCycles.length > 0 && (
+          <section
+            aria-label="Matrix campaigns"
+            className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
+              <div className="text-xs font-semibold text-slate-800">
+                Matrix Campaigns ({matrixCycles.length})
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Launch concrete Test Runs across Environment × Browser / Device
+              </div>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {matrixCycles.map((cycle) => {
+                const runCount =
+                  cycle.matrix.environments.length * Math.max(1, cycle.matrix.devices.length);
+                return (
+                  <div
+                    key={cycle.id}
+                    className="flex flex-col gap-2.5 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-slate-900">{cycle.name}</span>
+                        <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-blue-700">
+                          {cycle.kind}
+                        </span>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                          {cycle.status}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        {cycle.testCaseRefs.length} cases · {cycle.matrix.environments.join(', ')} ×{' '}
+                        {cycle.matrix.devices.map((d) => d.name).join(', ')} ({runCount} runs)
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onLaunchMatrixRuns && (
+                        <button
+                          type="button"
+                          onClick={() => handleLaunchCycleMatrix(cycle)}
+                          className="inline-flex items-center gap-1 rounded-md bg-blue-700 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-800 whitespace-nowrap"
+                        >
+                          <PlayCircle className="h-3.5 w-3.5" />
+                          <span>Launch {runCount} Matrix Runs</span>
+                        </button>
+                      )}
+                      {onDeleteMatrixCycle && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteMatrixCycle(cycle.id)}
+                          aria-label={`Delete campaign ${cycle.name}`}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-700"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Filter Bar */}
         <section
@@ -558,6 +743,129 @@ export function TestCyclesView({
           </div>
         )}
       </div>
+
+      {matrixModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-xl">
+            <div className="border-b border-slate-200 px-5 py-3.5">
+              <h2 className="text-sm font-semibold text-slate-900">New Matrix Campaign</h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Creates a parent TestCycle spanning environments × browsers/devices.
+              </p>
+            </div>
+            <div className="space-y-3.5 px-5 py-4 text-xs">
+              <div>
+                <label className="block font-medium text-slate-700">Campaign Name</label>
+                <input
+                  type="text"
+                  value={matrixName}
+                  onChange={(e) => setMatrixName(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-slate-900"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700">Cycle Kind</label>
+                  <select
+                    value={matrixKind}
+                    onChange={(e) => setMatrixKind(e.target.value as TestCycle['kind'])}
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-slate-900"
+                  >
+                    <option value="smoke">Smoke</option>
+                    <option value="sanity">Sanity</option>
+                    <option value="regression">Regression</option>
+                    <option value="release">Release</option>
+                    <option value="exploratory">Exploratory</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700">Test Group Scope</label>
+                  <select
+                    value={matrixGroupId}
+                    onChange={(e) => setMatrixGroupId(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-slate-900"
+                  >
+                    <option value="all">All Cases ({totalProjectCases})</option>
+                    {savedGroups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <span className="block font-medium text-slate-700">Environments</span>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {(['QA', 'Staging', 'UAT', 'Production'] as RunEnvironment[]).map((env) => {
+                    const checked = matrixEnvs.includes(env);
+                    return (
+                      <label key={env} className="inline-flex items-center gap-1.5 text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setMatrixEnvs((prev) =>
+                              checked ? prev.filter((x) => x !== env) : [...prev, env],
+                            )
+                          }
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700"
+                        />
+                        <span>{env}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+              <div>
+                <span className="block font-medium text-slate-700">Browsers &amp; Devices</span>
+                <div className="mt-1.5 grid grid-cols-2 gap-2">
+                  {DEFAULT_DEVICE_PROFILES.map((d) => {
+                    const checked = matrixDevices.includes(d.name);
+                    return (
+                      <label key={d.name} className="inline-flex items-center gap-1.5 text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setMatrixDevices((prev) =>
+                              checked ? prev.filter((x) => x !== d.name) : [...prev, d.name],
+                            )
+                          }
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700"
+                        />
+                        <span>
+                          {d.name} ({d.viewport})
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setMatrixModalOpen(false)}
+                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !matrixName.trim() || matrixEnvs.length === 0 || matrixDevices.length === 0
+                }
+                onClick={handleCreateMatrixCycle}
+                className="rounded-md bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                Save Campaign ({matrixEnvs.length * matrixDevices.length} Runs)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {aiModalOpen && (
         <AiSprintPlannerModal

@@ -65,6 +65,7 @@ import {
   mergeDiscoveredPages,
   mergeDiscoveryQuestions,
 } from '../utils/appDiscovery';
+import { formatKnowledgeBaseContext } from '../utils/knowledgeBasePrompt';
 import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
 import { GuidedExplorePanel } from './GuidedExplorePanel';
 import { RepoExplorePanel } from './RepoExplorePanel';
@@ -512,6 +513,7 @@ export function AppDiscoveryView({
           skipByDefault: p.skipByDefault,
         })),
         rememberedRules: discoveryState.rememberedRules,
+        knowledgeBaseContext: formatKnowledgeBaseContext(project),
       });
 
       const mergedPages = mergeDiscoveredPages(discoveryState.pages, response.pages);

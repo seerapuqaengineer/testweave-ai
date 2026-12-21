@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { spawn } from 'child_process';
 import crypto from 'crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
@@ -8,6 +9,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { registerLocalWorkspaceRoutes } from './server/localWorkspaceStore.ts';
+import { readLocalFrameworkReport } from './server/reportParsers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -789,6 +791,7 @@ If the file is a UI screenshot, wireframe, or diagram, carefully transcribe all 
         depth = 'comprehensive',
         outputStyle = 'hybrid',
         projectName = '',
+        knowledgeBaseContext = '',
       } = req.body ?? {};
 
       if (typeof requirement !== 'string' || requirement.trim().length < 10) {
@@ -846,6 +849,7 @@ ${requirement.trim().slice(0, 12000)}
 
 ${typeof acceptanceCriteria === 'string' && acceptanceCriteria.trim() ? `Acceptance Criteria / Business Rules:\n${acceptanceCriteria.trim().slice(0, 6000)}\n` : ''}
 ${typeof apiContext === 'string' && apiContext.trim() ? `API / Technical Context:\n${apiContext.trim().slice(0, 4000)}\n` : ''}
+${typeof knowledgeBaseContext === 'string' && knowledgeBaseContext.trim() ? `Project Knowledge Base Rules (MUST respect):\n${knowledgeBaseContext.trim().slice(0, 3500)}\n` : ''}
 
 Requested Test Categories: ${selectedCategories.join(', ')}
 Target Coverage: Generate ${casesPerCategory} high-value, non-overlapping test cases per requested category.
@@ -1744,6 +1748,9 @@ Important:
 
       const frameworkDescriptions: Record<string, string> = {
         'playwright-ts': 'Playwright Test with TypeScript, async/await, resilient getByTestId/getByRole locators',
+        'playwright-python': 'Playwright with Python 3.12 and pytest-playwright fixtures, resilient get_by_test_id/get_by_role locators',
+        'playwright-java': 'Playwright for Java 21 with JUnit 5, Page Objects, and resilient getByTestId/getByRole locators',
+        'playwright-dotnet': 'Microsoft.Playwright for .NET 8 with NUnit, async/await Page Objects, and resilient GetByTestId/GetByRole locators',
         'cypress-ts': 'Cypress 14 with TypeScript, custom commands, cy.intercept API stubs, and fixtures',
         'selenium-java': 'Selenium 4 with Java 21, TestNG, WebDriverWait, and PageFactory/By locators',
         'selenium-python': 'Selenium 4 with Python 3.12, Pytest fixtures, WebDriverWait, and POM classes',
@@ -1872,6 +1879,7 @@ Keep file paths strictly relative (e.g., "pages/auth.page.ts", "specs/auth.spec.
         domSnippet = '',
         filePath = '',
         currentCodeLine = '',
+        knowledgeBaseContext = '',
       } = req.body ?? {};
 
       if (typeof brokenSelector !== 'string' || !brokenSelector.trim()) {
@@ -1892,7 +1900,7 @@ Framework: ${String(framework).slice(0, 40)}
 File: ${String(filePath).slice(0, 160)}
 Step Description: ${String(stepDescription).slice(0, 300)}
 Broken Selector: ${brokenSelector.trim().slice(0, 300)}
-${currentCodeLine ? `Current Code Line: ${String(currentCodeLine).slice(0, 300)}\n` : ''}
+${currentCodeLine ? `Current Code Line: ${String(currentCodeLine).slice(0, 300)}\n` : ''}${typeof knowledgeBaseContext === 'string' && knowledgeBaseContext.trim() ? `Project Knowledge Base (locator/convention rules):\n${knowledgeBaseContext.trim().slice(0, 2500)}\n` : ''}
 Updated DOM Snippet:
 ${domSnippet.trim().slice(0, 4000)}
 
@@ -3187,6 +3195,133 @@ ${JSON.stringify(safeSteps, null, 2)}`,
     } catch (err) {
       const formatted = formatGeminiError(err);
       return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // --- Real Local Playwright Execution Bridge (Allowlisted binaries, no shell interpolation) ---
+  app.post('/api/automation/execute-local', async (req: Request, res: Response) => {
+    try {
+      const {
+        framework = 'playwright-ts',
+        localProjectPath = '',
+        tagFilter = '',
+      } = req.body ?? {};
+
+      const rawPath = String(localProjectPath || '').trim();
+      if (!rawPath || rawPath.includes('\0')) {
+        res.status(400).json({ error: 'Provide a valid local project directory path.' });
+        return;
+      }
+
+      const expandedPath = rawPath.startsWith('~/')
+        ? path.join(process.env.HOME || '', rawPath.slice(2))
+        : rawPath;
+      const resolvedDir = path.resolve(expandedPath);
+
+      if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
+        res.status(400).json({
+          error: `Local directory not found: ${resolvedDir}. Sync or export your compiled framework to disk first.`,
+        });
+        return;
+      }
+
+      const cleanTag = String(tagFilter || '').trim();
+      if (cleanTag && !/^[a-zA-Z0-9-]+$/.test(cleanTag)) {
+        res.status(400).json({ error: 'Invalid tagFilter. Use alphanumeric characters and hyphens only.' });
+        return;
+      }
+
+      let binary = '';
+      let args: string[] = [];
+      let manifestOk = false;
+
+      if (framework === 'playwright-ts') {
+        manifestOk = fs.existsSync(path.join(resolvedDir, 'package.json'));
+        binary = 'npx';
+        args = ['playwright', 'test', ...(cleanTag ? ['--grep', `@${cleanTag}`] : [])];
+      } else if (framework === 'playwright-python') {
+        manifestOk =
+          fs.existsSync(path.join(resolvedDir, 'pytest.ini')) ||
+          fs.existsSync(path.join(resolvedDir, 'requirements.txt'));
+        binary = 'pytest';
+        args = ['-v', ...(cleanTag ? ['-m', cleanTag] : [])];
+      } else if (framework === 'playwright-java') {
+        manifestOk = fs.existsSync(path.join(resolvedDir, 'pom.xml'));
+        binary = 'mvn';
+        args = ['test', ...(cleanTag ? [`-Dgroups=${cleanTag}`] : [])];
+      } else if (framework === 'playwright-dotnet') {
+        manifestOk = fs.readdirSync(resolvedDir).some((name) => name.endsWith('.csproj'));
+        binary = 'dotnet';
+        args = ['test', ...(cleanTag ? ['--filter', `Category=${cleanTag}`] : [])];
+      } else {
+        res.status(400).json({
+          error: `Local runner supports playwright-ts, playwright-python, playwright-java, and playwright-dotnet (got "${String(framework)}").`,
+        });
+        return;
+      }
+
+      if (!manifestOk) {
+        res.status(400).json({
+          error: `Expected project manifest for ${String(framework)} was not found in ${resolvedDir}.`,
+        });
+        return;
+      }
+
+      const startedAt = Date.now();
+      const maxOutputBytes = 48 * 1024;
+      let stdout = '';
+      let stderr = '';
+      let timedOut = false;
+
+      const exitCode = await new Promise<number>((resolve) => {
+        const child = spawn(binary, args, {
+          cwd: resolvedDir,
+          shell: false,
+          env: { ...process.env, CI: '1' },
+        });
+        const timer = setTimeout(() => {
+          timedOut = true;
+          child.kill('SIGTERM');
+        }, 120_000);
+
+        child.stdout.on('data', (chunk: Buffer) => {
+          if (stdout.length < maxOutputBytes) stdout += chunk.toString('utf8');
+        });
+        child.stderr.on('data', (chunk: Buffer) => {
+          if (stderr.length < maxOutputBytes) stderr += chunk.toString('utf8');
+        });
+        child.on('error', (err) => {
+          clearTimeout(timer);
+          stderr += `\nFailed to launch "${binary}": ${err.message}`;
+          resolve(-1);
+        });
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          resolve(typeof code === 'number' ? code : -1);
+        });
+      });
+
+      const durationMs = Date.now() - startedAt;
+      const parsedReport = readLocalFrameworkReport(resolvedDir, String(framework));
+
+      res.json({
+        exitCode,
+        timedOut,
+        command: `${binary} ${args.join(' ')}`,
+        cwd: resolvedDir,
+        durationMs,
+        passed: parsedReport.passed,
+        failed: parsedReport.failed,
+        skipped: parsedReport.skipped,
+        ...(parsedReport.reportFormat ? { reportFormat: parsedReport.reportFormat } : {}),
+        results: parsedReport.results,
+        stdout: stdout.slice(0, maxOutputBytes),
+        stderr: stderr.slice(0, maxOutputBytes),
+      });
+    } catch (err: unknown) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Local Playwright execution failed.',
+      });
     }
   });
 
@@ -4623,6 +4758,7 @@ ${JSON.stringify(safeSteps, null, 2)}`,
         excludePatterns = DEFAULT_DISCOVERY_EXCLUDES,
         previouslyDiscoveredPages = [],
         rememberedRules = [],
+        knowledgeBaseContext = '',
       } = req.body ?? {};
 
       const cleanBaseUrl = String(baseUrl).trim();
@@ -4747,7 +4883,7 @@ Exclude Patterns: ${safeExcludes.join(', ')}
 
 Remembered Project Rules / Saved Answers:
 ${rememberedText}
-
+${typeof knowledgeBaseContext === 'string' && knowledgeBaseContext.trim() ? `\nProject Knowledge Base Rules (MUST respect):\n${knowledgeBaseContext.trim().slice(0, 3500)}\n` : ''}
 Live Crawl Observations (${crawl.reachable ? (crawl.isSpa ? 'Target reachable (Client-side SPA)' : 'Target reachable') : 'Restricted network — infer entry routes carefully from URL & context and ask clarifying questions where blocked'}):
 ${crawledDigest || `Entry URL ${cleanBaseUrl} could not be statically scraped (likely client-side SPA or behind auth/VPN).`}
 ${spaSignalLines.length > 0 ? `\n${spaSignalLines.join('\n')}` : ''}

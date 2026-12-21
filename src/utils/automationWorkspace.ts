@@ -12,6 +12,10 @@ import type {
 } from '../types/qa';
 import { AUTOMATION_FRAMEWORK_META, resolveAutomationReadiness } from '../types/qa';
 import { slugifyFilename } from './exportSuite';
+import {
+  compilePlaywrightSuiteFiles,
+  isPlaywrightCompilerTarget,
+} from './playwrightCompiler';
 
 export function sanitizeRelativeFilePath(rawPath: string): string | null {
   const normalized = rawPath.replace(/\\/g, '/').trim().replace(/^\/+/, '');
@@ -771,6 +775,23 @@ export function buildSyncedSuiteFrameworkFiles(
 ): AutomationFrameworkFile[] {
   const now = new Date().toISOString();
   const modSlug = slugifyFilename(suite.suiteTitle).slice(0, 32) || 'feature';
+
+  if (isPlaywrightCompilerTarget(framework)) {
+    const compiled = compilePlaywrightSuiteFiles(suite, framework);
+    if (dataset) {
+      compiled.push({
+        path: `fixtures/${modSlug}.data.${dataset.format === 'csv' ? 'csv' : 'json'}`,
+        moduleName: suite.suiteTitle,
+        kind: 'fixture',
+        language: dataset.format === 'csv' ? 'markdown' : 'json',
+        linkedTestCaseIds: suite.testCases.map((tc) => tc.id),
+        updatedAt: now,
+        content: dataset.formattedOutput,
+      });
+    }
+    return compiled;
+  }
+
   const className =
     modSlug
       .split('-')

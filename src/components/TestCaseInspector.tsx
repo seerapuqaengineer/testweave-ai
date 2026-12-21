@@ -4,16 +4,23 @@ import {
   ALL_AUTOMATION_READINESS,
   ALL_CATEGORIES,
   ALL_REVIEW_STATUSES,
+  ALL_TEST_TYPES,
   CATEGORY_META,
+  CORE_SUITE_TAGS,
+  TEST_TYPE_META,
   resolveAutomationReadiness,
+  resolveSuiteTags,
+  resolveTestType,
   type AutomationReadiness,
   type ExecutionStatus,
   type RequirementItem,
+  type SuiteTag,
   type TestCase,
   type TestCaseReviewStatus,
   type TestCategory,
   type TestPriority,
   type TestSeverity,
+  type TestType,
 } from '../types/qa';
 import { formatSingleTestCaseMarkdown } from '../utils/exportSuite';
 
@@ -205,73 +212,136 @@ export function TestCaseInspector({
         </div>
       </div>
 
-      {/* Traceability, Review & Run Status Context Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-6 py-2.5 text-xs">
-        <div className="flex items-center gap-2">
-          <span className="text-slate-500">Review:</span>
-          <select
-            aria-label="Test case review status"
-            value={testCase.reviewStatus ?? 'Draft'}
-            onChange={(e) =>
-              onUpdate({
-                ...testCase,
-                reviewStatus: e.target.value as TestCaseReviewStatus,
-              })
-            }
-            className={`rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium focus:border-blue-600 focus:outline-none ${
-              (testCase.reviewStatus ?? 'Draft') === 'Approved'
-                ? 'text-emerald-700'
-                : (testCase.reviewStatus ?? 'Draft') === 'Needs Update'
-                  ? 'text-amber-700'
-                  : 'text-slate-700'
-            }`}
-          >
-            {ALL_REVIEW_STATUSES.map((st) => (
-              <option key={st} value={st}>
-                {st}
-              </option>
-            ))}
-          </select>
+      {/* Traceability, Review, Type & Suite Tag Context Strip */}
+      <div className="space-y-2 border-b border-slate-200 bg-slate-50/70 px-6 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-slate-500">Type:</span>
+            <select
+              aria-label={`Testing type for ${testCase.id}`}
+              value={resolveTestType(testCase)}
+              onChange={(e) =>
+                onUpdate({
+                  ...testCase,
+                  testType: e.target.value as TestType,
+                })
+              }
+              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
+            >
+              {ALL_TEST_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {TEST_TYPE_META[t].label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-slate-500">Review:</span>
+            <select
+              aria-label="Test case review status"
+              value={testCase.reviewStatus ?? 'Draft'}
+              onChange={(e) =>
+                onUpdate({
+                  ...testCase,
+                  reviewStatus: e.target.value as TestCaseReviewStatus,
+                })
+              }
+              className={`rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium focus:border-blue-600 focus:outline-none ${
+                (testCase.reviewStatus ?? 'Draft') === 'Approved'
+                  ? 'text-emerald-700'
+                  : (testCase.reviewStatus ?? 'Draft') === 'Needs Update'
+                    ? 'text-amber-700'
+                    : 'text-slate-700'
+              }`}
+            >
+              {ALL_REVIEW_STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-500">Mode:</span>
+            <select
+              aria-label={`Automation readiness for ${testCase.id}`}
+              value={resolveAutomationReadiness(testCase)}
+              onChange={(e) => {
+                const nextMode = e.target.value as AutomationReadiness;
+                setDraftAutomationReadiness(nextMode);
+                onUpdate({
+                  ...testCase,
+                  automationReadiness: nextMode,
+                });
+              }}
+              className={`rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium hover:border-slate-300 focus:border-blue-600 focus:outline-none ${
+                resolveAutomationReadiness(testCase) === 'Automate'
+                  ? 'text-blue-700'
+                  : resolveAutomationReadiness(testCase) === 'Hybrid'
+                    ? 'text-indigo-700'
+                    : 'text-slate-600'
+              }`}
+            >
+              {ALL_AUTOMATION_READINESS.map((mode) => (
+                <option key={mode} value={mode}>
+                  {mode}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="text-slate-500">Mode:</span>
-          <select
-            aria-label={`Automation readiness for ${testCase.id}`}
-            value={resolveAutomationReadiness(testCase)}
-            onChange={(e) => {
-              const nextMode = e.target.value as AutomationReadiness;
-              setDraftAutomationReadiness(nextMode);
-              onUpdate({
-                ...testCase,
-                automationReadiness: nextMode,
-              });
-            }}
-            className={`rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium hover:border-slate-300 focus:border-blue-600 focus:outline-none ${
-              resolveAutomationReadiness(testCase) === 'Automate'
-                ? 'text-blue-700'
-                : resolveAutomationReadiness(testCase) === 'Hybrid'
-                  ? 'text-indigo-700'
-                  : 'text-slate-600'
-            }`}
-          >
-            {ALL_AUTOMATION_READINESS.map((mode) => (
-              <option key={mode} value={mode}>
-                {mode}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="text-slate-600">
-          <span className="text-slate-500">Plans: </span>
-          <span className="font-medium text-slate-800">
-            {linkedPlanNames.length > 0 ? linkedPlanNames.join(', ') : 'Unplanned'}
-          </span>
-        </div>
-        <div className="text-slate-600">
-          <span className="text-slate-500">Run: </span>
-          <span className="font-medium text-slate-800">
-            {latestRunSummary ? latestRunSummary.status : 'Not run'}
-          </span>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-slate-500 mr-0.5">Suites:</span>
+            {CORE_SUITE_TAGS.map((tag) => {
+              const currentTags = resolveSuiteTags(testCase);
+              const active = currentTags.includes(tag);
+              const toggleTag = () => {
+                const nextTags: SuiteTag[] = active
+                  ? currentTags.filter((t) => t !== tag)
+                  : [...currentTags, tag];
+                onUpdate({
+                  ...testCase,
+                  suiteTags: nextTags,
+                });
+              };
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={toggleTag}
+                  className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                    active
+                      ? tag === 'smoke'
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                        : tag === 'sanity'
+                          ? 'border-amber-300 bg-amber-50 text-amber-800'
+                          : tag === 'flaky'
+                            ? 'border-red-300 bg-red-50 text-red-700'
+                            : 'border-blue-300 bg-blue-50 text-blue-800'
+                      : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-700'
+                  }`}
+                >
+                  {active ? `✓ ${tag}` : `+ ${tag}`}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-3 text-slate-600">
+            <span>
+              <span className="text-slate-500">Plans: </span>
+              <span className="font-medium text-slate-800">
+                {linkedPlanNames.length > 0 ? linkedPlanNames.join(', ') : 'Unplanned'}
+              </span>
+            </span>
+            <span>
+              <span className="text-slate-500">Run: </span>
+              <span className="font-medium text-slate-800">
+                {latestRunSummary ? latestRunSummary.status : 'Not run'}
+              </span>
+            </span>
+          </div>
         </div>
       </div>
 

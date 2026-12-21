@@ -47,6 +47,7 @@ import {
   mergeDiscoveredPages,
   mergeDiscoveryQuestions,
 } from '../utils/appDiscovery';
+import { formatKnowledgeBaseContext } from '../utils/knowledgeBasePrompt';
 import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
 
 interface AutonomousDiscoverPanelProps {
@@ -264,6 +265,7 @@ export function AutonomousDiscoverPanel({
           skipByDefault: p.skipByDefault,
         })),
         rememberedRules: discoveryState.rememberedRules,
+        knowledgeBaseContext: formatKnowledgeBaseContext(project),
       });
 
       const mergedPages = mergeDiscoveredPages(discoveryState.pages, response.pages);
