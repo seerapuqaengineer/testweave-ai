@@ -48,13 +48,11 @@ import {
   getProjectConfiguredEnvironments,
   mergeAutomationFiles,
   pickLocalDirectory,
-  PRACTICE_SITE_PRESETS,
   pullFilesFromLocalDirectory,
   scaffoldVendorAgnosticPlaywrightFromDiscovery,
   supportsLocalFolderSync,
   writeFilesToLocalDirectory,
   type LocalDirectoryHandle,
-  type PracticeSitePreset,
   type ScaffoldTargetMode,
 } from '../utils/automationWorkspace';
 import { triggerFileDownload } from '../utils/exportSuite';
@@ -1023,53 +1021,6 @@ export function AutomationStudioView({
     setEditingEnvId(null);
     setEnvDraft(null);
     setEnvNotice(`Updated ${envDraft.name} and synced across ${project.key}.`);
-  };
-
-  const handleApplyPracticePresetToDemo = (preset: PracticeSitePreset) => {
-    const now = new Date().toISOString();
-    onUpdateWorkspace((ws) => {
-      const existingDemo = ws.environments.find(
-        (e) => e.id === 'env-demo' || e.name === 'Demo',
-      );
-      if (existingDemo) {
-        return {
-          ...ws,
-          activeEnvironmentId: existingDemo.id,
-          updatedAt: now,
-          environments: ws.environments.map((e) =>
-            e.id === existingDemo.id
-              ? {
-                  ...e,
-                  baseUrl: preset.baseUrl,
-                  apiBaseUrl: preset.apiBaseUrl,
-                  notes: `${preset.label} — ${preset.notes}`,
-                }
-              : e,
-          ),
-        };
-      }
-      const created: ProjectEnvironmentConfig = {
-        id: 'env-demo',
-        name: 'Demo',
-        baseUrl: preset.baseUrl,
-        apiBaseUrl: preset.apiBaseUrl,
-        browser: 'Chromium',
-        viewport: '1440x900',
-        headless: false,
-        notes: `${preset.label} — ${preset.notes}`,
-      };
-      return {
-        ...ws,
-        activeEnvironmentId: created.id,
-        updatedAt: now,
-        environments: [created, ...ws.environments],
-      };
-    });
-    setEditingEnvId(null);
-    setEnvDraft(null);
-    setEnvNotice(
-      `Configured ${project.key}'s default Demo environment to ${preset.label} (${preset.baseUrl}).`,
-    );
   };
 
   const handleDeleteEnvironment = (envId: string) => {
@@ -2319,63 +2270,6 @@ export function AutomationStudioView({
                       );
                     })
                     )}
-                  </div>
-                </div>
-
-                {/* Practice Sites Quick Selector (Rahul Shetty Academy) */}
-                <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-                  <div className="border-b border-slate-200 px-5 py-3.5">
-                    <h3 className="font-display text-sm font-semibold text-slate-900">
-                      Practice Site Presets (Rahul Shetty Academy)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Assign any practice site to <strong className="text-slate-700">{project.name}</strong>&apos;s default Demo environment in one click, or configure different sites for different projects.
-                    </p>
-                  </div>
-                  <div className="divide-y divide-slate-100">
-                    {PRACTICE_SITE_PRESETS.map((preset) => {
-                      const isCurrentDemo = activeEnv?.baseUrl === preset.baseUrl;
-                      return (
-                        <div
-                          key={preset.id}
-                          className="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between hover:bg-slate-50/70"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 text-xs">
-                              <span className="font-semibold text-slate-900">{preset.label}</span>
-                              {isCurrentDemo && (
-                                <span className="font-mono text-[11px] font-semibold text-emerald-700">
-                                  · Active on {project.key}
-                                </span>
-                              )}
-                            </div>
-                            <div className="mt-0.5 font-mono text-[11px] text-slate-600 truncate">
-                              {preset.baseUrl}
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-slate-500">{preset.notes}</div>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <a
-                              href={preset.baseUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50 whitespace-nowrap"
-                            >
-                              <ExternalLink className="h-3 w-3" />
-                              <span>Visit</span>
-                            </a>
-                            <button
-                              type="button"
-                              disabled={isCurrentDemo}
-                              onClick={() => handleApplyPracticePresetToDemo(preset)}
-                              className="rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
-                            >
-                              {isCurrentDemo ? 'Active Demo' : 'Use as Demo'}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
                   </div>
                 </div>
               </div>

@@ -12,7 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import type { CustomEnvironmentUrl, ProjectEnvironmentUrls, QAProject } from '../types/qa';
-import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
+import {
+  getProjectConfiguredEnvironments,
+  PRACTICE_SITE_PRESETS,
+  type PracticeSitePreset,
+} from '../utils/automationWorkspace';
 
 export type ProjectEnvironmentSeed = ProjectEnvironmentUrls;
 
@@ -197,6 +201,19 @@ export function ProjectModal({
   const [customEnvs, setCustomEnvs] = useState<CustomEnvironmentUrl[]>(initialCustomEnvs);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirmingReset, setConfirmingReset] = useState(false);
+  // Temporary onboarding helper: optional Practice Site preset picker when creating a project
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('');
+
+  const handleApplyPreset = (preset: PracticeSitePreset) => {
+    setSelectedPresetId(preset.id);
+    setName(preset.label);
+    setKey(generateUniqueKey(preset.label, takenKeySet));
+    setKeyManuallyEdited(false);
+    setDescription(preset.notes);
+    setDevUrl(preset.baseUrl);
+    setShowEnvUrls(true);
+    if (submitError) setSubmitError(null);
+  };
 
   const normalizedKey = key.trim().toUpperCase();
   const conflictingProjectName = normalizedKey ? takenKeyMap.get(normalizedKey) : undefined;
@@ -427,6 +444,54 @@ export function ProjectModal({
             >
               {submitError}
             </p>
+          )}
+
+          {/* Optional Demo Practice Site Picker (only shown when creating a new project — easy to remove later) */}
+          {!existingProject && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/50 px-3.5 py-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="proj-demo-preset"
+                  className="text-xs font-semibold text-slate-800"
+                >
+                  Start from a Demo Practice Site{' '}
+                  <span className="font-normal text-slate-500">(optional)</span>
+                </label>
+                {selectedPresetId && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPresetId('')}
+                    className="text-[11px] font-medium text-blue-700 hover:underline"
+                  >
+                    Clear selection
+                  </button>
+                )}
+              </div>
+              <select
+                id="proj-demo-preset"
+                value={selectedPresetId}
+                onChange={(e) => {
+                  const chosen = PRACTICE_SITE_PRESETS.find((p) => p.id === e.target.value);
+                  if (chosen) {
+                    handleApplyPreset(chosen);
+                  } else {
+                    setSelectedPresetId('');
+                  }
+                }}
+                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              >
+                <option value="">Blank project (configure my own app)</option>
+                {PRACTICE_SITE_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.label} — {preset.baseUrl}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-slate-500">
+                Pre-fills the project name, key, description, and Dev URL so new users can explore
+                TestWeave AI quickly.
+              </p>
+            </div>
           )}
 
           <div>

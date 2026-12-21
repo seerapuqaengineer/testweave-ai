@@ -842,39 +842,7 @@ export function Sidebar({
           )}
         </nav>
 
-        {/* 3. Bug Reporting (Separate Standalone Tab) */}
-        <nav aria-label="Bug Reporting" className="border-t border-slate-200 px-3 py-2">
-          <button
-            type="button"
-            onClick={() => {
-              onSelectView('bugs');
-              onCloseMobile();
-            }}
-            className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-              activeView === 'bugs'
-                ? 'bg-slate-100 text-slate-900'
-                : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
-            }`}
-          >
-            <span className="flex items-center gap-2 truncate">
-              <Bug
-                className={`h-3.5 w-3.5 shrink-0 ${
-                  openBugsCount > 0 ? 'text-red-600' : 'text-slate-500'
-                }`}
-              />
-              <span>Bug Reporting</span>
-            </span>
-            <span
-              className={`font-mono text-[11px] tabular-nums ${
-                openBugsCount > 0 ? 'font-semibold text-red-700' : 'text-slate-500'
-              }`}
-            >
-              {openBugsCount}
-            </span>
-          </button>
-        </nav>
-
-        {/* 4. Automation Studio (Aligned with Dashboard Header) */}
+        {/* 3. Automation Studio (Aligned with Dashboard Header) */}
         <nav
           aria-label="Automation Studio"
           className="border-t border-slate-200 px-3 py-2.5"
@@ -939,6 +907,38 @@ export function Sidebar({
               })}
             </div>
           )}
+        </nav>
+
+        {/* 4. Bug Reporting (Separate Standalone Tab) */}
+        <nav aria-label="Bug Reporting" className="border-t border-slate-200 px-3 py-2">
+          <button
+            type="button"
+            onClick={() => {
+              onSelectView('bugs');
+              onCloseMobile();
+            }}
+            className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              activeView === 'bugs'
+                ? 'bg-slate-100 text-slate-900'
+                : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <span className="flex items-center gap-2 truncate">
+              <Bug
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  openBugsCount > 0 ? 'text-red-600' : 'text-slate-500'
+                }`}
+              />
+              <span>Bug Reporting</span>
+            </span>
+            <span
+              className={`font-mono text-[11px] tabular-nums ${
+                openBugsCount > 0 ? 'font-semibold text-red-700' : 'text-slate-500'
+              }`}
+            >
+              {openBugsCount}
+            </span>
+          </button>
         </nav>
           </>
         )}
