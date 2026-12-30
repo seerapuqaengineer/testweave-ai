@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -13,24 +13,18 @@ import {
   Crosshair,
   Database,
   FileText,
-  FolderGit2,
-  FolderKanban,
   GitBranch,
   Globe,
   Layers,
   LayoutDashboard,
-  Lock,
   LogOut,
   Map as MapIcon,
-  Pencil,
   Play,
   PlayCircle,
-  Plus,
   Radio,
   Repeat,
   Settings,
   Sparkles,
-  Trash2,
   Users,
   Wrench,
   X,
@@ -40,7 +34,7 @@ import { isBugActive, type QAProject } from '../types/qa';
 import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
 import type { AutomationSubTab } from './AutomationStudioView';
 
-export type DiscoveryNavTab = 'agent' | 'live' | 'repo' | 'map' | 'locators' | 'flows' | 'questions';
+export type DiscoveryNavTab = 'agent' | 'map' | 'locators' | 'flows' | 'questions';
 
 export type WorkspaceView =
   | 'dashboard'
@@ -60,7 +54,6 @@ export type WorkspaceView =
   | 'automation';
 
 interface SidebarProps {
-  projects: QAProject[];
   activeProject: QAProject | null;
   activeProjectRole?: ProjectRole | null;
   userProfile?: UserProfile | null;
@@ -68,10 +61,6 @@ interface SidebarProps {
   activeSettingsTab?: 'profile' | 'team' | null;
   activeDiscoveryTab?: DiscoveryNavTab;
   activeAutomationTab: AutomationSubTab;
-  onSelectProject: (projectId: string) => void;
-  onOpenCreateProject: () => void;
-  onOpenEditProject: () => void;
-  onDeleteProject: (projectId: string) => void;
   onSelectView: (view: WorkspaceView) => void;
   onSelectDiscoveryTab?: (tab: DiscoveryNavTab) => void;
   onSelectAutomationTab: (tab: AutomationSubTab) => void;
@@ -82,18 +71,12 @@ interface SidebarProps {
 }
 
 export function Sidebar({
-  projects,
   activeProject,
-  activeProjectRole = 'admin',
   userProfile = null,
   activeView,
   activeSettingsTab = null,
-  activeDiscoveryTab = 'map',
+  activeDiscoveryTab = 'agent',
   activeAutomationTab,
-  onSelectProject,
-  onOpenCreateProject,
-  onOpenEditProject,
-  onDeleteProject,
   onSelectView,
   onSelectDiscoveryTab,
   onSelectAutomationTab,
@@ -102,14 +85,21 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
-  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [discoveryNavExpanded, setDiscoveryNavExpanded] = useState(true);
   const [qaWorkspaceNavExpanded, setQaWorkspaceNavExpanded] = useState(true);
   const [automationNavExpanded, setAutomationNavExpanded] = useState(true);
-  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null);
 
-  const isAdmin = activeProjectRole === 'admin';
-  const isViewer = activeProjectRole === 'viewer';
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAccountMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [accountMenuOpen]);
 
   const discoveredPages = activeProject?.appDiscovery?.pages ?? [];
   const discoveredRoutesCount = discoveredPages.length;
@@ -125,27 +115,12 @@ export function Sidebar({
   const pendingDiscoveryQuestions = (activeProject?.appDiscovery?.questions ?? []).filter(
     (q) => q.status === 'pending',
   ).length;
+  const openAgentFindingsCount =
+    activeProject?.appDiscovery?.agentFindings?.filter((f) => f.status === 'open').length ?? 0;
   const totalCases = activeProject?.suites.reduce((sum, s) => sum + s.testCases.length, 0) ?? 0;
   const totalRequirements =
     (activeProject?.suites.reduce((sum, s) => sum + s.requirements.length, 0) ?? 0) +
     (activeProject?.customRequirements?.length ?? 0);
-
-  // Latest test run summary for the active project
-  const latestRun = activeProject?.testRuns[0];
-  const latestRunStats = latestRun
-    ? latestRun.entries.reduce(
-        (acc, e) => {
-          if (e.status === 'Pass') acc.pass += 1;
-          else if (e.status === 'Fail') acc.fail += 1;
-          else if (e.status === 'Blocked') acc.blocked += 1;
-          else if (e.status === 'Retest') acc.retest += 1;
-          else acc.notRun += 1;
-          return acc;
-        },
-        { pass: 0, fail: 0, blocked: 0, retest: 0, notRun: 0 },
-      )
-    : null;
-  const latestRunTotal = latestRun?.entries.length ?? 0;
 
   const openBugsCount = (activeProject?.bugs ?? []).filter((b) => isBugActive(b.status)).length;
   const sprintCount = activeProject
@@ -306,401 +281,142 @@ export function Sidebar({
         </button>
       </div>
 
-      {/* Project Switcher */}
-      <div className="border-b border-slate-200 px-3.5 py-3">
-        <div className="flex items-center justify-between px-1 pb-1.5">
-          <span className="text-[11px] font-medium text-slate-500">Project</span>
-          {activeProject && isAdmin && (
-            <button
-              type="button"
-              onClick={() => {
-                onOpenEditProject();
-                onCloseMobile();
-              }}
-              aria-label="Edit current project"
-              className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-900"
-            >
-              <Pencil className="h-3 w-3" />
-              <span>Edit</span>
-            </button>
-          )}
-        </div>
-
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setProjectMenuOpen((prev) => !prev)}
-            className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-left transition-colors hover:border-slate-300 hover:bg-slate-100/70"
-          >
-            <div className="min-w-0 flex-1">
-              {activeProject ? (
-                <>
-                  <div className="flex items-center gap-1.5">
-                    <FolderKanban className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                    <span className="truncate text-sm font-semibold text-slate-900">
-                      {activeProject.name}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 pl-5 font-mono text-[11px] text-slate-500">
-                    <span>{activeProject.key}</span>
-                    <span aria-hidden="true"> · </span>
-                    <span>{activeProject.releaseVersion}</span>
-                    {activeProjectRole && (
-                      <>
-                        <span aria-hidden="true"> · </span>
-                        <span className="font-sans capitalize text-slate-600">
-                          {activeProjectRole}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <div className="flex items-center gap-1.5">
-                  <FolderKanban className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                  <span className="truncate text-sm font-medium text-slate-600">
-                    No Projects Yet
-                  </span>
-                </div>
-              )}
-            </div>
-            <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
-          </button>
-
-          {projectMenuOpen && (
-            <>
-              <div
-                className="fixed inset-0 z-20"
-                onClick={() => {
-                  setProjectMenuOpen(false);
-                  setConfirmDeleteProjectId(null);
-                }}
-                aria-hidden="true"
-              />
-              <div className="absolute left-0 right-0 z-30 mt-1.5 rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
-                {projects.length === 0 ? (
-                  <div className="px-3 py-3 text-xs text-slate-500">
-                    Create your first project to unlock QA suites and runs.
-                  </div>
-                ) : (
-                  <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
-                    {projects.map((proj) => {
-                      const isCurrent = proj.id === activeProject?.id;
-                      const projCases = proj.suites.reduce(
-                        (sum, s) => sum + s.testCases.length,
-                        0,
-                      );
-                      return (
-                        <div
-                          key={proj.id}
-                          className={`group flex items-center justify-between px-3 py-2 ${
-                            isCurrent ? 'bg-blue-50/50' : 'hover:bg-slate-50'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectProject(proj.id);
-                              setProjectMenuOpen(false);
-                              setConfirmDeleteProjectId(null);
-                              onCloseMobile();
-                            }}
-                            className="min-w-0 flex-1 text-left"
-                          >
-                            <div className="truncate text-xs font-semibold text-slate-900">
-                              {proj.name}
-                            </div>
-                            <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                              {proj.key} · {proj.suites.length} suites · {projCases} cases
-                            </div>
-                          </button>
-                          {proj.isDemo ? (
-                            <span
-                              title="Protected demo reference project"
-                              className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-blue-600"
-                            >
-                              <Lock className="h-3 w-3" />
-                            </span>
-                          ) : (
-                            isAdmin &&
-                            (confirmDeleteProjectId === proj.id ? (
-                              <div className="ml-1 flex items-center gap-1 text-[11px] shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setProjectMenuOpen(false);
-                                    setConfirmDeleteProjectId(null);
-                                    onDeleteProject(proj.id);
-                                  }}
-                                  className="font-semibold text-red-700 hover:underline"
-                                >
-                                  Delete
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteProjectId(null)}
-                                  className="text-slate-500 hover:underline"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteProjectId(proj.id)}
-                                aria-label={`Delete project ${proj.name}`}
-                                className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 opacity-0 hover:bg-red-50 hover:text-red-700 group-hover:opacity-100"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            ))
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-                <div className="border-t border-slate-200 p-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProjectMenuOpen(false);
-                      onOpenCreateProject();
-                      onCloseMobile();
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>New Project</span>
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Project-Level Dashboard & Primary Action */}
-      {activeProject && (
-        <div className="px-3 pt-2.5 pb-2.5 space-y-2">
-          <button
-            type="button"
-            onClick={() => {
-              onSelectView('dashboard');
-              onCloseMobile();
-            }}
-            className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
-              !activeSettingsTab && activeView === 'dashboard'
-                ? 'bg-slate-100 text-slate-900 font-semibold'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
-          >
-            <LayoutDashboard
-              className={`h-4 w-4 shrink-0 ${
-                !activeSettingsTab && activeView === 'dashboard'
-                  ? 'text-blue-700'
-                  : 'text-slate-500'
-              }`}
-            />
-            <span className="truncate">Dashboard</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={isViewer}
-            title={isViewer ? 'Viewers have read-only access' : 'Generate Test Cases'}
-            onClick={() => {
-              onSelectView('generator');
-              onCloseMobile();
-            }}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-4 w-4 shrink-0" />
-            <span>Generate Test Cases</span>
-          </button>
-        </div>
-      )}
-
       {/* Scrollable Lifecycle Navigation */}
       <div className="flex-1 overflow-y-auto">
         {activeProject && (
           <>
-        {/* 1. Explore System (Guided Walkthrough, App Map & Flows, Locators, Requirements) */}
-        <nav aria-label="Explore System" className="border-t border-slate-200 px-3 py-2.5">
-          <button
-            type="button"
-            aria-expanded={discoveryNavExpanded}
-            onClick={() => setDiscoveryNavExpanded((prev) => !prev)}
-            className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-              isExplorerActive
-                ? 'text-blue-800'
-                : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
-            }`}
-          >
-            <span className="flex items-center gap-2 truncate">
-              <Compass className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-              <span>Explore System</span>
-            </span>
-            {discoveryNavExpanded ? (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            )}
-          </button>
-
-          {discoveryNavExpanded && (
-            <div className="mt-1 space-y-0.5 pl-2">
+            {/* Dashboard */}
+            <div className="px-3 py-2.5">
               <button
                 type="button"
                 onClick={() => {
-                  if (onSelectDiscoveryTab) {
-                    onSelectDiscoveryTab('agent');
-                  } else {
-                    onSelectView('discovery');
-                  }
+                  onSelectView('dashboard');
                   onCloseMobile();
                 }}
-                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  activeView === 'discovery' && activeDiscoveryTab === 'agent'
+                className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                  !activeSettingsTab && activeView === 'dashboard'
                     ? 'bg-slate-100 text-slate-900 font-semibold'
                     : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                 }`}
               >
+                <LayoutDashboard
+                  className={`h-4 w-4 shrink-0 ${
+                    !activeSettingsTab && activeView === 'dashboard'
+                      ? 'text-blue-700'
+                      : 'text-slate-500'
+                  }`}
+                />
+                <span className="truncate">Dashboard</span>
+              </button>
+            </div>
+
+            {/* 1. AI Explore (Autonomous Browser QA, App Map & Flows, Locators, Knowledge Base, Requirements) */}
+            <nav aria-label="AI Explore" className="border-t border-slate-200 px-3 py-2.5">
+              <button
+                type="button"
+                aria-expanded={discoveryNavExpanded}
+                onClick={() => setDiscoveryNavExpanded((prev) => !prev)}
+                className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  isExplorerActive
+                    ? 'text-blue-800'
+                    : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
                 <span className="flex items-center gap-2 truncate">
-                  <Bot
-                    className={`h-3.5 w-3.5 shrink-0 ${
+                  <Compass className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                  <span>AI Explore</span>
+                </span>
+                {discoveryNavExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                )}
+              </button>
+
+              {discoveryNavExpanded && (
+                <div className="mt-1 space-y-0.5 pl-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onSelectDiscoveryTab) {
+                        onSelectDiscoveryTab('agent');
+                      } else {
+                        onSelectView('discovery');
+                      }
+                      onCloseMobile();
+                    }}
+                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                       activeView === 'discovery' && activeDiscoveryTab === 'agent'
-                        ? 'text-blue-700'
-                        : 'text-blue-600'
+                        ? 'bg-slate-100 text-slate-900 font-semibold'
+                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                     }`}
-                  />
-                  <span className="truncate">AI QA Agent</span>
-                </span>
-                {(activeProject?.appDiscovery?.agentFindings?.filter((f) => f.status === 'open').length ?? 0) > 0 && (
-                  <span className="font-mono text-[11px] font-semibold text-red-700 shrink-0 tabular-nums">
-                    {activeProject?.appDiscovery?.agentFindings?.filter((f) => f.status === 'open').length}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (onSelectDiscoveryTab) {
-                    onSelectDiscoveryTab('live');
-                  } else {
-                    onSelectView('discovery');
-                  }
-                  onCloseMobile();
-                }}
-                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  activeView === 'discovery' && activeDiscoveryTab === 'live'
-                    ? 'bg-slate-100 text-slate-900 font-semibold'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <Radio
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      activeView === 'discovery' && activeDiscoveryTab === 'live'
-                        ? 'text-blue-700'
-                        : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="truncate">Guided Walkthrough</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (onSelectDiscoveryTab) {
-                    onSelectDiscoveryTab('repo');
-                  } else {
-                    onSelectView('discovery');
-                  }
-                  onCloseMobile();
-                }}
-                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  activeView === 'discovery' && activeDiscoveryTab === 'repo'
-                    ? 'bg-slate-100 text-slate-900 font-semibold'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <FolderGit2
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      activeView === 'discovery' && activeDiscoveryTab === 'repo'
-                        ? 'text-blue-700'
-                        : activeProject?.appDiscovery?.repoIntelligence
-                          ? 'text-emerald-700'
-                          : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="truncate">Connect Git Repo</span>
-                </span>
-                {activeProject?.appDiscovery?.repoIntelligence && (
-                  <span className="font-mono text-[11px] font-medium text-emerald-700 shrink-0 tabular-nums">
-                    {activeProject.appDiscovery.repoIntelligence.scannedFilesCount}f
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (onSelectDiscoveryTab) {
-                    onSelectDiscoveryTab('map');
-                  } else {
-                    onSelectView('discovery');
-                  }
-                  onCloseMobile();
-                }}
-                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  activeView === 'discovery' &&
-                  activeDiscoveryTab !== 'agent' &&
-                  activeDiscoveryTab !== 'locators' &&
-                  activeDiscoveryTab !== 'live' &&
-                  activeDiscoveryTab !== 'repo'
-                    ? 'bg-slate-100 text-slate-900 font-semibold'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <MapIcon
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      activeView === 'discovery' &&
-                      activeDiscoveryTab !== 'agent' &&
-                      activeDiscoveryTab !== 'locators' &&
-                      activeDiscoveryTab !== 'live' &&
-                      activeDiscoveryTab !== 'repo'
-                        ? 'text-blue-700'
-                        : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="truncate">App Map &amp; Flows</span>
-                </span>
-                <span className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums shrink-0">
-                  {pendingDiscoveryQuestions > 0 && (
-                    <span className="font-semibold text-amber-700" title="Pending Agent Questions">
-                      {pendingDiscoveryQuestions}Q
-                    </span>
-                  )}
-                  <span
-                    className={
-                      activeView === 'discovery' &&
-                      activeDiscoveryTab !== 'agent' &&
-                      activeDiscoveryTab !== 'locators' &&
-                      activeDiscoveryTab !== 'live' &&
-                      activeDiscoveryTab !== 'repo'
-                        ? 'text-slate-900 font-semibold'
-                        : 'text-slate-500'
-                    }
                   >
-                    {discoveredRoutesCount}
-                  </span>
-                </span>
-              </button>
+                    <span className="flex items-center gap-2 truncate">
+                      <Bot
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          activeView === 'discovery' && activeDiscoveryTab === 'agent'
+                            ? 'text-blue-700'
+                            : 'text-slate-400'
+                        }`}
+                      />
+                      <span className="truncate">AI QA Browser</span>
+                    </span>
+                    {openAgentFindingsCount > 0 && (
+                      <span className="font-mono text-[11px] font-semibold text-red-700 shrink-0 tabular-nums">
+                        {openAgentFindingsCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onSelectDiscoveryTab) {
+                        onSelectDiscoveryTab('map');
+                      } else {
+                        onSelectView('discovery');
+                      }
+                      onCloseMobile();
+                    }}
+                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      activeView === 'discovery' &&
+                      activeDiscoveryTab !== 'agent' &&
+                      activeDiscoveryTab !== 'locators'
+                        ? 'bg-slate-100 text-slate-900 font-semibold'
+                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <MapIcon
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          activeView === 'discovery' &&
+                          activeDiscoveryTab !== 'agent' &&
+                          activeDiscoveryTab !== 'locators'
+                            ? 'text-blue-700'
+                            : 'text-slate-400'
+                        }`}
+                      />
+                      <span className="truncate">App Map &amp; Flows</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums shrink-0">
+                      {pendingDiscoveryQuestions > 0 && (
+                        <span className="font-semibold text-amber-700" title="Pending Agent Questions">
+                          {pendingDiscoveryQuestions}Q
+                        </span>
+                      )}
+                      <span
+                        className={
+                          activeView === 'discovery' &&
+                          activeDiscoveryTab !== 'agent' &&
+                          activeDiscoveryTab !== 'locators'
+                            ? 'text-slate-900 font-semibold'
+                            : 'text-slate-500'
+                        }
+                      >
+                        {discoveredRoutesCount}
+                      </span>
+                    </span>
+                  </button>
 
               <button
                 type="button"
@@ -979,108 +695,68 @@ export function Sidebar({
         )}
       </div>
 
-      {/* Settings Navigation anchored above user footer */}
-      <nav aria-label="Settings" className="border-t border-slate-200 px-3 py-2.5 space-y-0.5 bg-white">
-        <button
-          type="button"
-          onClick={() => {
-            onSelectSettings?.('profile');
-            onCloseMobile();
-          }}
-          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-            activeSettingsTab === 'profile'
-              ? 'bg-slate-100 text-slate-900 font-semibold'
-              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-          }`}
-        >
-          <Settings
-            className={`h-3.5 w-3.5 shrink-0 ${
-              activeSettingsTab === 'profile' ? 'text-blue-700' : 'text-slate-400'
-            }`}
-          />
-          <span>Settings (Profile)</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            onSelectSettings?.('team');
-            onCloseMobile();
-          }}
-          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-            activeSettingsTab === 'team'
-              ? 'bg-slate-100 text-slate-900 font-semibold'
-              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-          }`}
-        >
-          <Users
-            className={`h-3.5 w-3.5 shrink-0 ${
-              activeSettingsTab === 'team' ? 'text-blue-700' : 'text-slate-400'
-            }`}
-          />
-          <span>Team &amp; Invitations</span>
-        </button>
-      </nav>
-
-      {/* Latest Run Progress Footer */}
-      {latestRun && latestRunStats && (
-        <div className="border-t border-slate-200 bg-slate-50/70 px-5 py-3">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="truncate font-medium text-slate-600" title={latestRun.name}>
-              Latest Run · {latestRun.id}
-            </span>
-            <span className="font-mono tabular-nums text-slate-700 shrink-0">
-              {latestRunTotal - latestRunStats.notRun}/{latestRunTotal}
-            </span>
-          </div>
-
-          <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-            {latestRunTotal > 0 && (
-              <>
-                <div
-                  className="bg-emerald-600 transition-all"
-                  style={{ width: `${(latestRunStats.pass / latestRunTotal) * 100}%` }}
-                />
-                <div
-                  className="bg-red-600 transition-all"
-                  style={{ width: `${(latestRunStats.fail / latestRunTotal) * 100}%` }}
-                />
-                <div
-                  className="bg-amber-500 transition-all"
-                  style={{
-                    width: `${((latestRunStats.blocked + latestRunStats.retest) / latestRunTotal) * 100}%`,
-                  }}
-                />
-              </>
-            )}
-          </div>
-
-          <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] tabular-nums">
-            <div className="flex items-center justify-between">
-              <span className="text-emerald-700">Pass</span>
-              <span className="font-mono text-slate-700">{latestRunStats.pass}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-red-700">Fail</span>
-              <span className="font-mono text-slate-700">{latestRunStats.fail}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-amber-700">Blocked / Retest</span>
-              <span className="font-mono text-slate-700">
-                {latestRunStats.blocked + latestRunStats.retest}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-500">Not Run</span>
-              <span className="font-mono text-slate-700">{latestRunStats.notRun}</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* User Account & Logout Footer */}
+      {/* User Account Footer with Settings Menu & Logout */}
       {userProfile && (
-        <div className="border-t border-slate-200 bg-white px-4 py-3">
+        <div className="relative border-t border-slate-200 bg-white px-4 py-3">
+          {accountMenuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-20"
+                onClick={() => setAccountMenuOpen(false)}
+                aria-hidden="true"
+              />
+              <div
+                role="menu"
+                aria-label="Account and workspace settings"
+                className="absolute bottom-full right-3 z-30 mb-2 w-52 rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    onSelectSettings?.('profile');
+                    onCloseMobile();
+                  }}
+                  className={`flex w-full items-center gap-2.5 px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                    activeSettingsTab === 'profile'
+                      ? 'bg-blue-50/70 text-blue-700 font-semibold'
+                      : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  <Settings
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      activeSettingsTab === 'profile' ? 'text-blue-700' : 'text-slate-400'
+                    }`}
+                  />
+                  <span>Settings (Profile)</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    onSelectSettings?.('team');
+                    onCloseMobile();
+                  }}
+                  className={`flex w-full items-center gap-2.5 px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                    activeSettingsTab === 'team'
+                      ? 'bg-blue-50/70 text-blue-700 font-semibold'
+                      : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  <Users
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      activeSettingsTab === 'team' ? 'text-blue-700' : 'text-slate-400'
+                    }`}
+                  />
+                  <span>Team &amp; Invitations</span>
+                </button>
+              </div>
+            </>
+          )}
+
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="truncate text-xs font-semibold text-slate-900">
@@ -1088,18 +764,36 @@ export function Sidebar({
               </div>
               <div className="truncate text-[11px] text-slate-500">{userProfile.email}</div>
             </div>
-            {onLogout && (
+
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={onLogout}
-                title="Sign out"
-                aria-label="Sign out"
-                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 hover:text-red-700 shrink-0 whitespace-nowrap"
+                aria-haspopup="menu"
+                aria-expanded={accountMenuOpen}
+                aria-label="Settings and team menu"
+                title="Settings & Team"
+                onClick={() => setAccountMenuOpen((prev) => !prev)}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+                  accountMenuOpen || activeSettingsTab !== null
+                    ? 'border-blue-200 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
               >
-                <LogOut className="h-3.5 w-3.5" />
-                <span>Log out</span>
+                <Settings className="h-4 w-4" />
               </button>
-            )}
+
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  title="Log out"
+                  aria-label="Log out"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

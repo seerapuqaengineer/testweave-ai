@@ -65,7 +65,7 @@ interface AgenticBrowserPanelProps {
     options?: { alsoGenerateTestCases?: boolean; sourceLabel?: string },
   ) => void;
   onLogBug?: (bug: BugReport) => void;
-  onSwitchTab?: (tab: 'agent' | 'live' | 'repo' | 'map' | 'locators' | 'flows' | 'questions') => void;
+  onSwitchTab?: (tab: 'agent' | 'map' | 'locators' | 'flows' | 'questions') => void;
   onJumpToBugs?: () => void;
   onJumpToRequirements?: () => void;
 }

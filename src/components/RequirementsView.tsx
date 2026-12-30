@@ -508,7 +508,7 @@ export function RequirementsView({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl">
             <div className="font-mono text-xs text-slate-500">
-              {project.key} · {project.releaseVersion} · Explore System
+              {project.key} · {project.releaseVersion} · AI Explore
             </div>
             <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-slate-900">
               Requirements &amp; Specs

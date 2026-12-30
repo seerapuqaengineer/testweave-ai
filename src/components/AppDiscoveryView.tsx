@@ -8,13 +8,10 @@ import {
   ChevronDown,
   ChevronUp,
   Code2,
-  Compass,
   Copy,
   Crosshair,
   Database,
   FileText,
-  Filter,
-  FolderGit2,
   Globe,
   HelpCircle,
   KeyRound,
@@ -25,21 +22,16 @@ import {
   Pencil,
   Play,
   Plus,
-  Radio,
   RefreshCw,
   Route,
   Search,
-  Settings2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import {
-  resumeDiscoveryBranch,
-  runAutonomousAppDiscovery,
-} from '../services/qaAgentApi';
+import { resumeDiscoveryBranch } from '../services/qaAgentApi';
 import type {
   BugReport,
   DiscoveredAppFlow,
@@ -70,8 +62,6 @@ import {
 import { formatKnowledgeBaseContext } from '../utils/knowledgeBasePrompt';
 import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
 import { AgenticBrowserPanel } from './AgenticBrowserPanel';
-import { GuidedExplorePanel } from './GuidedExplorePanel';
-import { RepoExplorePanel } from './RepoExplorePanel';
 
 interface AppDiscoveryViewProps {
   project: QAProject;
@@ -96,7 +86,7 @@ interface AppDiscoveryViewProps {
   onJumpToBugs?: () => void;
 }
 
-export type DiscoveryTab = 'agent' | 'live' | 'repo' | 'map' | 'locators' | 'flows' | 'questions';
+export type DiscoveryTab = 'agent' | 'map' | 'locators' | 'flows' | 'questions';
 
 const VERIFICATION_STATUSES: LocatorVerificationStatus[] = ['Discovered', 'Verified', 'Locked'];
 const BRANCH_STATUSES: DiscoveryBranchStatus[] = ['Discovered', 'Needs Input', 'Skipped', 'Excluded'];
@@ -181,7 +171,6 @@ export function AppDiscoveryView({
   onConsumeInitialSetup,
   onUpdateAppDiscovery,
   onSaveRememberedRuleToTestData,
-  onSaveTestDataSet,
   onPromoteRequirements,
   onOpenProjectEnvironments,
   onJumpToRequirements,
@@ -201,7 +190,6 @@ export function AppDiscoveryView({
     () => getProjectConfiguredEnvironments(project),
     [project],
   );
-  const hasConfiguredEnvironments = environments.length > 0;
 
   const defaultEnv = useMemo<ProjectEnvironmentConfig | null>(() => {
     if (environments.length === 0) return null;
@@ -226,41 +214,20 @@ export function AppDiscoveryView({
     activeEnv?.safeMode || activeEnv?.name === 'Live' || activeEnv?.name === 'Production',
   );
 
-  // Setup panel open state
-  const [setupOpen, setSetupOpen] = useState<boolean>(initialOpenSetup);
+  // Consume legacy setup trigger cleanly
   useEffect(() => {
     if (initialOpenSetup) {
-      setSetupOpen(true);
       onConsumeInitialSetup?.();
     }
   }, [initialOpenSetup, onConsumeInitialSetup]);
 
-  // Scope controls
-  const [maxPages, setMaxPages] = useState<number>(discoveryState.scope.maxPages);
-  const [maxDepth, setMaxDepth] = useState<number>(discoveryState.scope.maxDepth);
-  const [skipDiscoveredByDefault, setSkipDiscoveredByDefault] = useState<boolean>(
-    discoveryState.scope.skipDiscoveredByDefault,
-  );
-  const [deltaOnly, setDeltaOnly] = useState<boolean>(discoveryState.scope.deltaOnly);
-  const [excludePatterns, setExcludePatterns] = useState<string[]>(
-    discoveryState.scope.excludePatterns,
-  );
-  const [newExcludeInput, setNewExcludeInput] = useState('');
-  const [showExcludeRules, setShowExcludeRules] = useState(false);
-
-  // Role & Test Data context
-  const [selectedTestDataId, setSelectedTestDataId] = useState<string>('');
-  const [roleHint, setRoleHint] = useState('');
-  const [focusNotes, setFocusNotes] = useState('');
-
-  // Crawl & UI state
-  const [internalTab, setInternalTab] = useState<DiscoveryTab>(controlledTab ?? 'map');
+  // Active tab state (defaults to AI QA Browser)
+  const [internalTab, setInternalTab] = useState<DiscoveryTab>(controlledTab ?? 'agent');
   const activeTab = controlledTab ?? internalTab;
   const setActiveTab = (next: DiscoveryTab) => {
     setInternalTab(next);
     onChangeTab?.(next);
   };
-  const [isCrawling, setIsCrawling] = useState(false);
   const [crawlError, setCrawlError] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
     text: string;
@@ -386,12 +353,6 @@ export function AppDiscoveryView({
   const [rememberDrafts, setRememberDrafts] = useState<Record<string, boolean>>({});
   const [resumingQuestionId, setResumingQuestionId] = useState<string | null>(null);
 
-  const testDataSets = project.testDataSets ?? [];
-  const selectedDataset = useMemo(
-    () => testDataSets.find((d) => d.id === selectedTestDataId) ?? null,
-    [testDataSets, selectedTestDataId],
-  );
-
   const nextReqSequenceStart = useMemo(() => {
     const existingIds = [
       ...(project.customRequirements ?? []).map((r) => r.id),
@@ -453,122 +414,6 @@ export function AppDiscoveryView({
     discoveryState.pages.length > 0 ||
     discoveryState.flows.length > 0 ||
     discoveryState.questions.length > 0;
-
-  const persistScope = (nextExcludes: string[]) => {
-    onUpdateAppDiscovery({
-      ...discoveryState,
-      scope: {
-        maxPages,
-        maxDepth,
-        skipDiscoveredByDefault,
-        deltaOnly,
-        excludePatterns: nextExcludes,
-      },
-    });
-  };
-
-  const handleAddExcludePattern = () => {
-    const clean = newExcludeInput.trim();
-    if (!clean) return;
-    if (!excludePatterns.includes(clean)) {
-      const next = [...excludePatterns, clean];
-      setExcludePatterns(next);
-      persistScope(next);
-    }
-    setNewExcludeInput('');
-  };
-
-  const handleRemoveExcludePattern = (pattern: string) => {
-    const next = excludePatterns.filter((p) => p !== pattern);
-    setExcludePatterns(next);
-    persistScope(next);
-  };
-
-  const handleRunAutonomousDiscovery = async () => {
-    if (!hasConfiguredEnvironments || !activeEnv) {
-      setSetupOpen(true);
-      setCrawlError(
-        'Configure at least one project environment URL (Dev, QA, or Live) in Project Settings before running discovery.',
-      );
-      return;
-    }
-    setCrawlError(null);
-    setStatusBanner(null);
-    setIsCrawling(true);
-
-    try {
-      const credentialsSummary = selectedDataset
-        ? `${selectedDataset.title} (${selectedDataset.format}): ${selectedDataset.formattedOutput.slice(0, 600)}`
-        : undefined;
-
-      const response = await runAutonomousAppDiscovery({
-        projectName: project.name,
-        environmentName: activeEnv.name,
-        baseUrl: targetUrl.trim(),
-        safeMode: isSafeMode,
-        roleHint: roleHint.trim() || undefined,
-        credentialsSummary,
-        focusNotes: focusNotes.trim() || undefined,
-        maxPages,
-        maxDepth,
-        skipDiscoveredByDefault,
-        deltaOnly,
-        excludePatterns,
-        previouslyDiscoveredPages: discoveryState.pages.map((p) => ({
-          routePattern: p.routePattern,
-          contentHash: p.contentHash,
-          skipByDefault: p.skipByDefault,
-        })),
-        rememberedRules: discoveryState.rememberedRules,
-        knowledgeBaseContext: formatKnowledgeBaseContext(project),
-      });
-
-      const mergedPages = mergeDiscoveredPages(discoveryState.pages, response.pages);
-      const mergedFlows = mergeDiscoveredFlows(discoveryState.flows, response.flows);
-      const mergedQuestions = mergeDiscoveryQuestions(
-        discoveryState.questions,
-        response.questions,
-      );
-
-      onUpdateAppDiscovery({
-        ...discoveryState,
-        scope: {
-          maxPages,
-          maxDepth,
-          skipDiscoveredByDefault,
-          deltaOnly,
-          excludePatterns,
-        },
-        pages: mergedPages,
-        flows: mergedFlows,
-        questions: mergedQuestions,
-        lastCrawledAt: new Date().toISOString(),
-        lastEnvironmentName: activeEnv.name,
-        lastCrawlSummary: response.crawlSummary,
-      });
-
-      if (mergedPages.length > 0 && !selectedPageId) {
-        setSelectedPageId(mergedPages[0].id);
-      }
-      setSelectedFlowIds(mergedFlows.filter((f) => !f.promotedRequirementId).map((f) => f.id));
-
-      const newPending = mergedQuestions.filter((q) => q.status === 'pending').length;
-      setStatusBanner({
-        text: `${response.crawlSummary}${
-          newPending > 0
-            ? ` · ${newPending} branch${newPending === 1 ? '' : 'es'} parked in Agent Questions.`
-            : ''
-        }`,
-      });
-      setSetupOpen(false);
-    } catch (err) {
-      setCrawlError(
-        err instanceof Error ? err.message : 'Autonomous discovery run failed.',
-      );
-    } finally {
-      setIsCrawling(false);
-    }
-  };
 
   const handleAnswerAndResume = async (question: DiscoveryAgentQuestion) => {
     const answerText = (answerDrafts[question.id] ?? '').trim();
@@ -1206,20 +1051,25 @@ export function AppDiscoveryView({
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Header */}
-      <div className="border-b border-slate-200 bg-white px-6 py-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-2xl">
-            <div className="font-mono text-xs text-slate-500">
-              {project.key} · {project.releaseVersion} · Explore System
-            </div>
-            <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-slate-900">
-              {activeTab === 'locators' ? 'Locators' : 'Explore System'}
-            </h1>
-            <p className="mt-1 text-sm leading-relaxed text-slate-600">
+      {/* Compact AI Explore Header */}
+      <div className="border-b border-slate-200 bg-white px-6 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 max-w-2xl">
+            <h1 className="font-display text-lg font-bold tracking-tight text-slate-900">
               {activeTab === 'locators'
-                ? 'Verify and lock Playwright locators (Discovered → Verified → Locked) captured from Guided Walkthrough or Autonomous Crawl before scaffolding Page Objects.'
-                : 'Capture routes, verified Playwright locators, forms, and user flows by navigating your target system—or run an autonomous crawl.'}
+                ? 'AI Explore · Locators'
+                : activeTab === 'flows'
+                  ? 'AI Explore · Flows'
+                  : activeTab === 'questions'
+                    ? 'AI Explore · Agent Questions'
+                    : activeTab === 'map'
+                      ? 'AI Explore · App Map & Routes'
+                      : 'AI Explore'}
+            </h1>
+            <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+              {activeTab === 'locators'
+                ? 'Verify and lock Playwright locators (Discovered → Verified → Locked) discovered by the AI QA Browser before scaffolding Page Objects.'
+                : 'Autonomous browser QA that explores your app to discover routes, resilient locators, user flows, requirements, and bugs.'}
             </p>
           </div>
 
@@ -1227,7 +1077,7 @@ export function AppDiscoveryView({
             <button
               type="button"
               onClick={onJumpToRequirements}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <FileText className="h-3.5 w-3.5 text-slate-500" />
               <span>Requirements</span>
@@ -1235,7 +1085,7 @@ export function AppDiscoveryView({
             <button
               type="button"
               onClick={onJumpToCases}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <Layers className="h-3.5 w-3.5 text-slate-500" />
               <span>Test Cases</span>
@@ -1244,43 +1094,29 @@ export function AppDiscoveryView({
               <button
                 type="button"
                 onClick={onOpenAutomationStudio}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
                 <Code2 className="h-3.5 w-3.5 text-blue-700" />
                 <span>Scaffold POM</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setSetupOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Compass className="h-3.5 w-3.5 text-slate-600" />
-              <span>Autonomous Crawl</span>
-              {setupOpen ? (
-                <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSetupOpen(false);
-                setActiveTab('live');
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
-            >
-              <Radio className="h-3.5 w-3.5" />
-              <span>Guided Walkthrough</span>
-            </button>
+            {activeTab !== 'agent' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('agent')}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
+              >
+                <Bot className="h-3.5 w-3.5" />
+                <span>Open AI QA Browser</span>
+              </button>
+            )}
           </div>
         </div>
 
         {/* Hairline Summary Counters */}
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-100 pt-3.5 text-xs tabular-nums">
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-slate-100 pt-2.5 text-xs tabular-nums">
           <div className="flex items-baseline gap-1.5">
-            <span className="text-slate-500">Mapped Routes</span>
+            <span className="text-slate-500">Routes</span>
             <span className="font-mono font-semibold text-slate-900">
               {discoveryState.pages.length}
             </span>
@@ -1298,14 +1134,14 @@ export function AppDiscoveryView({
             <span className="font-mono font-semibold text-emerald-700">{lockedLocatorsCount}</span>
           </div>
           <div className="flex items-baseline gap-1.5">
-            <span className="text-slate-500">Discovered Flows</span>
+            <span className="text-slate-500">Flows</span>
             <span className="font-mono font-semibold text-slate-900">
               {discoveryState.flows.length}
             </span>
           </div>
           <div className="flex items-baseline gap-1.5">
             <span className={pendingQuestions.length > 0 ? 'text-amber-700' : 'text-slate-500'}>
-              Agent Questions
+              Questions
             </span>
             <span
               className={`font-mono font-semibold ${
@@ -1325,8 +1161,8 @@ export function AppDiscoveryView({
           )}
         </div>
 
-        {/* Workspace Tabs */}
-        <div className="mt-4 -mb-5 flex items-center gap-6 border-t border-slate-100 pt-3 text-xs overflow-x-auto">
+        {/* Focused AI Explore Tabs */}
+        <div className="mt-3 -mb-4 flex items-center gap-6 border-t border-slate-100 pt-2.5 text-xs overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('agent')}
@@ -1337,40 +1173,11 @@ export function AppDiscoveryView({
             }`}
           >
             <Bot className="h-3.5 w-3.5" />
-            <span>AI QA Agent</span>
+            <span>AI QA Browser</span>
             {(discoveryState.agentFindings?.filter((f) => f.status === 'open').length ?? 0) > 0 && (
               <span className="font-mono text-[10px] font-semibold text-red-700 tabular-nums">
-                ({discoveryState.agentFindings?.filter((f) => f.status === 'open').length} bugs)
+                ({discoveryState.agentFindings?.filter((f) => f.status === 'open').length} open)
               </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('live')}
-            className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'live'
-                ? 'border-blue-700 font-semibold text-blue-700'
-                : 'border-transparent font-medium text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Radio className="h-3.5 w-3.5" />
-            <span>Guided Walkthrough</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('repo')}
-            className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'repo'
-                ? 'border-blue-700 font-semibold text-blue-700'
-                : 'border-transparent font-medium text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <FolderGit2 className="h-3.5 w-3.5" />
-            <span>Connect Git Repo</span>
-            {discoveryState.repoIntelligence && (
-              <span className="font-mono text-[11px] font-medium text-emerald-700">· Linked</span>
             )}
           </button>
 
@@ -1398,7 +1205,7 @@ export function AppDiscoveryView({
           >
             <Crosshair className="h-3.5 w-3.5" />
             <span>
-              Locators ({approvedLocatorsCount}/{totalLocators} approved)
+              Locators ({approvedLocatorsCount}/{totalLocators})
             </span>
           </button>
 
@@ -1412,7 +1219,7 @@ export function AppDiscoveryView({
             }`}
           >
             <Route className="h-3.5 w-3.5" />
-            <span>Discovered Flows ({discoveryState.flows.length})</span>
+            <span>Flows ({discoveryState.flows.length})</span>
           </button>
 
           <button
@@ -1431,7 +1238,7 @@ export function AppDiscoveryView({
               Agent Questions
               {pendingQuestions.length > 0 ? (
                 <span className="ml-1 font-mono font-bold text-amber-700 tabular-nums">
-                  ({pendingQuestions.length} pending)
+                  ({pendingQuestions.length})
                 </span>
               ) : (
                 ` (${discoveryState.questions.length})`
@@ -1440,299 +1247,6 @@ export function AppDiscoveryView({
           </button>
         </div>
       </div>
-
-      {/* Collapsible Autonomous Discovery Run Setup & Scope Controls */}
-      {setupOpen && (
-        <div className="border-b border-slate-200 bg-slate-50/90 px-6 py-4 space-y-3.5">
-          {!hasConfiguredEnvironments ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3.5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
-                    <AlertCircle className="h-3.5 w-3.5 text-amber-700 shrink-0" />
-                    <span>No project environments configured for {project.name}</span>
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-amber-800/90">
-                    Environment URLs (Dev, QA, or Live) are managed at the project level so
-                    Autonomous Discovery always crawls the right target with Safe mode on Live.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenProjectEnvironments}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
-                >
-                  <Settings2 className="h-3.5 w-3.5" />
-                  <span>Configure Project Environments</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Target Environment
-                  </label>
-                  <select
-                    value={activeEnv?.id ?? ''}
-                    onChange={(e) => setSelectedEnvId(e.target.value)}
-                    disabled={isCrawling}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-                  >
-                    {environments.map((env) => (
-                      <option key={env.id} value={env.id}>
-                        {env.name}
-                        {env.safeMode ? ' (Safe)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="sm:col-span-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block text-[11px] font-semibold text-slate-600">
-                      Start URL (Project Level)
-                    </label>
-                    <button
-                      type="button"
-                      onClick={onOpenProjectEnvironments}
-                      className="text-[11px] font-medium text-blue-700 hover:underline whitespace-nowrap"
-                    >
-                      Edit Project URLs
-                    </button>
-                  </div>
-                  <input
-                    type="url"
-                    value={targetUrl}
-                    readOnly
-                    className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-700"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Max Pages
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10}
-                    value={maxPages}
-                    onChange={(e) =>
-                      setMaxPages(Math.max(1, Math.min(10, Number(e.target.value) || 1)))
-                    }
-                    disabled={isCrawling}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 tabular-nums"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Max Depth
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={3}
-                    value={maxDepth}
-                    onChange={(e) =>
-                      setMaxDepth(Math.max(1, Math.min(3, Number(e.target.value) || 1)))
-                    }
-                    disabled={isCrawling}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 tabular-nums"
-                  />
-                </div>
-              </div>
-
-              {isSafeMode && (
-                <div className="flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-800">
-                  <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
-                  <span>
-                    <strong>Safe mode active ({activeEnv?.name}):</strong> Read-only discovery.
-                    Destructive actions (Delete, Cancel Subscription, Pay Now) are blocked and
-                    routed to Agent Questions.
-                  </span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                <div className="sm:col-span-4">
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Credentials from Test Data{' '}
-                    <span className="font-normal text-slate-400">(optional)</span>
-                  </label>
-                  <select
-                    value={selectedTestDataId}
-                    onChange={(e) => setSelectedTestDataId(e.target.value)}
-                    disabled={isCrawling}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
-                  >
-                    <option value="">None attached (queue auth question if gated)</option>
-                    {testDataSets.map((ds) => (
-                      <option key={ds.id} value={ds.id}>
-                        {ds.title} ({ds.recordCount} records)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="sm:col-span-4">
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Role / Account Hint{' '}
-                    <span className="font-normal text-slate-400">(optional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={roleHint}
-                    onChange={(e) => setRoleHint(e.target.value)}
-                    placeholder="e.g. Standard Buyer, Admin, Organizer"
-                    disabled={isCrawling}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                  />
-                </div>
-
-                <div className="sm:col-span-4">
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Focus Area <span className="font-normal text-slate-400">(optional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={focusNotes}
-                    onChange={(e) => setFocusNotes(e.target.value)}
-                    placeholder="e.g. Login, Dashboard, Surveys & Settings"
-                    disabled={isCrawling}
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-3">
-                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={skipDiscoveredByDefault}
-                      onChange={(e) => setSkipDiscoveredByDefault(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700"
-                    />
-                    <span>Skip already-discovered pages</span>
-                  </label>
-
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={deltaOnly}
-                      onChange={(e) => setDeltaOnly(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700"
-                    />
-                    <span>Delta discovery (new/changed only)</span>
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowExcludeRules((prev) => !prev)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
-                  >
-                    <Filter className="h-3 w-3" />
-                    <span>Excluded paths ({excludePatterns.length})</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setSetupOpen(false)}
-                    disabled={isCrawling}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    Hide Setup
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRunAutonomousDiscovery}
-                    disabled={isCrawling}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
-                  >
-                    {isCrawling ? (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        <span>Crawling Routes &amp; Locators...</span>
-                      </>
-                    ) : (
-                      <>
-                        {deltaOnly ? (
-                          <RefreshCw className="h-3.5 w-3.5" />
-                        ) : (
-                          <Sparkles className="h-3.5 w-3.5" />
-                        )}
-                        <span>
-                          {deltaOnly ? 'Run Delta Discovery' : 'Start Autonomous Discovery'}
-                        </span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {showExcludeRules && (
-                <div className="rounded-md border border-slate-200 bg-white p-3 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="font-semibold text-slate-700">
-                      Excluded Routes &amp; Destructive Keywords
-                    </span>
-                    <span className="text-slate-500">
-                      Skipped automatically during autonomous crawls
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {excludePatterns.map((pat) => (
-                      <span
-                        key={pat}
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700"
-                      >
-                        <span>{pat}</span>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveExcludePattern(pat)}
-                          aria-label={`Remove ${pat}`}
-                          className="text-slate-400 hover:text-red-700"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={newExcludeInput}
-                      onChange={(e) => setNewExcludeInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddExcludePattern();
-                        }
-                      }}
-                      placeholder="Add path glob or keyword (e.g. /admin/*, /logout, refund)"
-                      className="flex-1 rounded-md border border-slate-300 px-2.5 py-1 font-mono text-xs text-slate-800"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddExcludePattern}
-                      disabled={!newExcludeInput.trim()}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                    >
-                      <Plus className="h-3 w-3" />
-                      <span>Add</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
 
       {/* Alerts */}
       {(crawlError || statusBanner) && (
@@ -1746,16 +1260,14 @@ export function AppDiscoveryView({
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>{crawlError}</span>
               </div>
-              {hasConfiguredEnvironments && !isCrawling && (
-                <button
-                  type="button"
-                  onClick={handleRunAutonomousDiscovery}
-                  className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 whitespace-nowrap shrink-0"
-                >
-                  <RefreshCw className="h-3 w-3" />
-                  <span>Retry</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setCrawlError(null)}
+                aria-label="Dismiss error"
+                className="text-red-700 hover:text-red-900"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
 
@@ -1808,78 +1320,24 @@ export function AppDiscoveryView({
             onJumpToRequirements={onJumpToRequirements}
           />
         </div>
-      ) : activeTab === 'live' ? (
-        <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50/70 px-6 py-5">
-          <GuidedExplorePanel
-            project={project}
-            discoveryState={discoveryState}
-            environments={environments}
-            activeEnv={activeEnv}
-            onSelectEnvId={setSelectedEnvId}
-            onOpenProjectEnvironments={onOpenProjectEnvironments}
-            onUpdateAppDiscovery={onUpdateAppDiscovery}
-            onSaveRememberedRuleToTestData={onSaveRememberedRuleToTestData}
-            onSaveTestDataSet={onSaveTestDataSet}
-            onPromoteRequirements={onPromoteRequirements}
-            onSwitchTab={setActiveTab}
-            onJumpToRequirements={onJumpToRequirements}
-            onJumpToCases={onJumpToCases}
-            onJumpToTestData={onJumpToTestData}
-            onOpenAutomationStudio={onOpenAutomationStudio}
-          />
-        </div>
-      ) : activeTab === 'repo' ? (
-        <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50/70 px-6 py-5">
-          <RepoExplorePanel
-            project={project}
-            discoveryState={discoveryState}
-            activeEnv={activeEnv}
-            onUpdateAppDiscovery={onUpdateAppDiscovery}
-            onSaveRememberedRuleToTestData={onSaveRememberedRuleToTestData}
-            onSaveTestDataSet={onSaveTestDataSet}
-            onPromoteRequirements={onPromoteRequirements}
-            onSwitchTab={setActiveTab}
-            onJumpToRequirements={onJumpToRequirements}
-            onJumpToCases={onJumpToCases}
-            onJumpToTestData={onJumpToTestData}
-            onOpenAutomationStudio={onOpenAutomationStudio}
-          />
-        </div>
       ) : !hasInventory ? (
         <div className="flex flex-1 flex-col items-center justify-center bg-white px-6 py-16 text-center">
-          <MapIcon className="h-9 w-9 text-slate-300" />
+          <Bot className="h-9 w-9 text-slate-300" />
           <h2 className="mt-3 font-display text-base font-semibold text-slate-900">
-            No App Map or Locator Inventory yet
+            No AI Explore findings yet
           </h2>
           <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
-            Navigate your real application with <strong>Guided Walkthrough</strong>, connect your{' '}
-            <strong>Git Repository</strong> to extract routes and validation schemas directly from
-            source code, or run an <strong>Autonomous Crawl</strong> for a quick public-page sweep.
+            Launch the <strong>AI QA Browser</strong> to autonomously inspect your live application—mapping
+            routes, resilient Playwright locators, user flows, requirements, and bugs in one run.
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={() => setActiveTab('live')}
+              onClick={() => setActiveTab('agent')}
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap"
             >
-              <Radio className="h-3.5 w-3.5" />
-              <span>Start Guided Walkthrough</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('repo')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-            >
-              <FolderGit2 className="h-3.5 w-3.5" />
-              <span>Connect Git Repo</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSetupOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-            >
-              <Compass className="h-3.5 w-3.5" />
-              <span>Run Autonomous Crawl</span>
+              <Bot className="h-3.5 w-3.5" />
+              <span>Start AI Explore</span>
             </button>
           </div>
         </div>
@@ -1931,11 +1389,11 @@ export function AppDiscoveryView({
 
             <button
               type="button"
-              onClick={() => setSetupOpen(true)}
+              onClick={() => setActiveTab('agent')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              <span>Run / Delta Discover</span>
+              <span>Re-run AI Explore</span>
             </button>
           </div>
 
@@ -3081,7 +2539,7 @@ export function AppDiscoveryView({
                   No locators match the current filters
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Adjust the search or gate filter, or run Autonomous App Discovery to scan routes.
+                  Adjust the search or gate filter, or run the AI QA Browser to discover routes and locators.
                 </p>
               </div>
             ) : (
@@ -3416,7 +2874,7 @@ export function AppDiscoveryView({
           <div className="flex-1 overflow-y-auto p-6 space-y-3">
             {discoveryState.flows.length === 0 ? (
               <p className="py-10 text-center text-xs text-slate-500">
-                No user flows detected yet. Run Autonomous App Discovery or answer parked Agent
+                No user flows detected yet. Run the AI QA Browser or answer parked Agent
                 Questions to unlock gated flows.
               </p>
             ) : (

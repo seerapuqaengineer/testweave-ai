@@ -7,7 +7,17 @@ import {
   useNavigate,
   useSearchParams,
 } from 'react-router-dom';
-import { ChevronDown, Download, Loader2, Menu } from 'lucide-react';
+import {
+  ChevronDown,
+  Download,
+  FolderKanban,
+  Loader2,
+  Lock,
+  Menu,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import { AccessDeniedView, EmptyWorkspaceView } from './components/AccessDeniedView';
 import { AppDiscoveryView } from './components/AppDiscoveryView';
 import {
@@ -436,6 +446,8 @@ function WorkspaceShell({
   const [selectedBugId, setSelectedBugId] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null);
 
   // Project create/edit modal state
   const [projectModalState, setProjectModalState] = useState<{
@@ -445,21 +457,33 @@ function WorkspaceShell({
     returnToDiscover?: boolean;
   }>({ open: false, editing: null });
   const [discoveryOpenSetup, setDiscoveryOpenSetup] = useState(false);
-  const [activeDiscoveryTab, setActiveDiscoveryTab] = useState<DiscoveryNavTab>('map');
+  const [activeDiscoveryTab, setActiveDiscoveryTab] = useState<DiscoveryNavTab>('agent');
+
+  useEffect(() => {
+    if (!projectMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setProjectMenuOpen(false);
+        setConfirmDeleteProjectId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [projectMenuOpen]);
 
   useEffect(() => {
     const tabParam = searchParams.get('tab');
+    if (activeView !== 'discovery') return;
     if (
-      activeView === 'discovery' &&
-      (tabParam === 'agent' ||
-        tabParam === 'live' ||
-        tabParam === 'repo' ||
-        tabParam === 'map' ||
-        tabParam === 'locators' ||
-        tabParam === 'flows' ||
-        tabParam === 'questions')
+      tabParam === 'agent' ||
+      tabParam === 'map' ||
+      tabParam === 'locators' ||
+      tabParam === 'flows' ||
+      tabParam === 'questions'
     ) {
       setActiveDiscoveryTab(tabParam);
+    } else if (tabParam === 'live' || tabParam === 'repo') {
+      setActiveDiscoveryTab('agent');
     }
   }, [activeView, searchParams]);
 
@@ -2144,7 +2168,7 @@ function WorkspaceShell({
     setActiveView('generator');
   };
 
-  const handleOpenAppDiscovery = (openSetup = false, tab: DiscoveryNavTab = 'map') => {
+  const handleOpenAppDiscovery = (openSetup = false, tab: DiscoveryNavTab = 'agent') => {
     setActiveDiscoveryTab(tab);
     if (openSetup) {
       setDiscoveryOpenSetup(true);
@@ -2223,20 +2247,20 @@ function WorkspaceShell({
     dashboard: dashboardTitle,
     discovery:
       activeDiscoveryTab === 'agent'
-        ? 'Explore System / AI QA Agent'
-        : activeDiscoveryTab === 'live'
-          ? 'Explore System / Guided Walkthrough'
-          : activeDiscoveryTab === 'repo'
-            ? 'Explore System / Connect Git Repo'
-            : activeDiscoveryTab === 'locators'
-              ? 'Explore System / Locators'
-              : 'Explore System / App Map & Flows',
+        ? 'AI Explore / AI QA Browser'
+        : activeDiscoveryTab === 'locators'
+          ? 'AI Explore / Locators'
+          : activeDiscoveryTab === 'flows'
+            ? 'AI Explore / Flows'
+            : activeDiscoveryTab === 'questions'
+              ? 'AI Explore / Agent Questions'
+              : 'AI Explore / App Map & Flows',
     generator:
       activeGeneratorTab === 'explore'
         ? 'AI Test Generator / Play, Explore & Generate'
         : 'AI Test Generator',
-    knowledge: 'Explore System / Knowledge Base',
-    requirements: 'Explore System / Requirements',
+    knowledge: 'AI Explore / Knowledge Base',
+    requirements: 'AI Explore / Requirements',
     cases: activeSuite
       ? `Agentic QA Workspace / AI Test Cases / ${activeSuite.suiteTitle}`
       : 'Agentic QA Workspace / AI Test Cases',
@@ -2285,7 +2309,6 @@ function WorkspaceShell({
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
       <Sidebar
-        projects={projects}
         activeProject={activeProject}
         activeProjectRole={activeProjectRole}
         userProfile={user}
@@ -2293,14 +2316,6 @@ function WorkspaceShell({
         activeSettingsTab={activeSettingsTab}
         activeDiscoveryTab={activeDiscoveryTab}
         activeAutomationTab={activeAutomationTab}
-        onSelectProject={handleSelectProject}
-        onOpenCreateProject={() => setProjectModalState({ open: true, editing: null })}
-        onOpenEditProject={() => {
-          if (activeProject) {
-            setProjectModalState({ open: true, editing: activeProject });
-          }
-        }}
-        onDeleteProject={handleDeleteProject}
         onSelectView={(view) => {
           if (view === 'dashboard' && !activeProject) {
             navigate('/dashboard');
@@ -2339,60 +2354,229 @@ function WorkspaceShell({
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Top Bar Contract: Breadcrumb trail left, 1 contextual action right */}
+        {/* Top Bar: Project Switcher & Contextual Path left, Primary Actions right */}
         <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5 text-sm">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+              className="lg:hidden inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 shrink-0"
             >
               <Menu className="h-4 w-4" />
             </button>
 
-            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-xs sm:text-sm">
-              {activeSettingsTab ? (
-                <span className="truncate font-medium text-slate-900">
-                  {activeSettingsTab === 'team'
-                    ? 'Settings / Team & Invitations'
-                    : 'Settings / Profile'}
-                </span>
-              ) : accessCheck.deniedProjectId ? (
-                <span className="truncate font-medium text-red-700">Access Denied</span>
-              ) : activeView === 'dashboard' || !activeProject ? (
-                <span className="truncate font-semibold text-slate-900">
-                  {dashboardTitle}
-                </span>
-              ) : (
-                <>
-                  <span className="hidden sm:inline font-mono text-xs text-slate-500 whitespace-nowrap shrink-0">
-                    {activeProject.key}
-                  </span>
-                  <span aria-hidden="true" className="hidden sm:inline text-slate-300">
-                    /
-                  </span>
+            {/* Header Project Switcher */}
+            <div className="relative shrink-0">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={projectMenuOpen}
+                  onClick={() => setProjectMenuOpen((prev) => !prev)}
+                  className="inline-flex h-9 max-w-[240px] sm:max-w-[300px] items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-100/80"
+                >
+                  <FolderKanban
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      activeProject ? 'text-blue-700' : 'text-slate-400'
+                    }`}
+                  />
+                  {activeProject ? (
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-xs sm:text-sm font-semibold text-slate-900">
+                        {activeProject.name}
+                      </span>
+                      <span className="hidden md:inline font-mono text-[11px] text-slate-500 whitespace-nowrap shrink-0">
+                        {activeProject.key} · {activeProject.releaseVersion}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="truncate text-xs sm:text-sm font-medium text-slate-600">
+                      Select Project
+                    </span>
+                  )}
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                </button>
+
+                {activeProject && activeProjectRole === 'admin' && (
                   <button
                     type="button"
-                    onClick={() => setActiveView('cases')}
-                    className="max-w-[160px] sm:max-w-[240px] truncate text-slate-600 hover:text-slate-900"
+                    onClick={() => setProjectModalState({ open: true, editing: activeProject })}
+                    title="Edit project settings"
+                    aria-label="Edit current project"
+                    className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 shrink-0"
                   >
-                    {activeProject.name}
+                    <Pencil className="h-3.5 w-3.5" />
                   </button>
+                )}
+              </div>
+
+              {projectMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-20"
+                    onClick={() => {
+                      setProjectMenuOpen(false);
+                      setConfirmDeleteProjectId(null);
+                    }}
+                    aria-hidden="true"
+                  />
+                  <div
+                    role="menu"
+                    aria-label="Projects"
+                    className="absolute left-0 z-30 mt-1.5 w-72 rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
+                  >
+                    {projects.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs text-slate-500">
+                        Create your first project to unlock QA suites and runs.
+                      </div>
+                    ) : (
+                      <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                        {projects.map((proj) => {
+                          const isCurrent = proj.id === activeProject?.id;
+                          const projCases = proj.suites.reduce(
+                            (sum, s) => sum + s.testCases.length,
+                            0,
+                          );
+                          return (
+                            <div
+                              key={proj.id}
+                              className={`group flex items-center justify-between px-3 py-2 ${
+                                isCurrent ? 'bg-blue-50/60' : 'hover:bg-slate-50'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleSelectProject(proj.id);
+                                  setProjectMenuOpen(false);
+                                  setConfirmDeleteProjectId(null);
+                                }}
+                                className="min-w-0 flex-1 text-left"
+                              >
+                                <div className="truncate text-xs font-semibold text-slate-900">
+                                  {proj.name}
+                                </div>
+                                <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                                  {proj.key} · {proj.releaseVersion} · {proj.suites.length} suites ·{' '}
+                                  {projCases} cases
+                                </div>
+                              </button>
+                              {proj.isDemo ? (
+                                <span
+                                  title="Protected demo reference project"
+                                  className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-blue-600"
+                                >
+                                  <Lock className="h-3 w-3" />
+                                </span>
+                              ) : (
+                                activeProjectRole === 'admin' &&
+                                (confirmDeleteProjectId === proj.id ? (
+                                  <div className="ml-1 flex items-center gap-1.5 text-[11px] shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setProjectMenuOpen(false);
+                                        setConfirmDeleteProjectId(null);
+                                        handleDeleteProject(proj.id);
+                                      }}
+                                      className="font-semibold text-red-700 hover:underline"
+                                    >
+                                      Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteProjectId(null)}
+                                      className="text-slate-500 hover:underline"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteProjectId(proj.id)}
+                                    aria-label={`Delete project ${proj.name}`}
+                                    className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 opacity-0 hover:bg-red-50 hover:text-red-700 group-hover:opacity-100"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                ))
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div className="border-t border-slate-200 p-1.5 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProjectMenuOpen(false);
+                          setProjectModalState({ open: true, editing: null });
+                        }}
+                        className="flex flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>New Project</span>
+                      </button>
+                      {activeProject && activeProjectRole === 'admin' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProjectMenuOpen(false);
+                            setProjectModalState({ open: true, editing: activeProject });
+                          }}
+                          className="sm:hidden inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <nav
+              aria-label="Breadcrumb"
+              className="hidden lg:flex min-w-0 items-center gap-2 text-xs sm:text-sm"
+            >
+              {activeSettingsTab ? (
+                <>
                   <span aria-hidden="true" className="text-slate-300">
                     /
                   </span>
-                  <span className="max-w-[200px] sm:max-w-[300px] truncate font-medium text-slate-900">
+                  <span className="truncate font-medium text-slate-700">
+                    {activeSettingsTab === 'team'
+                      ? 'Settings / Team & Invitations'
+                      : 'Settings / Profile'}
+                  </span>
+                </>
+              ) : accessCheck.deniedProjectId ? (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">
+                    /
+                  </span>
+                  <span className="truncate font-medium text-red-700">Access Denied</span>
+                </>
+              ) : activeProject && activeView !== 'dashboard' ? (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">
+                    /
+                  </span>
+                  <span className="max-w-[260px] xl:max-w-[360px] truncate text-xs font-medium text-slate-600">
                     {breadcrumbLeaf[activeView]}
                   </span>
                 </>
-              )}
+              ) : null}
             </nav>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             {activeProjectRole === 'viewer' && !activeSettingsTab && activeProject && (
-              <span className="hidden md:inline text-xs font-medium text-slate-500 whitespace-nowrap">
+              <span className="hidden xl:inline text-xs font-medium text-slate-500 whitespace-nowrap">
                 Viewer · Read-only
               </span>
             )}
@@ -2402,10 +2586,10 @@ function WorkspaceShell({
                 <button
                   type="button"
                   onClick={() => setExportMenuOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>Export Suite</span>
+                  <span className="hidden sm:inline">Export Suite</span>
                   <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
                 </button>
 
@@ -2453,19 +2637,32 @@ function WorkspaceShell({
               </div>
             )}
 
-            {!activeSettingsTab &&
-              activeProject &&
-              activeView !== 'cases' &&
-              activeView !== 'dashboard' &&
-              activeProject.suites.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setActiveView('cases')}
-                  className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                >
-                  AI Test Cases
-                </button>
-              )}
+            {activeProject ? (
+              <button
+                type="button"
+                disabled={activeProjectRole === 'viewer'}
+                title={
+                  activeProjectRole === 'viewer'
+                    ? 'Viewers have read-only access'
+                    : 'Generate Test Cases'
+                }
+                onClick={() => handleOpenGeneratorForModule()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 text-xs sm:text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Generate Test Cases</span>
+                <span className="sm:hidden">Generate</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setProjectModalState({ open: true, editing: null })}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 text-xs sm:text-sm font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4 shrink-0" />
+                <span>New Project</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -2538,7 +2735,7 @@ function WorkspaceShell({
               onPromoteRequirements={(reqs, options) =>
                 handleAddRequirementsBatch(reqs, {
                   alsoGenerateTestCases: options?.alsoGenerateTestCases ?? false,
-                  sourceLabel: options?.sourceLabel ?? 'Explore System',
+                  sourceLabel: options?.sourceLabel ?? 'AI Explore',
                 })
               }
               onOpenProjectEnvironments={() =>
