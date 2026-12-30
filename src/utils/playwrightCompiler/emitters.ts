@@ -66,6 +66,31 @@ function uniqueMemberNames(locators: DiscoveredLocator[], mode: 'camel' | 'snake
   });
 }
 
+/** '{{PASSWORD}}' is a saved test login: read it from the environment, never write it into code. */
+function valueExpr(value: string, lang: 'ts' | 'python' | 'java' | 'csharp'): string {
+  const m = /^\{\{\s*([A-Z0-9_]+)\s*\}\}$/.exec(value);
+  if (m) {
+    const key = `TEST_${m[1]}`;
+    if (lang === 'ts') return `process.env.${key} ?? ''`;
+    if (lang === 'python') return `os.environ.get("${key}", "")`;
+    if (lang === 'java') return `System.getenv("${key}")`;
+    return `Environment.GetEnvironmentVariable("${key}") ?? ""`;
+  }
+  return lang === 'ts' ? `'${escSingle(value)}'` : `"${escDouble(value)}"`;
+}
+
+/** Direct API calls reuse the login token the application itself sends (cookies are shared already). */
+const LOGIN_FOR_TS = `    const tokens: Record<string, string> = {};
+    page.on('request', (r) => {
+      const token = r.headers()['authorization'];
+      if (token) tokens[new URL(r.url()).origin] = token;
+    });
+    const loginFor = (path: string): Record<string, string> => {
+      const token = tokens[new URL(path, page.url()).origin];
+      return token ? { authorization: token } : {};
+    };
+`;
+
 function emitStructuredStep(
   step: StructuredStep,
   ctx: CompileContext,
@@ -90,10 +115,10 @@ function emitStructuredStep(
     return `${indent}await ${locExpr.replace(/^_page/, 'Page')}.ClickAsync();`;
   }
   if (step.action === 'fill' && locExpr) {
-    if (lang === 'ts') return `${indent}await ${locExpr.replace(/^this\./, '')}.fill('${escSingle(val)}');`;
-    if (lang === 'python') return `${indent}${locExpr.replace(/^self\./, '')}.fill("${escDouble(val)}")`;
-    if (lang === 'java') return `${indent}${locExpr}.fill("${escDouble(val)}");`;
-    return `${indent}await ${locExpr.replace(/^_page/, 'Page')}.FillAsync("${escDouble(val)}");`;
+    if (lang === 'ts') return `${indent}await ${locExpr.replace(/^this\./, '')}.fill(${valueExpr(val, lang)});`;
+    if (lang === 'python') return `${indent}${locExpr.replace(/^self\./, '')}.fill(${valueExpr(val, lang)})`;
+    if (lang === 'java') return `${indent}${locExpr}.fill(${valueExpr(val, lang)});`;
+    return `${indent}await ${locExpr.replace(/^_page/, 'Page')}.FillAsync(${valueExpr(val, lang)});`;
   }
   if (step.action === 'assertVisible' && locExpr) {
     if (lang === 'ts') return `${indent}await expect(${locExpr.replace(/^this\./, '')}).toBeVisible();`;
@@ -101,11 +126,58 @@ function emitStructuredStep(
     if (lang === 'java') return `${indent}assertThat(${locExpr}).isVisible();`;
     return `${indent}await Expect(${locExpr.replace(/^_page/, 'Page')}).ToBeVisibleAsync();`;
   }
+  if (locExpr && (step.action === 'select' || step.action === 'check' || step.action === 'hover')) {
+    const target = lang === 'ts' ? locExpr.replace(/^this\./, '') : lang === 'python' ? locExpr.replace(/^self\./, '') : lang === 'csharp' ? locExpr.replace(/^_page/, 'Page') : locExpr;
+    const on = val !== 'false';
+    if (step.action === 'select') {
+      if (lang === 'ts') return `${indent}await ${target}.selectOption({ label: ${valueExpr(val, lang)} });`;
+      if (lang === 'python') return `${indent}${target}.select_option(label=${valueExpr(val, lang)})`;
+      if (lang === 'java') return `${indent}${target}.selectOption(new SelectOption().setLabel(${valueExpr(val, lang)}));`;
+      return `${indent}await ${target}.SelectOptionAsync(new SelectOptionValue { Label = ${valueExpr(val, lang)} });`;
+    }
+    if (step.action === 'check') {
+      if (lang === 'ts') return `${indent}await ${target}.setChecked(${on});`;
+      if (lang === 'python') return `${indent}${target}.set_checked(${on ? 'True' : 'False'})`;
+      if (lang === 'java') return `${indent}${target}.setChecked(${on});`;
+      return `${indent}await ${target}.SetCheckedAsync(${on});`;
+    }
+    if (lang === 'ts') return `${indent}await ${target}.hover();`;
+    if (lang === 'python') return `${indent}${target}.hover()`;
+    if (lang === 'java') return `${indent}${target}.hover();`;
+    return `${indent}await ${target}.HoverAsync();`;
+  }
+  if (step.action === 'press' && val) {
+    if (lang === 'ts') return `${indent}await page.keyboard.press('${escSingle(val)}');`;
+    if (lang === 'python') return `${indent}page.keyboard.press("${escDouble(val)}")`;
+    if (lang === 'java') return `${indent}page.keyboard().press("${escDouble(val)}");`;
+    return `${indent}await Page.Keyboard.PressAsync("${escDouble(val)}");`;
+  }
+  if (step.action === 'assertText' && val) {
+    if (lang === 'ts') return `${indent}await expect(page.getByText(${valueExpr(val, lang)}).filter({ visible: true }).first()).toBeVisible();`;
+    if (lang === 'python') return `${indent}expect(page.get_by_text(${valueExpr(val, lang)}).first).to_be_visible()`;
+    if (lang === 'java') return `${indent}assertThat(page.getByText(${valueExpr(val, lang)}).first()).isVisible();`;
+    return `${indent}await Expect(Page.GetByText(${valueExpr(val, lang)}).First).ToBeVisibleAsync();`;
+  }
+  if (step.action === 'assertUrl' && val) {
+    const re = val.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    if (lang === 'ts') return `${indent}await expect(page).toHaveURL(/${re}/);`;
+    if (lang === 'python') return `${indent}expect(page).to_have_url(re.compile(r"${escDouble(re)}"))`;
+    if (lang === 'java') return `${indent}assertThat(page).hasURL(java.util.regex.Pattern.compile("${escDouble(re)}"));`;
+    return `${indent}await Expect(Page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex(@"${re.replace(/"/g, '""')}"));`;
+  }
+  if (step.action === 'custom' && step.customCodeByLang?.[lang]) return `${indent}${step.customCodeByLang[lang]}`;
   if (step.action === 'apiRequest' && step.apiSpec) {
     const method = step.apiSpec.method.toLowerCase();
     const expected = step.apiSpec.expectedStatus ?? 200;
     if (lang === 'ts') {
-      return `${indent}const res = await request.${method}('${escSingle(step.apiSpec.path)}');\n${indent}expect(res.status()).toBe(${expected});`;
+      const loggedIn = step.apiSpec.loggedOut === false;
+      const client = loggedIn ? 'page.request' : 'request';
+      const opts = [
+        ...(loggedIn ? [`headers: loginFor('${escSingle(step.apiSpec.path)}')`] : []),
+        ...(step.apiSpec.body === undefined ? [] : [`data: ${JSON.stringify(step.apiSpec.body)}`]),
+      ];
+      const data = opts.length ? `, { ${opts.join(', ')} }` : '';
+      return `${indent}expect((await ${client}.${method}('${escSingle(step.apiSpec.path)}'${data})).status()).toBe(${expected});`;
     }
     if (lang === 'python') {
       return `${indent}res = request.${method}("${escDouble(step.apiSpec.path)}")\n${indent}assert res.status == ${expected}`;
@@ -301,12 +373,16 @@ ${buildCustomBlock('//', `pom-${mod.slug}`, '  ', ctx.customBlocks.get(`pom-${mo
               formatStepComment('//', '    ', idx, tc.steps.length, s, bdd),
             );
 
-      const typeBody = buildTypeDefaultBodyTs(tc, testType, mod, ctx);
-      const fixtures = testType === 'api' ? '{ request }' : '{ page }';
+      // Real steps speak for themselves; the default body is only for cases that have none
+      const hasRealSteps = (tc.structuredSteps ?? []).some((st) => emitStructuredStep(st, ctx, 'ts', '') !== null);
+      const typeBody = hasRealSteps ? '' : buildTypeDefaultBodyTs(tc, testType, mod, ctx);
+      const callsApi = (tc.structuredSteps ?? []).some((st) => st.action === 'apiRequest');
+      const usesLogin = (tc.structuredSteps ?? []).some((st) => st.apiSpec?.loggedOut === false);
+      const fixtures = testType === 'api' ? '{ request }' : callsApi ? '{ page, request }' : '{ page }';
 
       return `  ${anchor}
   test('${escSingle(`${tc.id}: ${tc.title}`)} ${grepTags}', async (${fixtures}) => {
-${stepLines.join('\n')}
+${usesLogin ? LOGIN_FOR_TS : ''}${stepLines.join('\n')}
 ${typeBody}
 ${buildCustomBlock('//', tc.id, '    ', ctx.customBlocks.get(tc.id))}
   });`;
@@ -503,7 +579,8 @@ ${buildCustomBlock('#', tc.id, '    ', ctx.customBlocks.get(tc.id))}`;
       language: 'python',
       linkedTestCaseIds: mod.testCases.map((x) => x.tc.id),
       updatedAt: ctx.now,
-      content: `import re
+      content: `import os
+import re
 import pytest
 from playwright.sync_api import APIRequestContext, Page, expect
 from pages.${mod.snake}_page import ${mod.pascal}Page

@@ -34,7 +34,7 @@ import { isBugActive, type QAProject } from '../types/qa';
 import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
 import type { AutomationSubTab } from './AutomationStudioView';
 
-export type DiscoveryNavTab = 'agent' | 'map' | 'locators' | 'flows' | 'questions';
+export type DiscoveryNavTab = 'chat' | 'api' | 'agent' | 'map' | 'locators' | 'flows' | 'questions';
 
 export type WorkspaceView =
   | 'dashboard'
@@ -75,7 +75,7 @@ export function Sidebar({
   userProfile = null,
   activeView,
   activeSettingsTab = null,
-  activeDiscoveryTab = 'agent',
+  activeDiscoveryTab = 'chat',
   activeAutomationTab,
   onSelectView,
   onSelectDiscoveryTab,
@@ -339,14 +339,14 @@ export function Sidebar({
                     type="button"
                     onClick={() => {
                       if (onSelectDiscoveryTab) {
-                        onSelectDiscoveryTab('agent');
+                        onSelectDiscoveryTab('chat');
                       } else {
                         onSelectView('discovery');
                       }
                       onCloseMobile();
                     }}
                     className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                      activeView === 'discovery' && activeDiscoveryTab === 'agent'
+                      activeView === 'discovery' && activeDiscoveryTab === 'chat'
                         ? 'bg-slate-100 text-slate-900 font-semibold'
                         : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                     }`}
@@ -354,12 +354,12 @@ export function Sidebar({
                     <span className="flex items-center gap-2 truncate">
                       <Bot
                         className={`h-3.5 w-3.5 shrink-0 ${
-                          activeView === 'discovery' && activeDiscoveryTab === 'agent'
+                          activeView === 'discovery' && activeDiscoveryTab === 'chat'
                             ? 'text-blue-700'
                             : 'text-slate-400'
                         }`}
                       />
-                      <span className="truncate">AI QA Browser</span>
+                      <span className="truncate">QA Chat Browser</span>
                     </span>
                     {openAgentFindingsCount > 0 && (
                       <span className="font-mono text-[11px] font-semibold text-red-700 shrink-0 tabular-nums">
@@ -380,7 +380,7 @@ export function Sidebar({
                     }}
                     className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                       activeView === 'discovery' &&
-                      activeDiscoveryTab !== 'agent' &&
+                      activeDiscoveryTab !== 'chat' &&
                       activeDiscoveryTab !== 'locators'
                         ? 'bg-slate-100 text-slate-900 font-semibold'
                         : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
@@ -390,7 +390,7 @@ export function Sidebar({
                       <MapIcon
                         className={`h-3.5 w-3.5 shrink-0 ${
                           activeView === 'discovery' &&
-                          activeDiscoveryTab !== 'agent' &&
+                          activeDiscoveryTab !== 'chat' &&
                           activeDiscoveryTab !== 'locators'
                             ? 'text-blue-700'
                             : 'text-slate-400'
@@ -407,7 +407,7 @@ export function Sidebar({
                       <span
                         className={
                           activeView === 'discovery' &&
-                          activeDiscoveryTab !== 'agent' &&
+                          activeDiscoveryTab !== 'chat' &&
                           activeDiscoveryTab !== 'locators'
                             ? 'text-slate-900 font-semibold'
                             : 'text-slate-500'

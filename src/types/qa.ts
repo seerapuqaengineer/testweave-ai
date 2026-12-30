@@ -266,6 +266,8 @@ export interface StructuredStepApiSpec {
     value?: unknown;
   }>;
   mockResponse?: { status: number; body?: unknown; delayMs?: number };
+  /** Send it without the browser's login, to prove the API is protected. */
+  loggedOut?: boolean;
 }
 
 export interface StructuredStepVisualSpec {
@@ -1103,6 +1105,24 @@ export interface AgentTraceStep {
   timestamp: string;
 }
 
+/** One API call the application made while it was used in the QA Chat browser. Samples have secrets removed. */
+export interface DiscoveredApiEndpoint {
+  id: string;
+  method: string;
+  origin: string;
+  pathPattern: string;
+  sampleUrl: string;
+  queryKeys: string[];
+  statuses: number[];
+  count: number;
+  avgMs: number;
+  requestSample?: string;
+  responseSample?: string;
+  authenticated: boolean;
+  thirdParty: boolean;
+  triggeredBy: string;
+}
+
 export interface ProjectAppDiscoveryState {
   scope: DiscoveryScopeConfig;
   pages: DiscoveredAppPage[];
@@ -1111,6 +1131,7 @@ export interface ProjectAppDiscoveryState {
   rememberedRules: RememberedDiscoveryRule[];
   repoIntelligence?: ProjectRepoIntelligence;
   agentFindings?: AgentBugFinding[];
+  apiEndpoints?: DiscoveredApiEndpoint[];
   lastAgentTrace?: AgentTraceStep[];
   lastAgentPlaywrightSpec?: string;
   lastCrawledAt?: string;

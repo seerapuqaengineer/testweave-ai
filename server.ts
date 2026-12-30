@@ -1,4 +1,5 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+dotenv.config({ path: ['.env.local', '.env'] });
 import { spawn } from 'child_process';
 import crypto from 'crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -9,6 +10,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { registerAgenticQaRoutes } from './server/agenticQaEngine.ts';
+import { registerQaBrowserRoutes } from './server/qaBrowserSession.ts';
 import { registerLocalWorkspaceRoutes } from './server/localWorkspaceStore.ts';
 import { buildGitHubActionsWorkflow, buildZipArchive } from './server/playwrightBridge.ts';
 import {
@@ -645,6 +647,7 @@ async function createApp() {
 
   registerLocalWorkspaceRoutes(app);
   registerAgenticQaRoutes(app, getGeminiClient);
+  registerQaBrowserRoutes(app, getGeminiClient);
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok' });

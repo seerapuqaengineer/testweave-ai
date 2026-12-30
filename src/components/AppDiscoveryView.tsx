@@ -62,6 +62,7 @@ import {
 import { formatKnowledgeBaseContext } from '../utils/knowledgeBasePrompt';
 import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
 import { AgenticBrowserPanel } from './AgenticBrowserPanel';
+import { ApiCallsTable, QaChatBrowserPanel, type SaveQaCase } from './QaChatBrowserPanel';
 
 interface AppDiscoveryViewProps {
   project: QAProject;
@@ -83,10 +84,11 @@ interface AppDiscoveryViewProps {
   onOpenAutomationStudio?: () => void;
   onOpenFlowInExplore: (flow: DiscoveredAppFlow, baseUrl: string) => void;
   onLogBug?: (bug: BugReport) => void;
+  onSaveQaCase: SaveQaCase;
   onJumpToBugs?: () => void;
 }
 
-export type DiscoveryTab = 'agent' | 'map' | 'locators' | 'flows' | 'questions';
+export type DiscoveryTab = 'chat' | 'api' | 'agent' | 'map' | 'locators' | 'flows' | 'questions';
 
 const VERIFICATION_STATUSES: LocatorVerificationStatus[] = ['Discovered', 'Verified', 'Locked'];
 const BRANCH_STATUSES: DiscoveryBranchStatus[] = ['Discovered', 'Needs Input', 'Skipped', 'Excluded'];
@@ -166,6 +168,7 @@ function getBranchTone(status: DiscoveredAppPage['branchStatus']): string {
 export function AppDiscoveryView({
   project,
   activeTab: controlledTab,
+  onSaveQaCase,
   onChangeTab,
   initialOpenSetup = false,
   onConsumeInitialSetup,
@@ -222,7 +225,7 @@ export function AppDiscoveryView({
   }, [initialOpenSetup, onConsumeInitialSetup]);
 
   // Active tab state (defaults to AI QA Browser)
-  const [internalTab, setInternalTab] = useState<DiscoveryTab>(controlledTab ?? 'agent');
+  const [internalTab, setInternalTab] = useState<DiscoveryTab>(controlledTab ?? 'chat');
   const activeTab = controlledTab ?? internalTab;
   const setActiveTab = (next: DiscoveryTab) => {
     setInternalTab(next);
@@ -1070,12 +1073,20 @@ export function AppDiscoveryView({
                     ? 'AI Explore · Agent Questions'
                     : activeTab === 'map'
                       ? 'AI Explore · App Map & Routes'
-                      : 'AI Explore'}
+                      : activeTab === 'api'
+                        ? 'AI Explore · API Calls'
+                        : activeTab === 'agent'
+                          ? 'AI Explore · Quick Page Scan'
+                          : 'AI Explore · QA Chat Browser'}
             </h1>
             <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
               {activeTab === 'locators'
                 ? 'Verify and lock Playwright locators (Discovered → Verified → Locked) discovered by the AI QA Browser before scaffolding Page Objects.'
-                : 'Autonomous browser QA that explores your app to discover routes, resilient locators, user flows, requirements, and bugs.'}
+                : activeTab === 'chat'
+                  ? 'Tell the browser what to test. It does it, asks when it is unsure, and records the pages, locators and API calls on the way.'
+                  : activeTab === 'api'
+                    ? 'API calls your application made while you tested it in the QA Chat Browser.'
+                    : 'Reads page HTML without clicking anything: a quick check for broken links, accessibility and security headers.'}
             </p>
           </div>
 
@@ -1106,14 +1117,14 @@ export function AppDiscoveryView({
                 <span>Scaffold POM</span>
               </button>
             )}
-            {activeTab !== 'agent' && (
+            {activeTab !== 'chat' && (
               <button
                 type="button"
-                onClick={() => setActiveTab('agent')}
+                onClick={() => setActiveTab('chat')}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
                 <Bot className="h-3.5 w-3.5" />
-                <span>Open AI QA Browser</span>
+                <span>Open QA Chat Browser</span>
               </button>
             )}
           </div>
@@ -1171,20 +1182,15 @@ export function AppDiscoveryView({
         <div className="mt-3 -mb-4 flex items-center gap-6 border-t border-slate-100 pt-2.5 text-xs overflow-x-auto">
           <button
             type="button"
-            onClick={() => setActiveTab('agent')}
+            onClick={() => setActiveTab('chat')}
             className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'agent'
+              activeTab === 'chat'
                 ? 'border-blue-700 font-semibold text-blue-700'
                 : 'border-transparent font-medium text-slate-600 hover:text-slate-900'
             }`}
           >
             <Bot className="h-3.5 w-3.5" />
-            <span>AI QA Browser</span>
-            {(discoveryState.agentFindings?.filter((f) => f.status === 'open').length ?? 0) > 0 && (
-              <span className="font-mono text-[10px] font-semibold text-red-700 tabular-nums">
-                ({discoveryState.agentFindings?.filter((f) => f.status === 'open').length} open)
-              </span>
-            )}
+            <span>QA Chat Browser</span>
           </button>
 
           <button
@@ -1213,6 +1219,19 @@ export function AppDiscoveryView({
             <span>
               Locators ({approvedLocatorsCount}/{totalLocators})
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('api')}
+            className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'api'
+                ? 'border-blue-700 font-semibold text-blue-700'
+                : 'border-transparent font-medium text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Database className="h-3.5 w-3.5" />
+            <span>API Calls ({(discoveryState.apiEndpoints ?? []).filter((a) => !a.thirdParty).length})</span>
           </button>
 
           <button
@@ -1250,6 +1269,24 @@ export function AppDiscoveryView({
                 ` (${discoveryState.questions.length})`
               )}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('agent')}
+            className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'agent'
+                ? 'border-blue-700 font-semibold text-blue-700'
+                : 'border-transparent font-medium text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Search className="h-3.5 w-3.5" />
+            <span>Quick Page Scan</span>
+            {(discoveryState.agentFindings?.filter((f) => f.status === 'open').length ?? 0) > 0 && (
+              <span className="font-mono text-[10px] font-semibold text-red-700 tabular-nums">
+                ({discoveryState.agentFindings?.filter((f) => f.status === 'open').length} open)
+              </span>
+            )}
           </button>
         </div>
       </div>
@@ -1309,7 +1346,24 @@ export function AppDiscoveryView({
       )}
 
       {/* Main Content */}
-      {activeTab === 'agent' ? (
+      {activeTab === 'chat' ? (
+        <QaChatBrowserPanel
+          project={project}
+          activeEnv={activeEnv}
+          onUpdateAppDiscovery={onUpdateAppDiscovery}
+          onSaveQaCase={onSaveQaCase}
+          onLogBug={onLogBug}
+          onJumpToCases={onJumpToCases}
+          onOpenAutomationStudio={onOpenAutomationStudio}
+        />
+      ) : activeTab === 'api' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto bg-white px-6 py-5">
+          <ApiCallsTable
+            apis={discoveryState.apiEndpoints ?? []}
+            onSave={(drafts, apis) => onSaveQaCase(drafts, [], apis, apis[0]?.origin ?? activeEnv?.baseUrl ?? '')}
+          />
+        </div>
+      ) : activeTab === 'agent' ? (
         <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50/70 px-6 py-5">
           <AgenticBrowserPanel
             project={project}
@@ -1333,13 +1387,12 @@ export function AppDiscoveryView({
             No AI Explore findings yet
           </h2>
           <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
-            Launch the <strong>AI QA Browser</strong> to autonomously inspect your live application—mapping
-            routes, resilient Playwright locators, user flows, requirements, and bugs in one run.
+            Open the <strong>QA Chat Browser</strong> and tell it what to test. Pages and locators appear here as it works.
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={() => setActiveTab('agent')}
+              onClick={() => setActiveTab('chat')}
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap"
             >
               <Bot className="h-3.5 w-3.5" />
@@ -1395,7 +1448,7 @@ export function AppDiscoveryView({
 
             <button
               type="button"
-              onClick={() => setActiveTab('agent')}
+              onClick={() => setActiveTab('chat')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0"
             >
               <RefreshCw className="h-3.5 w-3.5" />

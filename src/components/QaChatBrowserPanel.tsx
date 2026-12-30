@@ -1,0 +1,396 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { AlertCircle, Check, CheckCircle2, ExternalLink, Globe, KeyRound, Loader2, Play, Save, Send, Square, X, XCircle } from 'lucide-react';
+import {
+  closeQaBrowser, resetQaBrowser, fetchQaBrowserOptions, openQaBrowser, restoreQaBrowser, sendToQaBrowser, stopQaBrowser, useQaBrowser,
+  type QaBrowserPage, type QaBrowserStep, type QaFinishedTask,
+} from '../services/qaBrowserStore';
+import type { BugReport, DiscoveredApiEndpoint, ProjectAppDiscoveryState, ProjectEnvironmentConfig, QAProject } from '../types/qa';
+import { apiCaseDraft, apiCaseProblem, bugReportFrom, mergeQaDiscovery, moduleOf, type QaCaseDraft } from '../utils/qaBrowserCase';
+
+export type SaveQaCase = (drafts: QaCaseDraft[], pages: QaBrowserPage[], apis: DiscoveredApiEndpoint[], startUrl: string) => string[];
+
+interface Props {
+  project: QAProject;
+  activeEnv: ProjectEnvironmentConfig | null;
+  onUpdateAppDiscovery: (next: ProjectAppDiscoveryState) => void;
+  onSaveQaCase: SaveQaCase;
+  onLogBug?: (bug: BugReport) => void;
+  onJumpToCases: () => void;
+  onOpenAutomationStudio?: () => void;
+}
+
+const PRIMARY = 'inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50';
+const SECONDARY = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50';
+const INPUT = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400';
+const EXAMPLES = ['Explore the main pages and tell me what this application does', 'Test the login page: valid, wrong password and empty fields', 'Check that the APIs behind this page work'];
+
+const StatusIcon = ({ status }: { status: string }) => (status === 'pass' || status === 'passed'
+  ? <CheckCircle2 aria-label="Passed" className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+  : status === 'fail' || status === 'failed'
+    ? <XCircle aria-label="Failed" className="h-3.5 w-3.5 shrink-0 text-red-600" />
+    : <span aria-hidden className="mx-1 mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-300" />);
+
+export function QaChatBrowserPanel({ project, activeEnv, onUpdateAppDiscovery, onSaveQaCase, onLogBug, onJumpToCases, onOpenAutomationStudio }: Props) {
+  const qa = useQaBrowser();
+  const mine = qa.projectId === project.id;
+
+  useEffect(() => { void restoreQaBrowser(); }, []);
+
+  // New pages and API calls go into the project when each message is finished
+  const savedRevision = useRef(-1);
+  useEffect(() => {
+    if (!mine || qa.busy || !qa.revision || savedRevision.current === qa.revision) return;
+    savedRevision.current = qa.revision;
+    onUpdateAppDiscovery(mergeQaDiscovery(project.appDiscovery, qa.pages, qa.apis));
+  }, [mine, qa.busy, qa.revision, qa.pages, qa.apis, project.appDiscovery, onUpdateAppDiscovery]);
+
+  if (qa.sessionId && !mine) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-white p-8 text-center text-xs text-slate-600">
+        <p>A QA browser is open for another project.</p>
+        <button type="button" className={PRIMARY} onClick={() => void closeQaBrowser()}>Close it and start here</button>
+      </div>
+    );
+  }
+  if (!qa.sessionId && !(mine && qa.chat.length)) return <OpenForm project={project} activeEnv={activeEnv} />;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <Chat />
+      <Results project={project} activeEnv={activeEnv} onSaveQaCase={onSaveQaCase} onLogBug={onLogBug} onJumpToCases={onJumpToCases} onOpenAutomationStudio={onOpenAutomationStudio} />
+    </div>
+  );
+}
+
+function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: ProjectEnvironmentConfig | null }) {
+  const qa = useQaBrowser();
+  const [url, setUrl] = useState(activeEnv?.baseUrl ?? '');
+  const [where, setWhere] = useState<'window' | 'hidden' | 'cloud'>('window');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [safeMode, setSafeMode] = useState(true);
+  const [cloudReady, setCloudReady] = useState(false);
+  const [serverError, setServerError] = useState('');
+
+  useEffect(() => { setUrl(activeEnv?.baseUrl ?? ''); }, [activeEnv?.baseUrl]);
+  useEffect(() => {
+    fetchQaBrowserOptions().then((o) => setCloudReady(o.cloudReady)).catch((e: Error) => setServerError(e.message));
+  }, []);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const secrets: Record<string, string> = {};
+    if (username) secrets.USERNAME = username;
+    if (password) secrets.PASSWORD = password;
+    void openQaBrowser({ projectId: project.id, url: url.trim(), mode: where === 'cloud' ? 'cloud' : 'local', visible: where === 'window', safeMode, secrets });
+  };
+  const error = qa.error || serverError;
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto bg-white px-6 py-8">
+      <form onSubmit={submit} className="mx-auto max-w-lg space-y-5">
+        <div>
+          <h2 className="font-display text-base font-semibold text-slate-900">Open a browser and test by chatting</h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">Say what to test, the way you would tell a colleague. The browser does it and shows you what passed and failed.</p>
+        </div>
+
+        <label className="block space-y-1.5 text-xs font-medium text-slate-700">
+          <span>Application address</span>
+          <input className={INPUT} type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://staging.yourapp.com" />
+        </label>
+
+        <fieldset className="space-y-1.5 text-xs">
+          <legend className="font-medium text-slate-700">Where to open it</legend>
+          {([
+            ['window', 'A browser window on this computer', 'You can watch it, and step in yourself, for example to pass a CAPTCHA.'],
+            ['hidden', 'In the background on this computer', 'You see it here only.'],
+            ['cloud', 'A cloud browser', cloudReady ? 'Uses the service in PLAYWRIGHT_CDP_URL.' : 'Not set up: add PLAYWRIGHT_CDP_URL to .env.local.'],
+          ] as const).map(([value, title, help]) => (
+            <label key={value} className={`flex items-start gap-2.5 py-1 ${value === 'cloud' && !cloudReady ? 'opacity-60' : ''}`}>
+              <input type="radio" name="where" className="mt-0.5" checked={where === value} disabled={value === 'cloud' && !cloudReady} onChange={() => setWhere(value)} />
+              <span><span className="font-medium text-slate-900">{title}</span><span className="block text-slate-500">{help}</span></span>
+            </label>
+          ))}
+        </fieldset>
+
+        <fieldset className="space-y-2 text-xs">
+          <legend className="flex items-center gap-1.5 font-medium text-slate-700"><KeyRound className="h-3.5 w-3.5" /> Test login (optional)</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input className={INPUT} aria-label="Test username or email" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username or email" />
+            <input className={INPUT} aria-label="Test password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" />
+          </div>
+          <p className="text-slate-500">Kept in memory until the browser closes. The password is not sent to the AI or saved in the project.</p>
+        </fieldset>
+
+        <label className="flex items-start gap-2.5 text-xs">
+          <input type="checkbox" className="mt-0.5" checked={safeMode} onChange={(e) => setSafeMode(e.target.checked)} />
+          <span><span className="font-medium text-slate-900">Ask me before risky actions</span><span className="block text-slate-500">Such as delete, pay, publish, or calling an API that changes data.</span></span>
+        </label>
+
+        {error && <ErrorNote text={error} />}
+        <button type="submit" className={PRIMARY} disabled={qa.opening}>
+          {qa.opening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+          {qa.opening ? 'Opening the browser…' : 'Open browser'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+const ErrorNote = ({ text }: { text: string }) => (
+  <p role="alert" className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{text}</p>
+);
+
+function Chat() {
+  const qa = useQaBrowser();
+  const [text, setText] = useState('');
+  const end = useRef<HTMLDivElement>(null);
+  const last = qa.chat[qa.chat.length - 1];
+  const lastStep = qa.steps[qa.steps.length - 1];
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [qa.chat.length, qa.busy]);
+
+  const send = (value: string) => {
+    if (!value.trim() || qa.busy) return;
+    setText('');
+    void sendToQaBrowser(value.trim());
+  };
+
+  return (
+    <section aria-label="Chat" className="flex min-h-[360px] flex-col border-slate-200 bg-white lg:w-[380px] lg:shrink-0 lg:border-r">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite">
+        {qa.chat.map((m, i) => (
+          <div key={i} className={m.from === 'user' ? 'flex justify-end' : ''}>
+            <div className={`max-w-[92%] whitespace-pre-wrap rounded-lg px-3 py-2 text-xs leading-relaxed ${
+              m.from === 'user' ? 'bg-blue-700 text-white' : m.kind === 'error' ? 'bg-red-50 text-red-700' : m.kind === 'question' ? 'bg-amber-50 text-slate-900' : 'bg-slate-100 text-slate-900'}`}>
+              {m.kind === 'result' && m.result !== 'info' && (
+                <span className="mb-1 flex items-center gap-1.5 font-semibold"><StatusIcon status={m.result ?? ''} />{m.result === 'passed' ? 'Passed' : m.result === 'failed' ? 'Failed' : 'Could not finish'}</span>
+              )}
+              {m.text}
+            </div>
+          </div>
+        ))}
+        {qa.waiting && last?.options && (
+          <div className="flex flex-wrap gap-2">{last.options.map((o) => <button key={o} type="button" className={SECONDARY} onClick={() => send(o)}>{o}</button>)}</div>
+        )}
+        {qa.chat.length === 1 && !qa.busy && qa.sessionId && (
+          <div className="flex flex-col items-start gap-2">{EXAMPLES.map((e) => <button key={e} type="button" className={`${SECONDARY} text-left`} onClick={() => send(e)}>{e}</button>)}</div>
+        )}
+        {qa.busy && <p className="flex items-center gap-2 text-xs text-slate-500"><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />{qa.note ?? lastStep?.text ?? 'Working…'}</p>}
+        {qa.error && <ErrorNote text={qa.error} />}
+        <div ref={end} />
+      </div>
+      {qa.sessionId ? (
+        <form className="flex items-end gap-2 border-t border-slate-200 p-3" onSubmit={(e) => { e.preventDefault(); send(text); }}>
+          <textarea
+            aria-label={qa.waiting ? 'Your answer' : 'What to test'}
+            rows={2}
+            className={`${INPUT} resize-none`}
+            placeholder={qa.waiting ? 'Type your answer' : 'What should I test?'}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(text); } }}
+          />
+          {qa.busy
+            ? <button type="button" className={SECONDARY} onClick={() => void stopQaBrowser()}><Square className="h-3.5 w-3.5" />Stop</button>
+            : <button type="submit" aria-label="Send" className={PRIMARY} disabled={!text.trim()}><Send className="h-3.5 w-3.5" /></button>}
+        </form>
+      ) : <p className="border-t border-slate-200 p-3 text-xs text-slate-500">The browser is closed. You can still save what was tested.</p>}
+    </section>
+  );
+}
+
+type Tab = 'steps' | 'locators' | 'apis' | 'bugs';
+
+function Results({ project, activeEnv, onSaveQaCase, onLogBug, onJumpToCases, onOpenAutomationStudio }: Omit<Props, 'onUpdateAppDiscovery'>) {
+  const qa = useQaBrowser();
+  const [tab, setTab] = useState<Tab>('steps');
+  const [saving, setSaving] = useState<QaFinishedTask | null>(null);
+  const [notice, setNotice] = useState('');
+  const [logged, setLogged] = useState<string[]>([]);
+  const locatorCount = qa.pages.reduce((n, p) => n + p.locators.length, 0);
+  const latest = qa.finished[qa.finished.length - 1];
+  const own = qa.apis.filter((a) => !a.thirdParty);
+  const tabs: Array<[Tab, string]> = [['steps', `Steps (${qa.steps.length})`], ['locators', `Pages & locators (${locatorCount})`], ['apis', `API calls (${own.length})`], ['bugs', `Bugs (${qa.bugs.length})`]];
+
+  const save: SaveQaCase = (drafts, pages, apis, startUrl) => {
+    const ids = onSaveQaCase(drafts, pages, apis, startUrl);
+    if (ids.length) setNotice(`Saved ${ids.join(', ')}. The Playwright code is in Automation Studio.`);
+    return ids;
+  };
+
+  return (
+    <section aria-label="Browser and results" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-slate-50">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-4 py-2 text-xs">
+        <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <span className="min-w-0 flex-1 truncate font-mono text-slate-700" title={qa.view?.url}>{qa.view?.url ?? qa.startUrl}</span>
+        {latest && !qa.busy && <button type="button" className={SECONDARY} onClick={() => setSaving(latest)}><Save className="h-3.5 w-3.5" />Save as test case</button>}
+        <button type="button" className={SECONDARY} onClick={() => (qa.sessionId ? void closeQaBrowser() : resetQaBrowser())}><X className="h-3.5 w-3.5" />{qa.sessionId ? 'Close browser' : 'Start again'}</button>
+      </div>
+
+      {notice && (
+        <div role="status" className="flex flex-wrap items-center gap-3 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-900">
+          <Check className="h-3.5 w-3.5" /><span className="flex-1">{notice}</span>
+          <button type="button" className="font-semibold hover:underline" onClick={onJumpToCases}>Open test cases</button>
+          {onOpenAutomationStudio && <button type="button" className="font-semibold hover:underline" onClick={onOpenAutomationStudio}>Open Automation Studio</button>}
+          <button type="button" aria-label="Dismiss" onClick={() => setNotice('')}><X className="h-3.5 w-3.5" /></button>
+        </div>
+      )}
+
+      {saving && <SaveForm key={saving.task} task={saving} onCancel={() => setSaving(null)} onSave={(draft) => { save([draft], qa.pages, qa.apis, qa.startUrl); setSaving(null); }} />}
+
+      {qa.view && (
+        <div className="shrink-0 p-4 pb-0">
+          <img src={qa.view.image} alt={`The browser, showing ${qa.view.title || qa.view.url}`} className="mx-auto max-h-[46vh] w-auto max-w-full rounded-md border border-slate-200 bg-white" />
+        </div>
+      )}
+
+      <div role="tablist" className="mt-3 flex shrink-0 gap-5 overflow-x-auto border-b border-slate-200 px-4 text-xs">
+        {tabs.map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
+            className={`whitespace-nowrap border-b-2 pb-2 ${tab === key ? 'border-blue-700 font-semibold text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>{label}</button>
+        ))}
+      </div>
+
+      <div className="flex-1 bg-white px-4 py-3 text-xs">
+        {tab === 'steps' && <StepList steps={qa.steps} />}
+        {tab === 'locators' && (qa.pages.length ? qa.pages.map((p) => (
+          <div key={p.route} className="mb-4">
+            <h3 className="font-semibold text-slate-900">{p.title || p.route} <span className="font-mono font-normal text-slate-500">{p.route}</span></h3>
+            <ul className="mt-1 divide-y divide-slate-100">
+              {p.locators.map((l) => (
+                <li key={l.id} className="flex flex-wrap items-baseline gap-x-3 py-1.5"><span className="w-20 shrink-0 text-slate-500">{l.elementType}</span><span className="w-40 shrink-0 truncate text-slate-900" title={l.label}>{l.label}</span><code className="min-w-0 break-all text-slate-700">{l.selector}</code></li>
+              ))}
+            </ul>
+          </div>
+        )) : <Empty text="No pages yet." />)}
+        {tab === 'apis' && <ApiCallsTable apis={qa.apis} onSave={(drafts) => save(drafts, qa.pages, qa.apis, qa.startUrl)} />}
+        {tab === 'bugs' && (qa.bugs.length ? (
+          <ul className="space-y-4">
+            {qa.bugs.map((b) => (
+              <li key={b.id} className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="flex-1 font-semibold text-slate-900">{b.title} <span className="font-normal text-slate-500">({b.severity})</span></h3>
+                  {onLogBug && <button type="button" className={SECONDARY} disabled={logged.includes(b.id)} onClick={() => { onLogBug(bugReportFrom(project, b, stepsBeforeBug(qa.steps, qa.bugs.indexOf(b)), activeEnv?.name ?? 'QA')); setLogged([...logged, b.id]); }}>{logged.includes(b.id) ? 'Added to bug reports' : 'Add to bug reports'}</button>}
+                </div>
+                <p className="text-slate-700">Expected: {b.expected}</p>
+                <p className="text-slate-700">Actual: {b.actual}</p>
+                <p className="flex items-center gap-1 font-mono text-slate-500"><ExternalLink className="h-3 w-3" />{b.url}</p>
+              </li>
+            ))}
+          </ul>
+        ) : <Empty text="No bugs found so far." />)}
+      </div>
+    </section>
+  );
+}
+
+/** Steps up to the failed check the bug came from, or everything when there is none. */
+function stepsBeforeBug(steps: QaBrowserStep[], index: number) {
+  const failures = steps.filter((s) => s.status === 'fail');
+  const at = failures[index]?.n ?? steps.length;
+  return steps.filter((s) => s.n <= at);
+}
+
+const Empty = ({ text }: { text: string }) => <p className="py-6 text-center text-slate-500">{text}</p>;
+
+function StepList({ steps }: { steps: QaBrowserStep[] }) {
+  const end = useRef<HTMLLIElement>(null);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [steps.length]);
+  return (
+    <ol className="space-y-1.5">
+      {steps.map((s) => (
+        <li key={s.n} className="flex items-start gap-2">
+          <StatusIcon status={s.status} />
+          <span className="min-w-0 flex-1"><span className={s.status === 'fail' ? 'text-red-700' : 'text-slate-900'}>{s.text}</span>{s.status === 'fail' && s.detail && <span className="block text-red-700">{s.detail}</span>}</span>
+          <span className="shrink-0 font-mono tabular-nums text-slate-400">{(s.ms / 1000).toFixed(1)} s</span>
+        </li>
+      ))}
+      <li ref={end} />
+    </ol>
+  );
+}
+
+function SaveForm({ task, onSave, onCancel }: { task: QaFinishedTask; onSave: (draft: QaCaseDraft) => void; onCancel: () => void }) {
+  const qa = useQaBrowser();
+  // A test starts from a fresh browser, so what was done earlier (such as logging in) comes along as set-up
+  const steps = useMemo(() => qa.steps.filter((s) => s.task <= task.task), [qa.steps, task.task]);
+  const [picked, setPicked] = useState(() => new Set(steps.filter((s) => s.task === task.task || s.status === 'info').map((s) => s.n)));
+  const [title, setTitle] = useState(task.title);
+  const [moduleName, setModuleName] = useState(() => moduleOf(steps.filter((s) => s.task === task.task).pop()?.route ?? '/'));
+  const chosen = steps.filter((s) => picked.has(s.n));
+  const failing = chosen.some((s) => s.status === 'fail');
+
+  return (
+    <form className="space-y-3 border-b border-slate-200 bg-white px-4 py-4 text-xs" onSubmit={(e) => { e.preventDefault(); onSave({ title: title.trim(), moduleName: moduleName.trim() || 'General', kind: 'functional', steps: chosen }); }}>
+      <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+        <label className="space-y-1 font-medium text-slate-700"><span>Test case title</span><input className={INPUT} required value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+        <label className="space-y-1 font-medium text-slate-700"><span>Module</span><input className={INPUT} value={moduleName} onChange={(e) => setModuleName(e.target.value)} /></label>
+      </div>
+      <fieldset>
+        <legend className="font-medium text-slate-700">Steps to keep</legend>
+        <p className="text-slate-500">The test starts in a new browser, so keep earlier steps it depends on, such as logging in.</p>
+        <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+          {steps.map((s) => (
+            <label key={s.n} className="flex items-start gap-2">
+              <input type="checkbox" className="mt-0.5" checked={picked.has(s.n)} onChange={() => setPicked((old) => { const next = new Set(old); if (!next.delete(s.n)) next.add(s.n); return next; })} />
+              <span className={s.task === task.task ? 'text-slate-900' : 'text-slate-500'}>{s.text}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {failing && <p className="text-amber-800">A check in this test failed. The automated test will keep failing until the bug is fixed.</p>}
+      <div className="flex gap-2">
+        <button type="submit" className={PRIMARY} disabled={!chosen.length || !title.trim()}>Save test case</button>
+        <button type="button" className={SECONDARY} onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+export function ApiCallsTable({ apis, onSave }: { apis: DiscoveredApiEndpoint[]; onSave: (drafts: QaCaseDraft[], apis: DiscoveredApiEndpoint[]) => string[] }) {
+  const [others, setOthers] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [saved, setSaved] = useState('');
+  const shown = apis.filter((a) => others || !a.thirdParty);
+  const hidden = apis.filter((a) => a.thirdParty).length;
+  if (!apis.length) return <Empty text="No API calls yet. They appear while the QA Chat Browser uses your application." />;
+  return (
+    <div className="space-y-3 text-xs">
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className={SECONDARY} disabled={!picked.length} onClick={() => {
+          const chosen = apis.filter((a) => picked.includes(a.id));
+          const ids = onSave(chosen.map(apiCaseDraft), chosen);
+          setPicked([]);
+          if (ids.length) setSaved(`Saved ${ids.join(', ')}`);
+        }}><Save className="h-3.5 w-3.5" />Save {picked.length || ''} as API test{picked.length === 1 ? '' : 's'}</button>
+        {saved && <span role="status" className="text-emerald-800">{saved}</span>}
+        {hidden > 0 && <label className="ml-auto flex items-center gap-1.5 text-slate-600"><input type="checkbox" checked={others} onChange={(e) => setOthers(e.target.checked)} />Show {hidden} from other companies</label>}
+      </div>
+      <ul className="divide-y divide-slate-100">
+        {shown.map((a) => {
+          const problem = apiCaseProblem(a);
+          const bad = a.statuses.some((s) => s >= 400);
+          return (
+            <li key={a.id} className="flex items-start gap-2 py-2">
+              <input type="checkbox" className="mt-0.5" aria-label={`Select ${a.method} ${a.pathPattern}`} title={problem} disabled={Boolean(problem)} checked={picked.includes(a.id)} onChange={() => setPicked((p) => (p.includes(a.id) ? p.filter((x) => x !== a.id) : [...p, a.id]))} />
+              <details className="min-w-0 flex-1">
+                <summary className="cursor-pointer">
+                  <span className="font-mono font-semibold text-slate-900">{a.method}</span>{' '}
+                  <span className="break-all font-mono text-slate-700">{a.thirdParty ? a.origin : ''}{a.pathPattern}</span>{' '}
+                  <span className={`font-mono ${bad ? 'text-red-700' : 'text-emerald-700'}`}>{a.statuses.join(', ')}</span>{' '}
+                  <span className="text-slate-500">{a.avgMs} ms, {a.count}×{a.authenticated ? ', with login' : ''}</span>
+                </summary>
+                <div className="mt-2 space-y-2 text-slate-700">
+                  <p>Triggered by: {a.triggeredBy}</p>
+                  {problem && <p className="text-slate-500">{problem}.</p>}
+                  {a.requestSample && <div><p className="font-medium">Sent</p><pre className="max-h-48 overflow-auto rounded bg-slate-50 p-2">{a.requestSample}</pre></div>}
+                  {a.responseSample && <div><p className="font-medium">Received</p><pre className="max-h-64 overflow-auto rounded bg-slate-50 p-2">{a.responseSample}</pre></div>}
+                </div>
+              </details>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

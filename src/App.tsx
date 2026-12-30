@@ -74,6 +74,7 @@ import {
   type AutomationRunRecord,
   type BugReport,
   type BugStatus,
+  type DiscoveredApiEndpoint,
   type DiscoveredAppFlow,
   type FeatureSuite,
   type GeneratedTestDataset,
@@ -94,6 +95,9 @@ import {
   type TestRun,
 } from './types/qa';
 import { upsertRememberedRuleIntoTestData } from './utils/appDiscovery';
+import { compilePlaywrightProject } from './utils/playwrightCompiler';
+import { addCaseToProject, type QaCaseDraft } from './utils/qaBrowserCase';
+import type { QaBrowserPage } from './services/qaBrowserStore';
 import {
   applyProjectEnvironmentSeed,
   buildSyncedSuiteFrameworkFiles,
@@ -457,7 +461,7 @@ function WorkspaceShell({
     returnToDiscover?: boolean;
   }>({ open: false, editing: null });
   const [discoveryOpenSetup, setDiscoveryOpenSetup] = useState(false);
-  const [activeDiscoveryTab, setActiveDiscoveryTab] = useState<DiscoveryNavTab>('agent');
+  const [activeDiscoveryTab, setActiveDiscoveryTab] = useState<DiscoveryNavTab>('chat');
 
   useEffect(() => {
     if (!projectMenuOpen) return;
@@ -475,6 +479,8 @@ function WorkspaceShell({
     const tabParam = searchParams.get('tab');
     if (activeView !== 'discovery') return;
     if (
+      tabParam === 'chat' ||
+      tabParam === 'api' ||
       tabParam === 'agent' ||
       tabParam === 'map' ||
       tabParam === 'locators' ||
@@ -483,7 +489,7 @@ function WorkspaceShell({
     ) {
       setActiveDiscoveryTab(tabParam);
     } else if (tabParam === 'live' || tabParam === 'repo') {
-      setActiveDiscoveryTab('agent');
+      setActiveDiscoveryTab('chat');
     }
   }, [activeView, searchParams]);
 
@@ -1926,6 +1932,32 @@ function WorkspaceShell({
     }));
   };
 
+  /** A test done in the QA Chat browser becomes a test case, and its Playwright code appears in Automation Studio. */
+  const handleSaveQaBrowserCase = (drafts: QaCaseDraft[], pages: QaBrowserPage[], apis: DiscoveredApiEndpoint[], startUrl: string): string[] => {
+    if (!activeProject || !drafts.length) return [];
+    let next = activeProject;
+    const saved = drafts.map((draft) => {
+      const added = addCaseToProject(next, draft, pages, apis, startUrl);
+      next = added.project;
+      return added;
+    });
+    const now = new Date().toISOString();
+    const workspace = next.automationWorkspace ?? createInitialAutomationWorkspace(next, false);
+    // Write this test's own files, and shared ones only when missing, so files edited in Studio are left alone
+    const caseIds = new Set(saved.map((s) => s.caseId));
+    const have = new Set(workspace.files.map((f) => f.path));
+    const files = workspace.framework === 'playwright-ts'
+      ? compilePlaywrightProject(next, { target: 'playwright-ts', existingFiles: workspace.files }).files
+          .filter((f) => !have.has(f.path) || f.linkedTestCaseIds.some((c) => caseIds.has(c)))
+      : [];
+    const result: QAProject = { ...next, automationWorkspace: { ...workspace, files: mergeAutomationFiles(workspace.files, files), updatedAt: now } };
+    updateActiveProject(() => result);
+    setActiveSuiteId(saved[0].suiteId);
+    setSelectedCaseId(saved[0].caseId);
+    recordActivity(activeProject, 'case', `Saved ${saved.map((s) => s.caseId).join(', ')} from the QA Chat browser`, drafts.map((d) => d.title).join(' · '));
+    return saved.map((s) => s.caseId);
+  };
+
   const handleSaveRememberedRuleToTestData = (rule: RememberedDiscoveryRule) => {
     if (!activeProject) return;
     const now = new Date().toISOString();
@@ -2168,7 +2200,7 @@ function WorkspaceShell({
     setActiveView('generator');
   };
 
-  const handleOpenAppDiscovery = (openSetup = false, tab: DiscoveryNavTab = 'agent') => {
+  const handleOpenAppDiscovery = (openSetup = false, tab: DiscoveryNavTab = 'chat') => {
     setActiveDiscoveryTab(tab);
     if (openSetup) {
       setDiscoveryOpenSetup(true);
@@ -2246,8 +2278,12 @@ function WorkspaceShell({
   const breadcrumbLeaf: Record<WorkspaceView, string> = {
     dashboard: dashboardTitle,
     discovery:
-      activeDiscoveryTab === 'agent'
-        ? 'AI Explore / AI QA Browser'
+      activeDiscoveryTab === 'chat'
+        ? 'AI Explore / QA Chat Browser'
+        : activeDiscoveryTab === 'api'
+        ? 'AI Explore / API Calls'
+        : activeDiscoveryTab === 'agent'
+        ? 'AI Explore / Quick Page Scan'
         : activeDiscoveryTab === 'locators'
           ? 'AI Explore / Locators'
           : activeDiscoveryTab === 'flows'
@@ -2763,6 +2799,7 @@ function WorkspaceShell({
                 })
               }
               onLogBug={handleSaveBug}
+              onSaveQaCase={handleSaveQaBrowserCase}
               onJumpToBugs={() => setActiveView('bugs')}
             />
           )}
