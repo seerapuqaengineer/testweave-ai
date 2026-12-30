@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Pencil, Trash2, X } from 'lucide-react';
+import { Check, Copy, Pencil, PlayCircle, Trash2, X } from 'lucide-react';
 import {
   ALL_AUTOMATION_READINESS,
   ALL_CATEGORIES,
@@ -29,6 +29,7 @@ interface TestCaseInspectorProps {
   requirements: RequirementItem[];
   linkedPlanNames: string[];
   latestRunSummary?: { runName: string; status: ExecutionStatus } | null;
+  onRunInBrowser: () => void;
   onUpdate: (updated: TestCase) => void;
   onDelete: (id: string) => void;
   onClose: () => void;
@@ -39,6 +40,7 @@ export function TestCaseInspector({
   requirements,
   linkedPlanNames,
   latestRunSummary,
+  onRunInBrowser,
   onUpdate,
   onDelete,
   onClose,
@@ -160,6 +162,17 @@ export function TestCaseInspector({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {!isEditing && (
+            <button
+              type="button"
+              onClick={onRunInBrowser}
+              title="The AI runs this case in a real browser"
+              className="mr-1 inline-flex h-8 items-center gap-1.5 rounded-md bg-blue-700 px-2.5 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap"
+            >
+              <PlayCircle className="h-3.5 w-3.5" />
+              <span>Run in browser</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => copyText(formatSingleTestCaseMarkdown(testCase), 'markdown')}

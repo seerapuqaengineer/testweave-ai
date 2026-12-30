@@ -249,7 +249,7 @@ export function KnowledgeBaseView({ project, onUpdateKnowledgeBase }: KnowledgeB
   };
 
   const tabs: Array<{ id: KBTab; label: string; icon: typeof BookOpen; count?: number }> = [
-    { id: 'all', label: 'All Knowledge', icon: BookOpen, count: tabCounts.all },
+    { id: 'all', label: 'All Rules', icon: BookOpen, count: tabCounts.all },
     { id: 'domain', label: 'Domain & Auth', icon: KeyRound, count: tabCounts.domain },
     { id: 'api', label: 'API & Contracts', icon: Webhook, count: tabCounts.api },
     { id: 'quality', label: 'Visual & A11y', icon: Eye, count: tabCounts.quality },
@@ -265,16 +265,15 @@ export function KnowledgeBaseView({ project, onUpdateKnowledgeBase }: KnowledgeB
             <div className="flex items-center gap-2">
               <BookOpen className="h-5 w-5 text-blue-700" />
               <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
-                Project Knowledge Base
+                App Rules
               </h1>
               <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 tabular-nums">
                 {enabledCount}/{kb.entries.length} active
               </span>
             </div>
             <p className="mt-1 text-sm text-slate-600">
-              Teach TestWeave AI your application rules, auth strategy, API contracts, accessibility
-              gates, and Playwright coding standards. Active entries guide Discovery, Test
-              Generation, Self-Healing, and Multi-Language Codegen.
+              Write down how your application should behave. The QA Chat Browser and the test generator use
+              these rules as expected results, so the AI asks less and finds more.
             </p>
           </div>
 
@@ -284,7 +283,7 @@ export function KnowledgeBaseView({ project, onUpdateKnowledgeBase }: KnowledgeB
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Add Knowledge Rule</span>
+            <span>Add Rule</span>
           </button>
         </div>
 
@@ -571,7 +570,7 @@ export function KnowledgeBaseView({ project, onUpdateKnowledgeBase }: KnowledgeB
             <BookOpen className="h-8 w-8 text-slate-300" />
             <h2 className="mt-3 text-sm font-semibold text-slate-900">
               {kb.entries.length === 0
-                ? 'No knowledge rules yet'
+                ? 'No rules yet'
                 : 'No entries match your filter'}
             </h2>
             <p className="mt-1 max-w-md text-xs text-slate-500">
@@ -667,7 +666,7 @@ export function KnowledgeBaseView({ project, onUpdateKnowledgeBase }: KnowledgeB
           <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
               <h2 className="text-sm font-semibold text-slate-900">
-                {editingEntryId ? 'Edit Knowledge Rule' : 'Add Knowledge Rule'}
+                {editingEntryId ? 'Edit Rule' : 'Add Rule'}
               </h2>
               <button
                 type="button"

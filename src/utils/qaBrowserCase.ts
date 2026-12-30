@@ -1,15 +1,29 @@
 /** Turns what happened in the QA Chat browser into the project's own pages, test cases and bug reports. */
-import type { QaBrowserBug, QaBrowserPage, QaBrowserStep } from '../services/qaBrowserStore';
+import type { QaBrowserBug, QaBrowserPage, QaBrowserStep, QaCaseResult, QaCaseRun, QaReview } from '../services/qaBrowserStore';
 import type {
-  BugReport, DiscoveredApiEndpoint, DiscoveredAppPage, FeatureSuite, ProjectAppDiscoveryState, QAProject, StructuredStep, TestCase,
+  BugReport, DiscoveredApiEndpoint, DiscoveredAppPage, FeatureSuite, ProjectAppDiscoveryState, ProjectRequirement, QAProject, StructuredStep, TestCase, TestPriority, TestRun, TestRunEntry,
 } from '../types/qa';
 import { createInitialAppDiscoveryState } from './appDiscovery';
+import { buildKnowledgeBaseFromProject } from './migrateProject';
 
 export interface QaCaseDraft {
   title: string;
   moduleName: string;
   kind: 'functional' | 'api';
   steps: QaBrowserStep[];
+  /** A UI check rather than a function */
+  ui?: boolean;
+  category?: TestCase['category'];
+  priority?: TestPriority;
+  requirementIds?: string[];
+  /** For a case nobody has run yet: there are no recorded steps, so it stays a manual case. */
+  manual?: { steps: string[]; expected: string[] };
+}
+
+/** What the tester kept from the review at the end of a session. */
+export interface QaReviewSelection {
+  requirements: ProjectRequirement[];
+  rules: QaReview['rules'];
 }
 
 const id = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
@@ -64,6 +78,14 @@ function relative(url: string, baseUrl: string): string {
   }
 }
 
+/** The parts of the layout check that stay reliable in an automated run. */
+const uiCheckCode = (phone: boolean) => [
+  `await page.setViewportSize(${phone ? '{ width: 390, height: 844 }' : '{ width: 1280, height: 800 }'});`,
+  `expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'The page must not scroll sideways').toBeLessThanOrEqual(2);`,
+  `expect(await page.evaluate(() => [...document.images].filter((i) => i.currentSrc && i.complete && i.naturalWidth === 0).map((i) => i.currentSrc)), 'Images must load').toEqual([]);`,
+  ...(phone ? ['await page.setViewportSize({ width: 1280, height: 800 });'] : []),
+].join('\n    ');
+
 function toStructured(step: QaBrowserStep, startUrl: string, locatorId?: string): StructuredStep[] {
   const base = { id: id('st'), intent: step.text, locatorId, value: step.value };
   switch (step.action) {
@@ -76,6 +98,7 @@ function toStructured(step: QaBrowserStep, startUrl: string, locatorId?: string)
     case 'url_contains': return [{ ...base, action: 'assertUrl' }];
     case 'element_visible': return [{ ...base, action: 'assertVisible' }];
     case 'text_absent': return [{ ...base, action: 'custom', customCodeByLang: { ts: `await expect(page.getByText(${JSON.stringify(step.value ?? '')}).filter({ visible: true })).toHaveCount(0);` } }];
+    case 'ui_check': return [{ ...base, action: 'custom', customCodeByLang: { ts: uiCheckCode(step.value === 'phone') } }];
     case 'element_disabled': return step.locator ? [{ ...base, action: 'custom', customCodeByLang: { ts: `await expect(page.locator(${JSON.stringify(step.locator.selector)})).toBeDisabled();` } }] : [];
     case 'back': return [{ ...base, action: 'custom', customCodeByLang: { ts: 'await page.goBack();' } }];
     case 'apiRequest': return step.api
@@ -115,18 +138,18 @@ export function addCaseToProject(project: QAProject, draft: QaCaseDraft, pages: 
   const testCase: TestCase = {
     id: caseId,
     title: draft.title,
-    category: draft.kind === 'api' ? 'api' : 'positive',
-    testType: draft.kind === 'api' ? 'api' : 'functional',
+    category: draft.kind === 'api' ? 'api' : draft.category ?? 'positive',
+    testType: draft.kind === 'api' ? 'api' : draft.ui ? 'ui' : 'functional',
     suiteTags: ['regression'],
-    priority: 'P1',
-    severity: 'High',
+    priority: draft.priority ?? 'P1',
+    severity: ({ P0: 'Critical', P1: 'High', P2: 'Medium', P3: 'Low' } as const)[draft.priority ?? 'P1'],
     reviewStatus: 'Draft',
-    automationReadiness: 'Automate',
-    requirementIds: [],
+    automationReadiness: draft.manual ? 'Manual Only' : 'Automate',
+    requirementIds: draft.requirementIds ?? [],
     preconditions: usesLogin.length ? [`Set ${usesLogin.join(' and ')} before running the automated test.`] : [],
     testData: usesLogin.length ? 'Saved test login' : '',
-    steps: draft.steps.filter((s) => !isCheck(s)).map((s) => s.text),
-    expectedResults: draft.steps.filter(isCheck).map((s) => s.text.replace(/^(Check|API): /, '')),
+    steps: draft.manual?.steps ?? draft.steps.filter((s) => !isCheck(s)).map((s) => s.text),
+    expectedResults: draft.manual?.expected ?? draft.steps.filter(isCheck).map((s) => s.text.replace(/^(Check|API): /, '')),
     structuredSteps,
     apiDetails: draft.kind === 'api' && firstApi ? { method: firstApi.method, endpoint: relative(firstApi.url, codeBase), payload: firstApi.body ? JSON.stringify(firstApi.body) : undefined, expectedStatus: String(firstApi.status) } : undefined,
     isCustom: true,
@@ -150,6 +173,92 @@ export function addCaseToProject(project: QAProject, draft: QaCaseDraft, pages: 
       moduleFolders: [...new Set([...(project.moduleFolders ?? []), draft.moduleName])],
       suites: existing ? project.suites.map((s) => (s.id === suite.id ? suite : s)) : [suite, ...project.suites],
     },
+  };
+}
+
+/** What the team wrote under App Rules, for the browser agent. Empty when there is nothing. */
+export function appRulesText(project: QAProject): string {
+  const kb = project.knowledgeBase;
+  if (!kb) return '';
+  const rules = kb.entries.filter((e) => e.enabled).slice(0, 40).map((e) => `- ${e.title}: ${e.content.slice(0, 300)}${e.routePattern ? ` (on ${e.routePattern})` : ''}`);
+  return [kb.summary.trim() && `About the application: ${kb.summary.trim().slice(0, 600)}`, ...rules].filter(Boolean).join('\n');
+}
+
+/** The message that makes the browser agent run one saved test case. */
+export function caseRun(project: QAProject, suiteId: string, tc: TestCase): QaCaseRun {
+  const list = (title: string, lines: string[]) => (lines.length ? `\n${title}:\n${lines.map((x, i) => `${i + 1}. ${x}`).join('\n')}` : '');
+  // Notes for the generated code say nothing to someone testing in a browser
+  const before = tc.preconditions.filter((x) => x.trim() && !/^Set TEST_[A-Z_]+/.test(x));
+  const api = tc.apiDetails ? `\nAPI: ${tc.apiDetails.method} ${tc.apiDetails.endpoint}, expected status ${tc.apiDetails.expectedStatus}` : '';
+  return {
+    projectId: project.id, suiteId, caseId: tc.id, title: tc.title, rules: appRulesText(project),
+    message: `Run test case ${tc.id}: ${tc.title}${list('Before you start', before)}${tc.testData.trim() ? `\nTest data: ${tc.testData.trim()}` : ''}${api}${list('Steps', tc.steps)}${list('Expected results', tc.expectedResults)}\n\nDo these steps and nothing else. Verify every expected result. If a step can't be done as written, finish with result "blocked" and say why.`,
+  };
+}
+
+const RUN_STATUS: Record<string, TestRunEntry['status']> = { passed: 'Pass', failed: 'Fail' };
+
+/** Stores browser results as test runs: one run per browser session, newest first so "last run" shows it. */
+export function addCaseResults(project: QAProject, results: QaCaseResult[], runIds: Map<string, string>): QAProject {
+  let runs = project.testRuns;
+  for (const r of results) {
+    const tc = project.suites.find((s) => s.id === r.suiteId)?.testCases.find((t) => t.id === r.caseId);
+    if (!tc) continue; // deleted while it was running
+    const status = RUN_STATUS[r.result] ?? 'Blocked';
+    const problems = r.steps.filter((x) => x.status === 'fail').map((x) => `${x.text}${x.detail ? `: ${x.detail}` : ''}`);
+    const entry: TestRunEntry = {
+      suiteId: r.suiteId, testCaseId: r.caseId, status, executionSource: 'AI Playwright',
+      actualResult: [r.summary, ...problems].filter(Boolean).join('\n'), defectId: '', notes: `Run in the QA Chat Browser on ${r.startUrl}`,
+      completedSteps: status === 'Pass' ? tc.steps.map((_, i) => i) : [],
+      durationMs: r.steps.reduce((n, x) => n + x.ms, 0),
+      automationLogs: r.steps.map((x) => `${x.status === 'pass' ? 'PASS' : x.status === 'fail' ? 'FAIL' : 'DONE'} ${x.text}${x.detail && x.status === 'fail' ? ` (${x.detail})` : ''}`),
+      executedAt: r.finishedAt,
+    };
+    const known = runs.find((x) => x.id === runIds.get(r.sessionId));
+    const id = known?.id ?? `TR-${String(Math.max(0, ...runs.map((x) => Number(/(\d+)$/.exec(x.id)?.[1] ?? 0))) + 1).padStart(3, '0')}`;
+    const run: TestRun = known
+      ? { ...known, updatedAt: r.finishedAt, entries: [...known.entries.filter((e) => e.suiteId !== r.suiteId || e.testCaseId !== r.caseId), entry] }
+      : {
+          id, name: `QA Chat Browser, ${new Date(r.finishedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`,
+          executionMode: 'AI Playwright', executionEngine: 'playwright-local', environment: environmentOf(project, r.startUrl), browser: 'Chromium',
+          buildVersion: project.releaseVersion, assignee: 'QA Chat Browser', status: 'Completed', createdAt: r.finishedAt, updatedAt: r.finishedAt, entries: [entry],
+        };
+    runIds.set(r.sessionId, id);
+    runs = [run, ...runs.filter((x) => x.id !== id)];
+  }
+  return runs === project.testRuns ? project : { ...project, testRuns: runs, updatedAt: new Date().toISOString() };
+}
+
+function environmentOf(project: QAProject, url: string): TestRun['environment'] {
+  const name = project.automationWorkspace?.environments.find((e) => e.baseUrl && url.startsWith(e.baseUrl.replace(/\/$/, '')))?.name ?? '';
+  return /live|prod/i.test(name) ? 'Production' : /stag/i.test(name) ? 'Staging' : /uat/i.test(name) ? 'UAT' : 'QA';
+}
+
+/** Everything the AI must know to avoid writing the same requirement or test case twice. */
+export const reviewContext = (project: QAProject) => ({
+  existingRequirements: allRequirements(project).map(({ id: reqId, title }) => ({ id: reqId, title })),
+  existingCases: project.suites.flatMap((s) => s.testCases.map((t) => t.title)),
+  modules: project.moduleFolders ?? [],
+  rules: appRulesText(project),
+});
+
+const allRequirements = (project: QAProject) => [...(project.customRequirements ?? []), ...project.suites.flatMap((s) => s.requirements)];
+
+export function nextRequirementNumber(project: QAProject): number {
+  return Math.max(0, ...allRequirements(project).map((q) => Number(/(\d+)$/.exec(q.id)?.[1] ?? 0))) + 1;
+}
+
+export function addReviewSelection(project: QAProject, { requirements, rules }: QaReviewSelection): QAProject {
+  const now = new Date().toISOString();
+  const kb = project.knowledgeBase ?? buildKnowledgeBaseFromProject(project);
+  return {
+    ...project,
+    updatedAt: now,
+    moduleFolders: [...new Set([...(project.moduleFolders ?? []), ...requirements.map((q) => q.moduleName || 'General')])],
+    customRequirements: [...requirements, ...(project.customRequirements ?? [])],
+    knowledgeBase: rules.length
+      ? { ...kb, updatedAt: now, entries: [...rules.map((x) => ({ id: id('kb'), category: 'business-rule' as const, title: x.title, content: x.content, source: 'discovery-answer' as const, enabled: true, updatedAt: now })), ...kb.entries] }
+      : project.knowledgeBase,
   };
 }
 

@@ -10,7 +10,6 @@ import {
   ClipboardList,
   Code2,
   Compass,
-  Crosshair,
   Database,
   FileText,
   GitBranch,
@@ -103,15 +102,6 @@ export function Sidebar({
 
   const discoveredPages = activeProject?.appDiscovery?.pages ?? [];
   const discoveredRoutesCount = discoveredPages.length;
-  const totalLocatorsCount = discoveredPages.reduce((sum, p) => sum + p.locators.length, 0);
-  const approvedLocatorsCount = discoveredPages.reduce(
-    (sum, p) =>
-      sum +
-      p.locators.filter(
-        (l) => l.verificationStatus === 'Verified' || l.verificationStatus === 'Locked',
-      ).length,
-    0,
-  );
   const pendingDiscoveryQuestions = (activeProject?.appDiscovery?.questions ?? []).filter(
     (q) => q.status === 'pending',
   ).length;
@@ -310,7 +300,7 @@ export function Sidebar({
               </button>
             </div>
 
-            {/* 1. AI Explore (Autonomous Browser QA, App Map & Flows, Locators, Knowledge Base, Requirements) */}
+            {/* 1. AI Explore (QA Chat Browser, App Map, Requirements, App Rules) */}
             <nav aria-label="AI Explore" className="border-t border-slate-200 px-3 py-2.5">
               <button
                 type="button"
@@ -380,8 +370,7 @@ export function Sidebar({
                     }}
                     className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                       activeView === 'discovery' &&
-                      activeDiscoveryTab !== 'chat' &&
-                      activeDiscoveryTab !== 'locators'
+                      activeDiscoveryTab !== 'chat'
                         ? 'bg-slate-100 text-slate-900 font-semibold'
                         : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                     }`}
@@ -390,13 +379,12 @@ export function Sidebar({
                       <MapIcon
                         className={`h-3.5 w-3.5 shrink-0 ${
                           activeView === 'discovery' &&
-                          activeDiscoveryTab !== 'chat' &&
-                          activeDiscoveryTab !== 'locators'
+                          activeDiscoveryTab !== 'chat'
                             ? 'text-blue-700'
                             : 'text-slate-400'
                         }`}
                       />
-                      <span className="truncate">App Map &amp; Flows</span>
+                      <span className="truncate">App Map</span>
                     </span>
                     <span className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums shrink-0">
                       {pendingDiscoveryQuestions > 0 && (
@@ -407,8 +395,7 @@ export function Sidebar({
                       <span
                         className={
                           activeView === 'discovery' &&
-                          activeDiscoveryTab !== 'chat' &&
-                          activeDiscoveryTab !== 'locators'
+                          activeDiscoveryTab !== 'chat'
                             ? 'text-slate-900 font-semibold'
                             : 'text-slate-500'
                         }
@@ -417,81 +404,6 @@ export function Sidebar({
                       </span>
                     </span>
                   </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (onSelectDiscoveryTab) {
-                    onSelectDiscoveryTab('locators');
-                  } else {
-                    onSelectView('discovery');
-                  }
-                  onCloseMobile();
-                }}
-                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  activeView === 'discovery' && activeDiscoveryTab === 'locators'
-                    ? 'bg-slate-100 text-slate-900 font-semibold'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <Crosshair
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      activeView === 'discovery' && activeDiscoveryTab === 'locators'
-                        ? 'text-blue-700'
-                        : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="truncate">Locators</span>
-                </span>
-                <span
-                  className={`font-mono text-[11px] tabular-nums shrink-0 ${
-                    activeView === 'discovery' && activeDiscoveryTab === 'locators'
-                      ? 'text-slate-900 font-semibold'
-                      : 'text-slate-500'
-                  }`}
-                  title={
-                    totalLocatorsCount > 0
-                      ? `${approvedLocatorsCount} verified/locked out of ${totalLocatorsCount} locators`
-                      : 'Locator Registry'
-                  }
-                >
-                  {approvedLocatorsCount > 0
-                    ? `${approvedLocatorsCount}/${totalLocatorsCount}`
-                    : totalLocatorsCount}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectView('knowledge');
-                  onCloseMobile();
-                }}
-                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  activeView === 'knowledge'
-                    ? 'bg-slate-100 text-slate-900 font-semibold'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <BookOpen
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      activeView === 'knowledge' ? 'text-blue-700' : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="truncate">Knowledge Base</span>
-                </span>
-                <span
-                  className={`font-mono text-[11px] tabular-nums shrink-0 ${
-                    activeView === 'knowledge'
-                      ? 'text-slate-900 font-semibold'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  {activeKnowledgeCount}
-                </span>
-              </button>
 
               <button
                 type="button"
@@ -521,6 +433,37 @@ export function Sidebar({
                   }`}
                 >
                   {totalRequirements}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectView('knowledge');
+                  onCloseMobile();
+                }}
+                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  activeView === 'knowledge'
+                    ? 'bg-slate-100 text-slate-900 font-semibold'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <BookOpen
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      activeView === 'knowledge' ? 'text-blue-700' : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="truncate">App Rules</span>
+                </span>
+                <span
+                  className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                    activeView === 'knowledge'
+                      ? 'text-slate-900 font-semibold'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {activeKnowledgeCount}
                 </span>
               </button>
             </div>

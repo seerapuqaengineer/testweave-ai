@@ -64,6 +64,8 @@ interface TestMatrixViewProps {
   suite: FeatureSuite | null;
   selectedCaseId: string | null;
   onSelectSuite: (suiteId: string | null) => void;
+  /** The AI runs these cases in a real browser */
+  onRunInBrowser: (refs: TestCaseRef[]) => void;
   onUpdateSuiteMeta: (
     suiteId: string,
     patch: { suiteTitle?: string; featureSummary?: string },
@@ -148,6 +150,7 @@ export function TestMatrixView({
   selectedCaseId,
   onSelectSuite,
   onUpdateSuiteMeta,
+  onRunInBrowser,
   onDuplicateSuite,
   onDeleteSuite,
   onCreateModuleFolder,
@@ -2156,6 +2159,14 @@ export function TestMatrixView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onRunInBrowser(selectedRefs)}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-800 whitespace-nowrap"
+                  >
+                    <PlayCircle className="h-3.5 w-3.5" />
+                    <span>Run in browser</span>
+                  </button>
                   {/* Bulk Review Status Switcher */}
                   <div className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white p-0.5">
                     <span className="px-2 text-[11px] font-medium text-slate-500">Review:</span>
@@ -2540,6 +2551,19 @@ export function TestMatrixView({
                             )}`}
                           >
                             {statusLabel}
+                            <button
+                              type="button"
+                              aria-label={`Run ${tc.id} in browser`}
+                              title="The AI runs this case in a real browser"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRunInBrowser([{ suiteId: rowSuite.id, testCaseId: tc.id }]);
+                              }}
+                              className="ml-auto mt-1 flex items-center gap-1 font-medium text-blue-700 hover:underline"
+                            >
+                              <PlayCircle className="h-3.5 w-3.5" />
+                              <span>Run</span>
+                            </button>
                           </td>
                         </tr>
                       );
@@ -2600,6 +2624,7 @@ export function TestMatrixView({
             latestRunSummary={
               latestStatusByKey.get(`${selectedRow.suite.id}::${selectedRow.tc.id}`) ?? null
             }
+            onRunInBrowser={() => onRunInBrowser([{ suiteId: selectedRow.suite.id, testCaseId: selectedRow.tc.id }])}
             onUpdate={(updated) => onUpdateTestCase(selectedRow.suite.id, updated)}
             onDelete={(id) => {
               onDeleteTestCase(selectedRow.suite.id, id);
@@ -2628,7 +2653,8 @@ export function TestMatrixView({
               latestRunSummary={
                 latestStatusByKey.get(`${selectedRow.suite.id}::${selectedRow.tc.id}`) ?? null
               }
-              onUpdate={(updated) => onUpdateTestCase(selectedRow.suite.id, updated)}
+              onRunInBrowser={() => onRunInBrowser([{ suiteId: selectedRow.suite.id, testCaseId: selectedRow.tc.id }])}
+            onUpdate={(updated) => onUpdateTestCase(selectedRow.suite.id, updated)}
               onDelete={(id) => {
                 onDeleteTestCase(selectedRow.suite.id, id);
                 onSelectCase(null);

@@ -58,6 +58,56 @@ export interface QaFinishedTask {
   failed: number;
 }
 
+/** A test case proposed after a session. "untested" ones are ideas: nobody has run them yet. */
+export interface QaReviewCase {
+  id: string;
+  title: string;
+  area: string;
+  kind: string;
+  priority: string;
+  stepNumbers: number[];
+  steps: string[];
+  expected: string[];
+  result: 'passed' | 'failed' | 'untested';
+}
+
+export interface QaReviewRequirement {
+  id: string;
+  existingId?: string;
+  title: string;
+  description: string;
+  module: string;
+  route: string;
+  priority: string;
+  acceptanceCriteria: string[];
+  cases: QaReviewCase[];
+}
+
+export interface QaReview {
+  requirements: QaReviewRequirement[];
+  rules: Array<{ id: string; title: string; content: string }>;
+}
+
+/** A saved test case the tester asked to run. */
+export interface QaCaseRun {
+  projectId: string;
+  suiteId: string;
+  caseId: string;
+  title: string;
+  message: string;
+  rules: string;
+}
+
+export interface QaCaseResult extends QaCaseRun {
+  id: string;
+  sessionId: string;
+  startUrl: string;
+  result: string;
+  summary: string;
+  steps: QaBrowserStep[];
+  finishedAt: string;
+}
+
 export interface QaBrowserState {
   sessionId: string | null;
   projectId: string | null;
@@ -77,11 +127,23 @@ export interface QaBrowserState {
   view: { url: string; title: string; image: string } | null;
   /** Goes up when a message is finished, so new pages and API calls get saved to the project. */
   revision: number;
+  review: QaReview | null;
+  reviewing: boolean;
+  reviewError: string | null;
+  /** How many steps the last review covered, so the same session is not reviewed twice. */
+  reviewedSteps: number;
+  /** Saved test cases waiting for their turn, the one being run, and results not yet stored in the project. */
+  queue: QaCaseRun[];
+  running: (QaCaseRun & { hadWork: boolean }) | null;
+  caseResults: QaCaseResult[];
+  caseNotice: string;
 }
 
 const EMPTY: QaBrowserState = {
   sessionId: null, projectId: null, mode: 'local', startUrl: '', opening: false, busy: false, waiting: false, error: null, note: null,
   chat: [], steps: [], pages: [], apis: [], bugs: [], finished: [], view: null, revision: 0,
+  review: null, reviewing: false, reviewError: null, reviewedSteps: 0,
+  queue: [], running: null, caseResults: [], caseNotice: '',
 };
 const BASE = '/api/qa-browser';
 const KEY = 'testweave.qaBrowser';
@@ -108,12 +170,15 @@ type ServerState = Pick<QaBrowserState, 'mode' | 'startUrl' | 'busy' | 'waiting'
 
 export const fetchQaBrowserOptions = () => call<{ cloudReady: boolean; model: string }>('/options');
 
-export async function openQaBrowser(input: { projectId: string; url: string; mode: 'local' | 'cloud'; visible: boolean; safeMode: boolean; secrets: Record<string, string> }) {
-  set({ ...EMPTY, projectId: input.projectId, opening: true });
+export async function openQaBrowser(input: { projectId: string; url: string; mode: 'local' | 'cloud'; visible: boolean; safeMode: boolean; secrets: Record<string, string>; rules: string }) {
+  // Test cases chosen before the browser was open run in it
+  const { queue, caseResults } = state;
+  set({ ...EMPTY, queue: queue.filter((c) => c.projectId === input.projectId), caseResults, projectId: input.projectId, opening: true });
   try {
     const { id, ...s } = await call<ServerState>('/sessions', { method: 'POST', body: JSON.stringify(input) });
     sessionStorage.setItem(KEY, JSON.stringify({ id, projectId: input.projectId }));
     set({ ...s, view: s.view ?? null, sessionId: id, opening: false, revision: 1 });
+    runNextCase();
   } catch (err) {
     set({ opening: false, error: err instanceof Error ? err.message : String(err) });
   }
@@ -135,12 +200,12 @@ export async function restoreQaBrowser() {
 export async function closeQaBrowser() {
   const id = state.sessionId;
   sessionStorage.removeItem(KEY);
-  set({ sessionId: null, busy: false, waiting: false });
+  set({ sessionId: null, busy: false, waiting: false, queue: [], running: null });
   if (id) await call(`/sessions/${id}`, { method: 'DELETE' }).catch(() => {});
 }
 
 /** Forget the closed session, which brings back the start form. */
-export const resetQaBrowser = () => set(EMPTY);
+export const resetQaBrowser = () => set({ ...EMPTY, caseResults: state.caseResults });
 
 export async function stopQaBrowser() {
   if (state.sessionId) await call(`/sessions/${state.sessionId}/stop`, { method: 'POST' }).catch(() => {});
@@ -156,19 +221,96 @@ function onEvent(event: string, data: never) {
   else if (event === 'api') set({ apis: upsert(state.apis, data as DiscoveredApiEndpoint, (a) => a.id === (data as DiscoveredApiEndpoint).id) });
   else if (event === 'bug') set({ bugs: [...state.bugs, data] });
   else if (event === 'note') set({ note: (data as { text: string }).text });
-  else if (event === 'done') set({ finished: [...state.finished, data] });
+  else if (event === 'done') {
+    const done = data as QaFinishedTask;
+    set({ finished: [...state.finished, done] });
+    if (state.running) {
+      const { hadWork, ...run } = state.running;
+      const said = state.chat[state.chat.length - 1];
+      set({
+        running: null,
+        // A saved case needs no new requirement or test case at the end of the session
+        ...(hadWork ? {} : { reviewedSteps: state.steps.length }),
+        caseResults: [...state.caseResults, {
+          ...run, id: crypto.randomUUID(), sessionId: state.sessionId ?? '', startUrl: state.startUrl, result: done.result,
+          summary: said?.kind === 'result' ? said.text : done.title, steps: state.steps.filter((x) => x.task === done.task), finishedAt: new Date().toISOString(),
+        }],
+      });
+    }
+  }
   else if (event === 'end') {
     const { waiting, closed } = data as { waiting: boolean; closed: boolean };
     set({ busy: false, waiting, note: null, revision: state.revision + 1, ...(closed ? { sessionId: null } : {}) });
   }
 }
 
-export async function sendToQaBrowser(text: string) {
+/** The tester may close the browser window by hand. */
+export async function checkQaBrowserOpen() {
+  const id = state.sessionId;
+  if (!id || state.busy) return;
+  const answer = await call<{ open: boolean }>(`/sessions/${id}/alive`).catch(() => null);
+  if (answer?.open === false && state.sessionId === id && !state.busy) {
+    sessionStorage.removeItem(KEY);
+    set({ sessionId: null, waiting: false });
+  }
+}
+
+/** True when something was tested since the last review. The first step only opens the application. */
+export const hasWorkToReview = (s: QaBrowserState) => s.steps.length > s.reviewedSteps && s.steps.some((x) => x.task > 0);
+
+/** Asks the AI for requirements, test cases and rules from everything done in this session. */
+export async function reviewQaBrowser(context: { existingRequirements: Array<{ id: string; title: string }>; existingCases: string[]; modules: string[]; rules: string }) {
+  if (state.reviewing || state.busy) return;
+  const covered = state.steps.length;
+  const { startUrl } = state;
+  set({ reviewing: true, reviewError: null, review: null, reviewedSteps: covered });
+  try {
+    const review = await call<QaReview>('/review', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...context,
+        application: startUrl,
+        steps: state.steps.map(({ n, task, text, status, detail, route }) => ({ n, task, text, status, detail, route })),
+        chat: state.chat.map(({ from, text }) => ({ from, text })),
+        bugs: state.bugs.map(({ title, expected, actual, route }) => ({ title, expected, actual, route })),
+        pages: state.pages.map((p) => ({ route: p.route, title: p.title, controls: p.locators.slice(0, 40).map((l) => `${l.elementType} ${l.label}`) })),
+        apis: state.apis.filter((a) => !a.thirdParty).map((a) => ({ call: `${a.method} ${a.pathPattern}`, statuses: a.statuses, needsLogin: a.authenticated })),
+      }),
+    });
+    set({ review, reviewing: false });
+  } catch (err) {
+    set({ reviewing: false, reviewError: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+export const clearQaReview = () => set({ review: null, reviewError: null });
+
+export const useQaCaseResults = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => state.caseResults);
+export const takeQaCaseResults = (ids: string[], notice: string) => set({ caseResults: state.caseResults.filter((r) => !ids.includes(r.id)), caseNotice: notice });
+export const clearQaCaseNotice = () => set({ caseNotice: '' });
+export const clearQaCaseQueue = () => set({ queue: [] });
+
+/** Runs saved test cases one after another, now or as soon as a browser is open. */
+export function queueQaCases(cases: QaCaseRun[]) {
+  const has = (c: QaCaseRun) => [...state.queue, ...(state.running ? [state.running] : [])].some((q) => q.suiteId === c.suiteId && q.caseId === c.caseId);
+  set({ queue: [...state.queue, ...cases.filter((c) => !has(c))], caseNotice: '' });
+  runNextCase();
+}
+
+function runNextCase() {
+  const [next, ...rest] = state.queue;
+  // While the agent waits for an answer, a new message would be taken as that answer
+  if (!next || !state.sessionId || state.busy || state.waiting || state.running || next.projectId !== state.projectId) return;
+  set({ queue: rest, running: { ...next, hadWork: hasWorkToReview(state) } });
+  void sendToQaBrowser(next.message, next.rules, true);
+}
+
+export async function sendToQaBrowser(text: string, rules?: string, fresh = false) {
   const id = state.sessionId;
   if (!id || state.busy || !text.trim()) return;
   set({ busy: true, waiting: false, error: null });
   try {
-    const res = await fetch(`${BASE}/sessions/${id}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const res = await fetch(`${BASE}/sessions/${id}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, rules, fresh }) });
     if (!res.ok || !res.body) {
       const body = await res.json().catch(() => ({}));
       if (res.status === 404) set({ sessionId: null });
@@ -193,5 +335,9 @@ export async function sendToQaBrowser(text: string) {
     set({ error: err instanceof Error ? err.message : String(err) });
   } finally {
     if (state.busy) set({ busy: false });
+    if (state.running && !state.waiting) {
+      set({ caseNotice: `${state.running.caseId} did not finish, so no result was saved.${state.queue.length ? ' The other test cases were not started.' : ''}`, running: null, queue: [] });
+    }
+    runNextCase();
   }
 }

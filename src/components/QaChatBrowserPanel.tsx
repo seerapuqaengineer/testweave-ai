@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, Check, CheckCircle2, ExternalLink, Globe, KeyRound, Loader2, Play, Save, Send, Square, X, XCircle } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, ExternalLink, FileText, Globe, KeyRound, Loader2, Play, Save, Send, Square, X, XCircle } from 'lucide-react';
 import {
-  closeQaBrowser, resetQaBrowser, fetchQaBrowserOptions, openQaBrowser, restoreQaBrowser, sendToQaBrowser, stopQaBrowser, useQaBrowser,
+  checkQaBrowserOpen, clearQaCaseNotice, clearQaCaseQueue, closeQaBrowser, hasWorkToReview, resetQaBrowser, reviewQaBrowser, fetchQaBrowserOptions, openQaBrowser, restoreQaBrowser, sendToQaBrowser, stopQaBrowser, useQaBrowser,
   type QaBrowserPage, type QaBrowserStep, type QaFinishedTask,
 } from '../services/qaBrowserStore';
 import type { BugReport, DiscoveredApiEndpoint, ProjectAppDiscoveryState, ProjectEnvironmentConfig, QAProject } from '../types/qa';
-import { apiCaseDraft, apiCaseProblem, bugReportFrom, mergeQaDiscovery, moduleOf, type QaCaseDraft } from '../utils/qaBrowserCase';
+import { apiCaseDraft, apiCaseProblem, appRulesText, bugReportFrom, mergeQaDiscovery, moduleOf, reviewContext, type QaCaseDraft, type QaReviewSelection } from '../utils/qaBrowserCase';
+import { QaReviewPanel } from './QaReviewPanel';
 
-export type SaveQaCase = (drafts: QaCaseDraft[], pages: QaBrowserPage[], apis: DiscoveredApiEndpoint[], startUrl: string) => string[];
+export type SaveQaCase = (drafts: QaCaseDraft[], pages: QaBrowserPage[], apis: DiscoveredApiEndpoint[], startUrl: string, review?: QaReviewSelection) => string[];
 
 interface Props {
   project: QAProject;
@@ -16,13 +17,14 @@ interface Props {
   onSaveQaCase: SaveQaCase;
   onLogBug?: (bug: BugReport) => void;
   onJumpToCases: () => void;
+  onJumpToRequirements: () => void;
   onOpenAutomationStudio?: () => void;
 }
 
 const PRIMARY = 'inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50';
 const SECONDARY = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 const INPUT = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400';
-const EXAMPLES = ['Explore the main pages and tell me what this application does', 'Test the login page: valid, wrong password and empty fields', 'Check that the APIs behind this page work'];
+const EXAMPLES = ['Explore the main pages and tell me what this application does', 'Test the login page: valid, wrong password and empty fields', 'Check the layout of this page on desktop and phone', 'Check that the APIs behind this page work'];
 
 const StatusIcon = ({ status }: { status: string }) => (status === 'pass' || status === 'passed'
   ? <CheckCircle2 aria-label="Passed" className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
@@ -30,9 +32,30 @@ const StatusIcon = ({ status }: { status: string }) => (status === 'pass' || sta
     ? <XCircle aria-label="Failed" className="h-3.5 w-3.5 shrink-0 text-red-600" />
     : <span aria-hidden className="mx-1 mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-300" />);
 
-export function QaChatBrowserPanel({ project, activeEnv, onUpdateAppDiscovery, onSaveQaCase, onLogBug, onJumpToCases, onOpenAutomationStudio }: Props) {
+export function QaChatBrowserPanel({ project, activeEnv, onUpdateAppDiscovery, onSaveQaCase, onLogBug, onJumpToCases, onJumpToRequirements, onOpenAutomationStudio }: Props) {
   const qa = useQaBrowser();
   const mine = qa.projectId === project.id;
+  const [showReview, setShowReview] = useState(false);
+  const [notice, setNotice] = useState('');
+  const rules = appRulesText(project);
+
+  // Notice when the tester closes the browser window by hand
+  useEffect(() => {
+    if (!qa.sessionId) return undefined;
+    const timer = setInterval(() => void checkQaBrowserOpen(), 4_000);
+    return () => clearInterval(timer);
+  }, [qa.sessionId]);
+
+  const startReview = () => {
+    setNotice('');
+    setShowReview(true);
+    if (!qa.review || hasWorkToReview(qa)) void reviewQaBrowser(reviewContext(project));
+  };
+  // The session ended, however that happened: write up what was tested
+  const ended = mine && !qa.sessionId && !qa.opening && !qa.busy && !qa.reviewing && hasWorkToReview(qa);
+  useEffect(() => { if (ended) startReview(); }, [ended]);
+  // A saved test case was started: show the browser, not the review
+  useEffect(() => { if (qa.running) setShowReview(false); }, [qa.running]);
 
   useEffect(() => { void restoreQaBrowser(); }, []);
 
@@ -52,18 +75,32 @@ export function QaChatBrowserPanel({ project, activeEnv, onUpdateAppDiscovery, o
       </div>
     );
   }
-  if (!qa.sessionId && !(mine && qa.chat.length)) return <OpenForm project={project} activeEnv={activeEnv} />;
+  const waiting = qa.queue.filter((c) => c.projectId === project.id);
+  if (!qa.sessionId && !qa.busy && (waiting.length || !(mine && qa.chat.length))) return <OpenForm project={project} activeEnv={activeEnv} />;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-      <Chat />
-      <Results project={project} activeEnv={activeEnv} onSaveQaCase={onSaveQaCase} onLogBug={onLogBug} onJumpToCases={onJumpToCases} onOpenAutomationStudio={onOpenAutomationStudio} />
+      <Chat rules={rules} />
+      {showReview ? (
+        <QaReviewPanel
+          project={project}
+          onBack={() => setShowReview(false)}
+          onTestNow={(message) => { setShowReview(false); void sendToQaBrowser(message, rules); }}
+          onSave={(drafts, selection) => {
+            const ids = onSaveQaCase(drafts, qa.pages, qa.apis, qa.startUrl, selection);
+            const n = selection.requirements.length;
+            setNotice(`Saved ${n} requirement${n === 1 ? '' : 's'} and ${ids.length} test case${ids.length === 1 ? '' : 's'}.`);
+            setShowReview(false);
+          }}
+        />
+      ) : <Results project={project} activeEnv={activeEnv} notice={notice} setNotice={setNotice} onReview={startReview} onSaveQaCase={onSaveQaCase} onLogBug={onLogBug} onJumpToCases={onJumpToCases} onJumpToRequirements={onJumpToRequirements} onOpenAutomationStudio={onOpenAutomationStudio} />}
     </div>
   );
 }
 
 function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: ProjectEnvironmentConfig | null }) {
   const qa = useQaBrowser();
+  const queue = qa.queue.filter((c) => c.projectId === project.id);
   const [url, setUrl] = useState(activeEnv?.baseUrl ?? '');
   const [where, setWhere] = useState<'window' | 'hidden' | 'cloud'>('window');
   const [username, setUsername] = useState('');
@@ -82,7 +119,7 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
     const secrets: Record<string, string> = {};
     if (username) secrets.USERNAME = username;
     if (password) secrets.PASSWORD = password;
-    void openQaBrowser({ projectId: project.id, url: url.trim(), mode: where === 'cloud' ? 'cloud' : 'local', visible: where === 'window', safeMode, secrets });
+    void openQaBrowser({ projectId: project.id, url: url.trim(), mode: where === 'cloud' ? 'cloud' : 'local', visible: where === 'window', safeMode, secrets, rules: appRulesText(project) });
   };
   const error = qa.error || serverError;
 
@@ -93,6 +130,14 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
           <h2 className="font-display text-base font-semibold text-slate-900">Open a browser and test by chatting</h2>
           <p className="mt-1 text-xs leading-relaxed text-slate-600">Say what to test, the way you would tell a colleague. The browser does it and shows you what passed and failed.</p>
         </div>
+
+        {queue.length > 0 && (
+          <div role="status" className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+            <p className="font-medium">{queue.length === 1 ? 'This test case runs' : `These ${queue.length} test cases run`} when the browser is open:</p>
+            <ul className="mt-1 max-h-32 overflow-y-auto">{queue.map((c) => <li key={`${c.suiteId}${c.caseId}`}>{c.caseId}: {c.title}</li>)}</ul>
+            <button type="button" className="mt-1.5 font-semibold hover:underline" onClick={clearQaCaseQueue}>Don't run</button>
+          </div>
+        )}
 
         <label className="block space-y-1.5 text-xs font-medium text-slate-700">
           <span>Application address</span>
@@ -130,7 +175,7 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
         {error && <ErrorNote text={error} />}
         <button type="submit" className={PRIMARY} disabled={qa.opening}>
           {qa.opening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-          {qa.opening ? 'Opening the browser…' : 'Open browser'}
+          {qa.opening ? 'Opening the browser…' : queue.length ? 'Open browser and run' : 'Open browser'}
         </button>
       </form>
     </div>
@@ -141,7 +186,7 @@ const ErrorNote = ({ text }: { text: string }) => (
   <p role="alert" className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{text}</p>
 );
 
-function Chat() {
+function Chat({ rules }: { rules: string }) {
   const qa = useQaBrowser();
   const [text, setText] = useState('');
   const end = useRef<HTMLDivElement>(null);
@@ -152,7 +197,7 @@ function Chat() {
   const send = (value: string) => {
     if (!value.trim() || qa.busy) return;
     setText('');
-    void sendToQaBrowser(value.trim());
+    void sendToQaBrowser(value.trim(), rules);
   };
 
   return (
@@ -194,18 +239,17 @@ function Chat() {
             ? <button type="button" className={SECONDARY} onClick={() => void stopQaBrowser()}><Square className="h-3.5 w-3.5" />Stop</button>
             : <button type="submit" aria-label="Send" className={PRIMARY} disabled={!text.trim()}><Send className="h-3.5 w-3.5" /></button>}
         </form>
-      ) : <p className="border-t border-slate-200 p-3 text-xs text-slate-500">The browser is closed. You can still save what was tested.</p>}
+      ) : <p className="border-t border-slate-200 p-3 text-xs text-slate-500">The browser is closed. You can still review and save what was tested.</p>}
     </section>
   );
 }
 
 type Tab = 'steps' | 'locators' | 'apis' | 'bugs';
 
-function Results({ project, activeEnv, onSaveQaCase, onLogBug, onJumpToCases, onOpenAutomationStudio }: Omit<Props, 'onUpdateAppDiscovery'>) {
+function Results({ project, activeEnv, notice, setNotice, onReview, onSaveQaCase, onLogBug, onJumpToCases, onJumpToRequirements, onOpenAutomationStudio }: Omit<Props, 'onUpdateAppDiscovery'> & { notice: string; setNotice: (text: string) => void; onReview: () => void }) {
   const qa = useQaBrowser();
   const [tab, setTab] = useState<Tab>('steps');
   const [saving, setSaving] = useState<QaFinishedTask | null>(null);
-  const [notice, setNotice] = useState('');
   const [logged, setLogged] = useState<string[]>([]);
   const locatorCount = qa.pages.reduce((n, p) => n + p.locators.length, 0);
   const latest = qa.finished[qa.finished.length - 1];
@@ -223,13 +267,28 @@ function Results({ project, activeEnv, onSaveQaCase, onLogBug, onJumpToCases, on
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-4 py-2 text-xs">
         <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
         <span className="min-w-0 flex-1 truncate font-mono text-slate-700" title={qa.view?.url}>{qa.view?.url ?? qa.startUrl}</span>
-        {latest && !qa.busy && <button type="button" className={SECONDARY} onClick={() => setSaving(latest)}><Save className="h-3.5 w-3.5" />Save as test case</button>}
+        {latest && !qa.busy && <button type="button" className={SECONDARY} onClick={() => setSaving(latest)}><Save className="h-3.5 w-3.5" />Save last test</button>}
+        {!qa.busy && qa.steps.some((s) => s.task > 0) && <button type="button" className={PRIMARY} onClick={onReview}><FileText className="h-3.5 w-3.5" />Review requirements &amp; tests</button>}
         <button type="button" className={SECONDARY} onClick={() => (qa.sessionId ? void closeQaBrowser() : resetQaBrowser())}><X className="h-3.5 w-3.5" />{qa.sessionId ? 'Close browser' : 'Start again'}</button>
       </div>
+
+      {(qa.running || qa.queue.length > 0 || qa.caseNotice) && (
+        <div role="status" className="flex flex-wrap items-center gap-3 border-b border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900">
+          <span className="min-w-0 flex-1">
+            {qa.running ? `Running ${qa.running.caseId}: ${qa.running.title}.` : qa.caseNotice}
+            {qa.queue.length > 0 && ` ${qa.queue.length} more to run.`}
+            {qa.waiting && (qa.running || qa.queue.length > 0) && ' Answer the question in the chat to continue.'}
+          </span>
+          {qa.queue.length > 0 && <button type="button" className="font-semibold hover:underline" onClick={clearQaCaseQueue}>Cancel the rest</button>}
+          {!qa.running && qa.caseNotice && <button type="button" className="font-semibold hover:underline" onClick={onJumpToCases}>Open test cases</button>}
+          {!qa.running && qa.caseNotice && <button type="button" aria-label="Dismiss" onClick={clearQaCaseNotice}><X className="h-3.5 w-3.5" /></button>}
+        </div>
+      )}
 
       {notice && (
         <div role="status" className="flex flex-wrap items-center gap-3 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-900">
           <Check className="h-3.5 w-3.5" /><span className="flex-1">{notice}</span>
+          <button type="button" className="font-semibold hover:underline" onClick={onJumpToRequirements}>Open requirements</button>
           <button type="button" className="font-semibold hover:underline" onClick={onJumpToCases}>Open test cases</button>
           {onOpenAutomationStudio && <button type="button" className="font-semibold hover:underline" onClick={onOpenAutomationStudio}>Open Automation Studio</button>}
           <button type="button" aria-label="Dismiss" onClick={() => setNotice('')}><X className="h-3.5 w-3.5" /></button>
