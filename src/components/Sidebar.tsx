@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   BarChart3,
   BookOpen,
+  Bot,
   Bug,
   CalendarRange,
   ChevronDown,
@@ -39,7 +40,7 @@ import { isBugActive, type QAProject } from '../types/qa';
 import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
 import type { AutomationSubTab } from './AutomationStudioView';
 
-export type DiscoveryNavTab = 'live' | 'repo' | 'map' | 'locators' | 'flows' | 'questions';
+export type DiscoveryNavTab = 'agent' | 'live' | 'repo' | 'map' | 'locators' | 'flows' | 'questions';
 
 export type WorkspaceView =
   | 'dashboard'
@@ -553,6 +554,39 @@ export function Sidebar({
                 type="button"
                 onClick={() => {
                   if (onSelectDiscoveryTab) {
+                    onSelectDiscoveryTab('agent');
+                  } else {
+                    onSelectView('discovery');
+                  }
+                  onCloseMobile();
+                }}
+                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  activeView === 'discovery' && activeDiscoveryTab === 'agent'
+                    ? 'bg-slate-100 text-slate-900 font-semibold'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <Bot
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      activeView === 'discovery' && activeDiscoveryTab === 'agent'
+                        ? 'text-blue-700'
+                        : 'text-blue-600'
+                    }`}
+                  />
+                  <span className="truncate">AI QA Agent</span>
+                </span>
+                {(activeProject?.appDiscovery?.agentFindings?.filter((f) => f.status === 'open').length ?? 0) > 0 && (
+                  <span className="font-mono text-[11px] font-semibold text-red-700 shrink-0 tabular-nums">
+                    {activeProject?.appDiscovery?.agentFindings?.filter((f) => f.status === 'open').length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (onSelectDiscoveryTab) {
                     onSelectDiscoveryTab('live');
                   } else {
                     onSelectView('discovery');
@@ -624,6 +658,7 @@ export function Sidebar({
                 }}
                 className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   activeView === 'discovery' &&
+                  activeDiscoveryTab !== 'agent' &&
                   activeDiscoveryTab !== 'locators' &&
                   activeDiscoveryTab !== 'live' &&
                   activeDiscoveryTab !== 'repo'
@@ -635,6 +670,7 @@ export function Sidebar({
                   <MapIcon
                     className={`h-3.5 w-3.5 shrink-0 ${
                       activeView === 'discovery' &&
+                      activeDiscoveryTab !== 'agent' &&
                       activeDiscoveryTab !== 'locators' &&
                       activeDiscoveryTab !== 'live' &&
                       activeDiscoveryTab !== 'repo'
@@ -653,6 +689,7 @@ export function Sidebar({
                   <span
                     className={
                       activeView === 'discovery' &&
+                      activeDiscoveryTab !== 'agent' &&
                       activeDiscoveryTab !== 'locators' &&
                       activeDiscoveryTab !== 'live' &&
                       activeDiscoveryTab !== 'repo'

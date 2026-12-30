@@ -206,6 +206,11 @@ export async function signInAccount(params: {
           `Demo admin account (${DEMO_ADMIN_SUPABASE_EMAIL}) is not seeded in Supabase yet or the password does not match. Run supabase/seed_demo_admin.sql in your Supabase SQL Editor, then sign in again.`,
         );
       }
+      if (/invalid path specified in request url/i.test(error.message)) {
+        throw new Error(
+          'Your Supabase URL includes an extra path (such as /rest/v1/). Set VITE_SUPABASE_URL to the base project URL only (https://<your-project-ref>.supabase.co) and reload.',
+        );
+      }
       throw new Error(error.message);
     }
 

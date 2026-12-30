@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -40,6 +41,7 @@ import {
   runAutonomousAppDiscovery,
 } from '../services/qaAgentApi';
 import type {
+  BugReport,
   DiscoveredAppFlow,
   DiscoveredAppPage,
   DiscoveredFunctionGroup,
@@ -67,6 +69,7 @@ import {
 } from '../utils/appDiscovery';
 import { formatKnowledgeBaseContext } from '../utils/knowledgeBasePrompt';
 import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
+import { AgenticBrowserPanel } from './AgenticBrowserPanel';
 import { GuidedExplorePanel } from './GuidedExplorePanel';
 import { RepoExplorePanel } from './RepoExplorePanel';
 
@@ -89,9 +92,11 @@ interface AppDiscoveryViewProps {
   onJumpToTestData: () => void;
   onOpenAutomationStudio?: () => void;
   onOpenFlowInExplore: (flow: DiscoveredAppFlow, baseUrl: string) => void;
+  onLogBug?: (bug: BugReport) => void;
+  onJumpToBugs?: () => void;
 }
 
-export type DiscoveryTab = 'live' | 'repo' | 'map' | 'locators' | 'flows' | 'questions';
+export type DiscoveryTab = 'agent' | 'live' | 'repo' | 'map' | 'locators' | 'flows' | 'questions';
 
 const VERIFICATION_STATUSES: LocatorVerificationStatus[] = ['Discovered', 'Verified', 'Locked'];
 const BRANCH_STATUSES: DiscoveryBranchStatus[] = ['Discovered', 'Needs Input', 'Skipped', 'Excluded'];
@@ -184,6 +189,8 @@ export function AppDiscoveryView({
   onJumpToTestData,
   onOpenAutomationStudio,
   onOpenFlowInExplore,
+  onLogBug,
+  onJumpToBugs,
 }: AppDiscoveryViewProps) {
   const discoveryState = useMemo(
     () => createInitialAppDiscoveryState(project.appDiscovery),
@@ -1322,6 +1329,24 @@ export function AppDiscoveryView({
         <div className="mt-4 -mb-5 flex items-center gap-6 border-t border-slate-100 pt-3 text-xs overflow-x-auto">
           <button
             type="button"
+            onClick={() => setActiveTab('agent')}
+            className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'agent'
+                ? 'border-blue-700 font-semibold text-blue-700'
+                : 'border-transparent font-medium text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Bot className="h-3.5 w-3.5" />
+            <span>AI QA Agent</span>
+            {(discoveryState.agentFindings?.filter((f) => f.status === 'open').length ?? 0) > 0 && (
+              <span className="font-mono text-[10px] font-semibold text-red-700 tabular-nums">
+                ({discoveryState.agentFindings?.filter((f) => f.status === 'open').length} bugs)
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('live')}
             className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'live'
@@ -1766,7 +1791,24 @@ export function AppDiscoveryView({
       )}
 
       {/* Main Content */}
-      {activeTab === 'live' ? (
+      {activeTab === 'agent' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50/70 px-6 py-5">
+          <AgenticBrowserPanel
+            project={project}
+            discoveryState={discoveryState}
+            environments={environments}
+            activeEnv={activeEnv}
+            onSelectEnvId={setSelectedEnvId}
+            onOpenProjectEnvironments={onOpenProjectEnvironments}
+            onUpdateAppDiscovery={onUpdateAppDiscovery}
+            onPromoteRequirements={onPromoteRequirements}
+            onLogBug={onLogBug}
+            onSwitchTab={setActiveTab}
+            onJumpToBugs={onJumpToBugs}
+            onJumpToRequirements={onJumpToRequirements}
+          />
+        </div>
+      ) : activeTab === 'live' ? (
         <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50/70 px-6 py-5">
           <GuidedExplorePanel
             project={project}

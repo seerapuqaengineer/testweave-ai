@@ -8,6 +8,7 @@ import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { registerAgenticQaRoutes } from './server/agenticQaEngine.ts';
 import { registerLocalWorkspaceRoutes } from './server/localWorkspaceStore.ts';
 import { readLocalFrameworkReport } from './server/reportParsers.ts';
 
@@ -637,6 +638,7 @@ async function createApp() {
   app.use(express.json({ limit: '5mb' }));
 
   registerLocalWorkspaceRoutes(app);
+  registerAgenticQaRoutes(app, getGeminiClient);
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok' });

@@ -925,7 +925,124 @@ export async function executeLocalPlaywright(
     body: JSON.stringify(request),
   });
 }
+export interface AgenticBrowserRunRequest {
+  projectName: string;
+  environmentName: string;
+  baseUrl: string;
+  goal: string;
+  viewport: import('../types/qa').AgentViewportPreset;
+  safeMode: boolean;
+  maxPages: number;
+  excludePatterns: string[];
+  knowledgeBaseContext?: string;
+}
 
+export interface AgenticBrowserDonePayload {
+  summary: string;
+  pages: DiscoveredAppPage[];
+  flows: DiscoveredAppFlow[];
+  bugs: import('../types/qa').AgentBugFinding[];
+  questions: DiscoveryAgentQuestion[];
+  playwrightSpec: string;
+  stats: {
+    pagesVisited: number;
+    locatorsCaptured: number;
+    flowsMapped: number;
+    bugsFound: number;
+    approvalsPending: number;
+    estimatedTokensSaved: number;
+  };
+}
 
+export interface AgenticBrowserCallbacks {
+  onTrace?: (step: import('../types/qa').AgentTraceStep) => void;
+  onSnapshot?: (snapshot: import('../types/qa').AgentPageSnapshot) => void;
+  onBug?: (bug: import('../types/qa').AgentBugFinding) => void;
+  onFlow?: (flow: DiscoveredAppFlow) => void;
+  onApproval?: (question: DiscoveryAgentQuestion) => void;
+  onDone?: (payload: AgenticBrowserDonePayload) => void;
+  onError?: (errorMessage: string) => void;
+}
 
+export async function runAgenticQaBrowser(
+  request: AgenticBrowserRunRequest,
+  callbacks: AgenticBrowserCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch('/api/agent/qa-browser/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    signal,
+  });
 
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => ({}));
+    const msg =
+      typeof errBody?.error === 'string' && errBody.error.trim()
+        ? errBody.error
+        : `Agent run failed with HTTP ${response.status}`;
+    throw new Error(msg);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error('Streaming response is not available in this browser.');
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const dispatchEvent = (rawBlock: string) => {
+    const lines = rawBlock.split('\n');
+    let eventName = 'message';
+    let dataLine = '';
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLine += line.slice(5).trim();
+      }
+    }
+    if (!dataLine) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(dataLine);
+    } catch {
+      return;
+    }
+
+    if (eventName === 'trace') {
+      callbacks.onTrace?.(parsed as import('../types/qa').AgentTraceStep);
+    } else if (eventName === 'snapshot') {
+      callbacks.onSnapshot?.(parsed as import('../types/qa').AgentPageSnapshot);
+    } else if (eventName === 'bug') {
+      callbacks.onBug?.(parsed as import('../types/qa').AgentBugFinding);
+    } else if (eventName === 'flow') {
+      callbacks.onFlow?.(parsed as DiscoveredAppFlow);
+    } else if (eventName === 'approval') {
+      callbacks.onApproval?.(parsed as DiscoveryAgentQuestion);
+    } else if (eventName === 'done') {
+      callbacks.onDone?.(parsed as AgenticBrowserDonePayload);
+    } else if (eventName === 'error') {
+      const e = parsed as { error?: string };
+      callbacks.onError?.(e.error || 'Agent encountered an unexpected error.');
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sepIdx = buffer.indexOf('\n\n');
+    while (sepIdx !== -1) {
+      const block = buffer.slice(0, sepIdx).trim();
+      buffer = buffer.slice(sepIdx + 2);
+      if (block) dispatchEvent(block);
+      sepIdx = buffer.indexOf('\n\n');
+    }
+  }
+  if (buffer.trim()) {
+    dispatchEvent(buffer.trim());
+  }
+}

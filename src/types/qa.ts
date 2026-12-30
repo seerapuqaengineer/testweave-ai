@@ -971,6 +971,92 @@ export interface ProjectRepoIntelligence {
   impactSummary?: string[];
 }
 
+export type AgentViewportPreset = 'desktop' | 'tablet' | 'mobile';
+
+export type AgentBugCategory =
+  | 'broken-link'
+  | 'http-error'
+  | 'security-header'
+  | 'accessibility'
+  | 'form-validation'
+  | 'seo-meta'
+  | 'ux-safety'
+  | 'functional';
+
+export interface AgentBugFinding {
+  id: string;
+  title: string;
+  description: string;
+  category: AgentBugCategory;
+  severity: TestSeverity;
+  priority: TestPriority;
+  routePattern: string;
+  sampleUrl?: string;
+  selector?: string;
+  httpStatus?: number;
+  evidence: string;
+  recommendation: string;
+  status: 'open' | 'logged' | 'dismissed';
+  loggedBugId?: string;
+  detectedAt: string;
+}
+
+export interface AgentSnapshotElement {
+  ref: string;
+  role: string;
+  label: string;
+  selector: string;
+  tier: DiscoveryLocatorTier;
+  region: DiscoveryRegionKind;
+  redacted?: boolean;
+  href?: string;
+  inputType?: string;
+  required?: boolean;
+}
+
+export interface AgentPageSnapshot {
+  url: string;
+  routePattern: string;
+  title: string;
+  httpStatus: number;
+  contentType: string;
+  viewport: AgentViewportPreset;
+  rawHtmlBytes: number;
+  snapshotBytes: number;
+  estimatedTokensSaved: number;
+  textTree: string;
+  elements: AgentSnapshotElement[];
+  headings: string[];
+  internalLinks: string[];
+  externalLinks: string[];
+  hasAuthGate: boolean;
+  hasDestructiveAction: boolean;
+  missingHeaders: string[];
+  capturedAt: string;
+}
+
+export type AgentTraceKind =
+  | 'status'
+  | 'tool_call'
+  | 'tool_result'
+  | 'snapshot'
+  | 'thought'
+  | 'bug'
+  | 'flow'
+  | 'approval'
+  | 'warning'
+  | 'done';
+
+export interface AgentTraceStep {
+  id: string;
+  kind: AgentTraceKind;
+  title: string;
+  detail?: string;
+  toolName?: string;
+  routePattern?: string;
+  timestamp: string;
+}
+
 export interface ProjectAppDiscoveryState {
   scope: DiscoveryScopeConfig;
   pages: DiscoveredAppPage[];
@@ -978,6 +1064,9 @@ export interface ProjectAppDiscoveryState {
   questions: DiscoveryAgentQuestion[];
   rememberedRules: RememberedDiscoveryRule[];
   repoIntelligence?: ProjectRepoIntelligence;
+  agentFindings?: AgentBugFinding[];
+  lastAgentTrace?: AgentTraceStep[];
+  lastAgentPlaywrightSpec?: string;
   lastCrawledAt?: string;
   lastEnvironmentName?: string;
   lastCrawlSummary?: string;

@@ -451,7 +451,8 @@ function WorkspaceShell({
     const tabParam = searchParams.get('tab');
     if (
       activeView === 'discovery' &&
-      (tabParam === 'live' ||
+      (tabParam === 'agent' ||
+        tabParam === 'live' ||
         tabParam === 'repo' ||
         tabParam === 'map' ||
         tabParam === 'locators' ||
@@ -2221,13 +2222,15 @@ function WorkspaceShell({
   const breadcrumbLeaf: Record<WorkspaceView, string> = {
     dashboard: dashboardTitle,
     discovery:
-      activeDiscoveryTab === 'live'
-        ? 'Explore System / Guided Walkthrough'
-        : activeDiscoveryTab === 'repo'
-          ? 'Explore System / Connect Git Repo'
-          : activeDiscoveryTab === 'locators'
-            ? 'Explore System / Locators'
-            : 'Explore System / App Map & Flows',
+      activeDiscoveryTab === 'agent'
+        ? 'Explore System / AI QA Agent'
+        : activeDiscoveryTab === 'live'
+          ? 'Explore System / Guided Walkthrough'
+          : activeDiscoveryTab === 'repo'
+            ? 'Explore System / Connect Git Repo'
+            : activeDiscoveryTab === 'locators'
+              ? 'Explore System / Locators'
+              : 'Explore System / App Map & Flows',
     generator:
       activeGeneratorTab === 'explore'
         ? 'AI Test Generator / Play, Explore & Generate'
@@ -2562,6 +2565,8 @@ function WorkspaceShell({
                     : flow.startRoute,
                 })
               }
+              onLogBug={handleSaveBug}
+              onJumpToBugs={() => setActiveView('bugs')}
             />
           )}
 
