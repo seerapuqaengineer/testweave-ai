@@ -793,6 +793,8 @@ export interface AutomationRunRecord {
   buildVersion: string;
   triggeredBy: string;
   selfHealingEnabled: boolean;
+  executionMode?: 'real-local' | 'real-ci-import' | 'simulated';
+  reportFormat?: 'playwright-json' | 'junit-xml' | 'trx-xml';
   startedAt: string;
   completedAt: string;
   totalDurationMs: number;
@@ -981,7 +983,45 @@ export type AgentBugCategory =
   | 'form-validation'
   | 'seo-meta'
   | 'ux-safety'
-  | 'functional';
+  | 'functional'
+  | 'console-error'
+  | 'network-error'
+  | 'performance';
+
+export type AgentRunnerMode = 'cdp' | 'local-playwright' | 'http-audit';
+
+export interface AgentConsoleEntry {
+  type: 'error' | 'warning' | 'pageerror';
+  text: string;
+  location?: string;
+}
+
+export interface AgentNetworkEntry {
+  url: string;
+  method: string;
+  status: number;
+  resourceType: string;
+  durationMs?: number;
+  failed: boolean;
+  failureText?: string;
+}
+
+export interface AgentPerformanceMetrics {
+  ttfbMs: number;
+  domContentLoadedMs: number;
+  loadEventMs: number;
+  fcpMs: number | null;
+  transferBytes: number;
+  requestCount: number;
+}
+
+export interface AgentCookieAudit {
+  name: string;
+  domain: string;
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: string;
+}
 
 export interface AgentBugFinding {
   id: string;
@@ -1021,6 +1061,7 @@ export interface AgentPageSnapshot {
   httpStatus: number;
   contentType: string;
   viewport: AgentViewportPreset;
+  runnerMode?: AgentRunnerMode;
   rawHtmlBytes: number;
   snapshotBytes: number;
   estimatedTokensSaved: number;
@@ -1032,6 +1073,11 @@ export interface AgentPageSnapshot {
   hasAuthGate: boolean;
   hasDestructiveAction: boolean;
   missingHeaders: string[];
+  screenshotDataUrl?: string;
+  consoleErrors?: AgentConsoleEntry[];
+  networkEntries?: AgentNetworkEntry[];
+  performanceMetrics?: AgentPerformanceMetrics;
+  cookieAudit?: AgentCookieAudit[];
   capturedAt: string;
 }
 

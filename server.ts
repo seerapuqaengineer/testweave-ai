@@ -10,7 +10,13 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { registerAgenticQaRoutes } from './server/agenticQaEngine.ts';
 import { registerLocalWorkspaceRoutes } from './server/localWorkspaceStore.ts';
-import { readLocalFrameworkReport } from './server/reportParsers.ts';
+import { buildGitHubActionsWorkflow, buildZipArchive } from './server/playwrightBridge.ts';
+import {
+  parseJUnitXmlReport,
+  parsePlaywrightJsonReport,
+  parseTrxXmlReport,
+  readLocalFrameworkReport,
+} from './server/reportParsers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3327,6 +3333,105 @@ ${JSON.stringify(safeSteps, null, 2)}`,
     }
   });
 
+  // --- Real Report Importer (Sync standalone CI / local Playwright JSON, JUnit XML, or TRX XML back to TestWeave) ---
+  app.post('/api/automation/import-report', (req: Request, res: Response) => {
+    try {
+      const { rawContent = '', format = 'auto', fileName = 'report' } = req.body ?? {};
+      const text = typeof rawContent === 'string' ? rawContent : JSON.stringify(rawContent);
+      if (!text.trim()) {
+        return res.status(400).json({ error: 'Paste or upload a valid Playwright JSON, JUnit XML, or TRX XML report.' });
+      }
+      if (text.length > 4_500_000) {
+        return res.status(400).json({ error: 'Report file is too large (max 4.5 MB).' });
+      }
+
+      const trimmed = text.trim();
+      const lowerName = String(fileName).toLowerCase();
+      let detectedFormat: 'playwright-json' | 'junit-xml' | 'trx-xml' = 'playwright-json';
+
+      if (format === 'playwright-json' || format === 'junit-xml' || format === 'trx-xml') {
+        detectedFormat = format;
+      } else if (trimmed.startsWith('{') || lowerName.endsWith('.json')) {
+        detectedFormat = 'playwright-json';
+      } else if (trimmed.includes('<UnitTestResult') || lowerName.endsWith('.trx')) {
+        detectedFormat = 'trx-xml';
+      } else if (trimmed.includes('<testcase') || trimmed.includes('<testsuite') || lowerName.endsWith('.xml')) {
+        detectedFormat = 'junit-xml';
+      } else {
+        return res.status(400).json({
+          error: 'Could not detect report format. Upload a Playwright results.json, JUnit XML, or .NET TRX file.',
+        });
+      }
+
+      const parsed =
+        detectedFormat === 'playwright-json'
+          ? parsePlaywrightJsonReport(trimmed)
+          : detectedFormat === 'trx-xml'
+            ? parseTrxXmlReport(trimmed, String(fileName))
+            : parseJUnitXmlReport(trimmed, String(fileName));
+
+      return res.json({
+        executionMode: 'real-ci-import',
+        reportFormat: detectedFormat,
+        passed: parsed.passed,
+        failed: parsed.failed,
+        skipped: parsed.skipped,
+        totalDurationMs: parsed.results.reduce((sum, r) => sum + (r.durationMs || 0), 0),
+        results: parsed.results,
+      });
+    } catch (err: unknown) {
+      return res.status(400).json({
+        error: err instanceof Error ? `Failed to parse report: ${err.message}` : 'Invalid report content.',
+      });
+    }
+  });
+
+  // --- One-Click Standalone Playwright ZIP Export ---
+  app.post('/api/automation/export-zip', (req: Request, res: Response) => {
+    try {
+      const {
+        projectKey = 'qa-suite',
+        framework = 'playwright-ts',
+        files = [],
+        includeCiWorkflow = true,
+      } = req.body ?? {};
+
+      if (!Array.isArray(files) || files.length === 0) {
+        return res.status(400).json({ error: 'Provide at least one generated framework file to export.' });
+      }
+
+      const sanitizedFiles = files
+        .slice(0, 120)
+        .filter((f): f is { path: string; content: string } => Boolean(f && typeof f.path === 'string' && typeof f.content === 'string'));
+
+      if (includeCiWorkflow) {
+        const hasWorkflow = sanitizedFiles.some((f) => f.path.includes('.github/workflows/'));
+        if (!hasWorkflow) {
+          const originHeader = `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
+          sanitizedFiles.push({
+            path: '.github/workflows/playwright.yml',
+            content: buildGitHubActionsWorkflow(String(framework), originHeader),
+          });
+        }
+      }
+
+      const safeSlug = String(projectKey)
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'qa-playwright';
+
+      const zipBuf = buildZipArchive(sanitizedFiles);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}-${String(framework)}.zip"`);
+      res.setHeader('Content-Length', String(zipBuf.length));
+      return res.send(zipBuf);
+    } catch (err: unknown) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to generate ZIP archive.',
+      });
+    }
+  });
+
   // --- AI Playwright Execution Engine (Runs selected cases or full cycle, updates step results + traces) ---
   app.post('/api/agent/execute-playwright', async (req: Request, res: Response) => {
     try {
@@ -3573,9 +3678,11 @@ ${JSON.stringify(safeSteps, null, 2)}`,
       });
 
       return res.json({
+        executionMode: 'simulated',
+        disclaimer: 'AI-simulated execution — no real Chromium browser was launched. Export the standalone Playwright ZIP or run locally/CI for verified browser results.',
         summary: String(
           parsed.summary ||
-            `AI Playwright completed ${normalizedResults.length} test case(s) on ${environmentName} (${browser}).`,
+            `AI Playwright (simulated) completed ${normalizedResults.length} test case(s) on ${environmentName} (${browser}).`,
         ),
         results: normalizedResults,
       });

@@ -5,15 +5,23 @@ import {
   CheckCircle2,
   Download,
   Loader2,
+  Package,
   Pencil,
   Play,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   Wrench,
+  X,
   XCircle,
 } from 'lucide-react';
-import { diagnoseAndHealLocator, type SelfHealLocatorResponse } from '../services/qaAgentApi';
+import {
+  diagnoseAndHealLocator,
+  downloadPlaywrightZip,
+  importAutomationReport,
+  type SelfHealLocatorResponse,
+} from '../services/qaAgentApi';
 import type {
   AutomationBrowser,
   AutomationRunRecord,
@@ -73,9 +81,15 @@ export function AutomationRunnerReportsPanel({
   const [confirmDeleteHealId, setConfirmDeleteHealId] = useState<string | null>(null);
   const [confirmDeleteRunId, setConfirmDeleteRunId] = useState<string | null>(null);
   const [selfHealingEnabled, setSelfHealingEnabled] = useState<boolean>(workspace.autoSelfHeal);
-  const [simulateDrift, setSimulateDrift] = useState<boolean>(true);
+  const [simulateDrift, setSimulateDrift] = useState<boolean>(false);
 
   const [isRunning, setIsRunning] = useState(false);
+  const [isExportingZip, setIsExportingZip] = useState(false);
+  const [showImportDrawer, setShowImportDrawer] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importFileName, setImportFileName] = useState('results.json');
+  const [isImporting, setIsImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [liveLog, setLiveLog] = useState<string[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(workspace.runs[0]?.id ?? null);
 
@@ -222,8 +236,9 @@ export function AutomationRunnerReportsPanel({
       viewport: chosenEnv.viewport,
       headless,
       buildVersion: buildVersion.trim() || project.releaseVersion,
-      triggeredBy: 'QA Engineer',
+      triggeredBy: 'QA Engineer (Simulated)',
       selfHealingEnabled,
+      executionMode: 'simulated',
       startedAt,
       completedAt,
       totalDurationMs,
@@ -244,9 +259,109 @@ export function AutomationRunnerReportsPanel({
     setSelectedRunId(runRecord.id);
     setLiveLog((prev) => [
       ...prev,
-      `Completed ${runId}: ${runRecord.passed} Pass · ${runRecord.healed} Healed · ${runRecord.failed} Fail (${(totalDurationMs / 1000).toFixed(1)}s)`,
+      `Completed simulated ${runId}: ${runRecord.passed} Pass · ${runRecord.healed} Healed · ${runRecord.failed} Fail (${(totalDurationMs / 1000).toFixed(1)}s)`,
     ]);
     setIsRunning(false);
+  };
+
+  const handleExportStandaloneZip = async () => {
+    if (workspace.files.length === 0) return;
+    setIsExportingZip(true);
+    setImportError(null);
+    try {
+      const zipName = await downloadPlaywrightZip({
+        projectKey: project.key,
+        framework: workspace.framework,
+        files: workspace.files.map((f) => ({ path: f.path, content: f.content })),
+        includeCiWorkflow: true,
+      });
+      setLiveLog((prev) => [...prev, `Exported standalone framework archive: ${zipName}`]);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Unable to export framework ZIP.');
+    } finally {
+      setIsExportingZip(false);
+    }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportFileName(file.name);
+    const text = await file.text();
+    setImportText(text);
+    setImportError(null);
+  };
+
+  const handleImportReportSubmit = async () => {
+    if (!importText.trim()) {
+      setImportError('Upload or paste a Playwright JSON, JUnit XML, or TRX XML report.');
+      return;
+    }
+    setIsImporting(true);
+    setImportError(null);
+    try {
+      const parsed = await importAutomationReport({
+        rawContent: importText,
+        format: 'auto',
+        fileName: importFileName,
+      });
+      const now = new Date().toISOString();
+      const runNum = workspace.runs.length + 1;
+      const runId = `AR-${String(runNum).padStart(3, '0')}`;
+      const results: AutomationScenarioResult[] = parsed.results.map((r, idx) => ({
+        testCaseId: `IMP-${String(idx + 1).padStart(3, '0')}`,
+        title: r.title,
+        moduleName: r.file || 'Imported Suite',
+        filePath: r.file || importFileName,
+        status: r.status,
+        durationMs: r.durationMs,
+        ...(r.errorMessage ? { errorMessage: r.errorMessage } : {}),
+        logs: [
+          `Imported from ${importFileName} (${parsed.reportFormat})`,
+          ...(r.errorMessage ? [r.errorMessage] : []),
+        ],
+      }));
+      const runRecord: AutomationRunRecord = {
+        id: runId,
+        name: `Imported Report · ${importFileName}`,
+        framework: workspace.framework,
+        environmentName: chosenEnv?.name ?? 'CI',
+        baseUrl: chosenEnv?.baseUrl ?? '',
+        browser: selectedBrowser,
+        viewport: chosenEnv?.viewport ?? '1440x900',
+        headless: true,
+        buildVersion: buildVersion.trim() || project.releaseVersion,
+        triggeredBy: 'CI / Local Report Import',
+        selfHealingEnabled: false,
+        executionMode: 'real-ci-import',
+        reportFormat: parsed.reportFormat,
+        startedAt: now,
+        completedAt: now,
+        totalDurationMs: parsed.totalDurationMs,
+        passed: parsed.passed,
+        failed: parsed.failed,
+        healed: 0,
+        skipped: parsed.skipped,
+        results,
+      };
+      onUpdateWorkspace((ws) => ({
+        ...ws,
+        updatedAt: now,
+        runs: [runRecord, ...ws.runs],
+      }));
+      onRecordRunActivity(runRecord);
+      setSelectedRunId(runRecord.id);
+      setLiveLog((prev) => [
+        ...prev,
+        `Imported real ${parsed.reportFormat} report (${runId}): ${parsed.passed} Pass · ${parsed.failed} Fail · ${parsed.skipped} Skipped`,
+      ]);
+      setImportText('');
+      setShowImportDrawer(false);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Unable to import report.');
+    } finally {
+      setIsImporting(false);
+    }
   };
 
   const handleDiagnoseLocator = async (e: React.FormEvent) => {
@@ -668,31 +783,124 @@ export function AutomationRunnerReportsPanel({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="font-display text-sm font-semibold text-slate-900">
-              Execute Automated Scenarios
+              Execute &amp; Import Automation Reports
             </h2>
             <p className="text-xs text-slate-500">
-              Choose the target environment, browser, and self-healing mode. Every run captures full environment telemetry.
+              Export a standalone Playwright ZIP to run headless locally or in CI, then import{' '}
+              <code className="font-mono text-slate-700">results.json</code> / JUnit XML / TRX for real results.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={isRunning || allScenarios.length === 0}
-            onClick={handleExecuteSuite}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            {isRunning ? (
-              <>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowImportDrawer((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Import Report</span>
+            </button>
+            <button
+              type="button"
+              disabled={isExportingZip || workspace.files.length === 0}
+              onClick={handleExportStandaloneZip}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+            >
+              {isExportingZip ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Executing {allScenarios.length} Scenarios...</span>
-              </>
-            ) : (
-              <>
-                <Play className="h-3.5 w-3.5" />
-                <span>Run All {allScenarios.length} Scenarios</span>
-              </>
-            )}
-          </button>
+              ) : (
+                <Package className="h-3.5 w-3.5" />
+              )}
+              <span>Export ZIP</span>
+            </button>
+            <button
+              type="button"
+              disabled={isRunning || allScenarios.length === 0}
+              onClick={handleExecuteSuite}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+            >
+              {isRunning ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Simulating ({allScenarios.length})...</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5" />
+                  <span>Run Demo Simulation</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
+
+        {showImportDrawer && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-900">
+                  Import Real Headless Report (Playwright JSON, JUnit XML, or .NET TRX)
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  Upload or paste the report emitted by your local or CI Playwright run to record real pass/fail results.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowImportDrawer(false)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
+                <Upload className="h-3.5 w-3.5" />
+                <span>Choose Report File</span>
+                <input
+                  type="file"
+                  accept=".json,.xml,.trx,application/json,text/xml"
+                  onChange={handleImportFile}
+                  className="sr-only"
+                />
+              </label>
+              <span className="font-mono text-[11px] text-slate-500">{importFileName}</span>
+            </div>
+            <textarea
+              rows={5}
+              value={importText}
+              onChange={(e) => {
+                setImportText(e.target.value);
+                setImportError(null);
+              }}
+              placeholder="Paste contents of playwright-report/results.json, junit.xml, or TestResults/*.trx..."
+              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-[11px] text-slate-900"
+            />
+            {importError && (
+              <div className="flex items-center gap-1.5 text-xs text-red-700">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>{importError}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowImportDrawer(false)}
+                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isImporting || !importText.trim()}
+                onClick={handleImportReportSubmit}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                {isImporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                <span>Parse &amp; Save Run</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div>
@@ -763,7 +971,7 @@ export function AutomationRunnerReportsPanel({
                 checked={simulateDrift}
                 onChange={(e) => setSimulateDrift(e.target.checked)}
               />
-              <span>Test drift recovery on run</span>
+              <span>Simulate selector drift (demo)</span>
             </label>
           </div>
         </div>
@@ -820,6 +1028,14 @@ export function AutomationRunnerReportsPanel({
                         <span className="text-blue-700">{run.healed} Healed</span>
                         {' · '}
                         <span className="text-red-700">{run.failed} Fail</span>
+                        <span className="text-slate-400">
+                          {' · '}
+                          {run.executionMode === 'real-ci-import'
+                            ? 'CI Import'
+                            : run.executionMode === 'real-local'
+                              ? 'Local Run'
+                              : 'Simulated'}
+                        </span>
                       </div>
                     </button>
 

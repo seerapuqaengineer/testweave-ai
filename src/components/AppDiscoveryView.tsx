@@ -31,7 +31,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { resumeDiscoveryBranch } from '../services/qaAgentApi';
+import { resumeAgenticQaBranch } from '../services/qaAgentApi';
 import type {
   BugReport,
   DiscoveredAppFlow,
@@ -449,7 +449,7 @@ export function AppDiscoveryView({
           ]
         : discoveryState.rememberedRules;
 
-      const resumeRes = await resumeDiscoveryBranch({
+      const resumeRes = await resumeAgenticQaBranch({
         projectName: project.name,
         environmentName: activeEnv.name,
         baseUrl: targetUrl.trim(),
@@ -457,11 +457,16 @@ export function AppDiscoveryView({
         question,
         answer: answerText,
         existingRoutes: discoveryState.pages.map((p) => p.routePattern),
-        rememberedRules: updatedRules,
       });
 
       const mergedPages = mergeDiscoveredPages(discoveryState.pages, resumeRes.pages);
       const mergedFlows = mergeDiscoveredFlows(discoveryState.flows, resumeRes.flows);
+      const existingBugs = discoveryState.agentFindings ?? [];
+      const bugKeys = new Set(existingBugs.map((b) => `${b.routePattern}::${b.title.toLowerCase()}`));
+      const nextBugs = [
+        ...existingBugs,
+        ...(resumeRes.bugs ?? []).filter((b) => !bugKeys.has(`${b.routePattern}::${b.title.toLowerCase()}`)),
+      ];
       const updatedQuestions = discoveryState.questions.map((q) =>
         q.id === question.id
           ? {
@@ -480,6 +485,7 @@ export function AppDiscoveryView({
         flows: mergedFlows,
         questions: updatedQuestions,
         rememberedRules: updatedRules,
+        agentFindings: nextBugs,
         lastCrawlSummary: resumeRes.resumeSummary,
       });
 

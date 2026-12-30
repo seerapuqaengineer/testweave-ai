@@ -489,6 +489,8 @@ export interface PlaywrightCaseExecutionResult {
 }
 
 export interface ExecutePlaywrightResponse {
+  executionMode?: 'simulated' | 'real-local' | 'real-ci-import';
+  disclaimer?: string;
   summary: string;
   results: PlaywrightCaseExecutionResult[];
 }
@@ -935,6 +937,114 @@ export interface AgenticBrowserRunRequest {
   maxPages: number;
   excludePatterns: string[];
   knowledgeBaseContext?: string;
+  storageState?: Record<string, unknown>;
+}
+
+export interface RunnerCapabilitiesResponse {
+  mode: import('../types/qa').AgentRunnerMode;
+  localPlaywrightAvailable: boolean;
+  cdpConfigured: boolean;
+  cdpProviderHint: string | null;
+  realBrowserReady: boolean;
+  capabilities: {
+    ariaSnapshot: boolean;
+    screenshots: boolean;
+    consoleErrors: boolean;
+    networkFailures: boolean;
+    performanceVitals: boolean;
+    cookieAudit: boolean;
+    authStorageState: boolean;
+  };
+  setupNote: string;
+}
+
+export async function fetchRunnerCapabilities(): Promise<RunnerCapabilitiesResponse> {
+  return fetchAgentJson<RunnerCapabilitiesResponse>('/api/agent/runner-capabilities', {
+    method: 'GET',
+  }, 0);
+}
+
+export async function resumeAgenticQaBranch(request: {
+  projectName: string;
+  environmentName: string;
+  baseUrl: string;
+  safeMode: boolean;
+  question: DiscoveryAgentQuestion;
+  answer: string;
+  existingRoutes: string[];
+  knowledgeBaseContext?: string;
+  storageState?: Record<string, unknown>;
+}): Promise<{
+  resumeSummary: string;
+  runnerMode: import('../types/qa').AgentRunnerMode;
+  pages: DiscoveredAppPage[];
+  flows: DiscoveredAppFlow[];
+  bugs: import('../types/qa').AgentBugFinding[];
+  snapshot: import('../types/qa').AgentPageSnapshot;
+}> {
+  return fetchAgentJson('/api/agent/qa-browser/resume', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+}
+
+export interface ImportedAutomationReportResponse {
+  executionMode: 'real-ci-import';
+  reportFormat: 'playwright-json' | 'junit-xml' | 'trx-xml';
+  passed: number;
+  failed: number;
+  skipped: number;
+  totalDurationMs: number;
+  results: Array<{
+    title: string;
+    file: string;
+    status: 'Pass' | 'Fail' | 'Skipped';
+    durationMs: number;
+    errorMessage?: string;
+  }>;
+}
+
+export async function importAutomationReport(request: {
+  rawContent: string;
+  format?: 'auto' | 'playwright-json' | 'junit-xml' | 'trx-xml';
+  fileName?: string;
+}): Promise<ImportedAutomationReportResponse> {
+  return fetchAgentJson<ImportedAutomationReportResponse>('/api/automation/import-report', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+}
+
+export async function downloadPlaywrightZip(request: {
+  projectKey: string;
+  framework: string;
+  files: Array<{ path: string; content: string }>;
+  includeCiWorkflow?: boolean;
+}): Promise<string> {
+  const response = await fetch('/api/automation/export-zip', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => ({}));
+    throw new Error(
+      typeof errBody?.error === 'string' && errBody.error.trim()
+        ? errBody.error
+        : `ZIP export failed (HTTP ${response.status})`,
+    );
+  }
+  const blob = await response.blob();
+  const safeName = `${request.projectKey.toLowerCase().replace(/[^a-z0-9-_]+/g, '-') || 'qa'}-${request.framework}.zip`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = safeName;
+  a.click();
+  URL.revokeObjectURL(url);
+  return safeName;
 }
 
 export interface AgenticBrowserDonePayload {

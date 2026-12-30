@@ -1,6 +1,18 @@
 import { GoogleGenAI } from '@google/genai';
 import crypto from 'crypto';
 import type { Express, Request, Response } from 'express';
+import {
+  buildScopedCookieHeader,
+  captureWithPlaywrightIfAvailable,
+  getRunnerCapabilities,
+  sanitizeStorageState,
+  type BrowserConsoleEntry,
+  type BrowserCookieAudit,
+  type BrowserNetworkEntry,
+  type BrowserPerformanceMetrics,
+  type RunnerMode,
+  type SafeStorageState,
+} from './playwrightBridge.ts';
 
 // ---------------------------------------------------------------------------
 // Shared Safe Public URL Validation (blocks loopback, private, metadata IPs)
@@ -89,11 +101,12 @@ function stripTags(html: string): string {
 
 function safeFetchManualRedirect(
   url: string,
-  options: { method?: 'GET' | 'HEAD'; timeoutMs?: number } = {},
+  options: { method?: 'GET' | 'HEAD'; timeoutMs?: number; cookieHeader?: string } = {},
   maxHops = 4,
 ): Promise<{ response: globalThis.Response; finalUrl: string } | { error: string }> {
   return (async () => {
     let currentUrl = url;
+    const initialOrigin = validateSafeHttpUrl(url)?.origin;
     for (let hop = 0; hop <= maxHops; hop++) {
       const parsed = validateSafeHttpUrl(currentUrl);
       if (!parsed) {
@@ -102,14 +115,18 @@ function safeFetchManualRedirect(
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 6500);
       try {
+        const headers: Record<string, string> = {
+          'User-Agent': 'TestWeave-Agentic-QA/1.0 (BrowserQA-Mode)',
+          Accept: 'text/html,application/xhtml+xml,application/json;q=0.8,*/*;q=0.5',
+        };
+        if (options.cookieHeader && initialOrigin && parsed.origin === initialOrigin) {
+          headers.Cookie = options.cookieHeader;
+        }
         const res = await fetch(parsed.toString(), {
           method: options.method ?? 'GET',
           redirect: 'manual',
           signal: controller.signal,
-          headers: {
-            'User-Agent': 'TestWeave-Agentic-QA/1.0 (BrowserQA-Mode)',
-            Accept: 'text/html,application/xhtml+xml,application/json;q=0.8,*/*;q=0.5',
-          },
+          headers,
         });
         clearTimeout(timer);
         if (res.status >= 300 && res.status < 400) {
@@ -165,7 +182,10 @@ export interface AutoBugFinding {
     | 'form-validation'
     | 'seo-meta'
     | 'ux-safety'
-    | 'functional';
+    | 'functional'
+    | 'console-error'
+    | 'network-error'
+    | 'performance';
   severity: 'Critical' | 'High' | 'Medium' | 'Low';
   priority: 'P0' | 'P1' | 'P2' | 'P3';
   routePattern: string;
@@ -185,6 +205,7 @@ export interface PageSnapshotResult {
   httpStatus: number;
   contentType: string;
   viewport: 'desktop' | 'tablet' | 'mobile';
+  runnerMode: RunnerMode;
   rawHtmlBytes: number;
   snapshotBytes: number;
   estimatedTokensSaved: number;
@@ -196,6 +217,11 @@ export interface PageSnapshotResult {
   hasAuthGate: boolean;
   hasDestructiveAction: boolean;
   missingHeaders: string[];
+  screenshotDataUrl?: string;
+  consoleErrors?: BrowserConsoleEntry[];
+  networkEntries?: BrowserNetworkEntry[];
+  performanceMetrics?: BrowserPerformanceMetrics;
+  cookieAudit?: BrowserCookieAudit[];
   findings: AutoBugFinding[];
   isSpa: boolean;
   spaRoutes: string[];
@@ -211,6 +237,7 @@ export async function snapshotAndAuditPage(params: {
   baseOrigin: string;
   viewport?: 'desktop' | 'tablet' | 'mobile';
   safeMode?: boolean;
+  storageState?: SafeStorageState;
 }): Promise<PageSnapshotResult> {
   const viewport = params.viewport ?? 'desktop';
   const now = new Date().toISOString();
@@ -227,6 +254,7 @@ export async function snapshotAndAuditPage(params: {
       rawHtmlBytes: 0,
       snapshotBytes: 0,
       estimatedTokensSaved: 0,
+      runnerMode: 'http-audit',
       textTree: `[BLOCKED] Non-public or invalid URL: ${params.url}`,
       elements: [],
       headings: [],
@@ -242,56 +270,112 @@ export async function snapshotAndAuditPage(params: {
     };
   }
 
-  const fetched = await safeFetchManualRedirect(parsedReq.toString(), { method: 'GET', timeoutMs: 7000 });
-  if ('error' in fetched) {
-    const rp = normalizeRoutePattern(parsedReq.pathname);
-    return {
-      url: parsedReq.toString(),
-      routePattern: rp,
-      title: `Unreachable (${rp})`,
-      httpStatus: 0,
-      contentType: '',
-      viewport,
-      rawHtmlBytes: 0,
-      snapshotBytes: 0,
-      estimatedTokensSaved: 0,
-      textTree: `[UNREACHABLE] ${parsedReq.toString()} — ${fetched.error}`,
-      elements: [],
-      headings: [],
-      internalLinks: [],
-      externalLinks: [],
-      hasAuthGate: false,
-      hasDestructiveAction: false,
-      missingHeaders: [],
-      findings: [
-        {
-          id: makeFindingId(),
-          title: `Route ${rp} unreachable`,
-          description: `Automated agent could not fetch ${parsedReq.toString()} during exploration.`,
-          category: 'http-error',
-          severity: 'High',
-          priority: 'P1',
-          routePattern: rp,
-          sampleUrl: parsedReq.toString(),
-          evidence: fetched.error,
-          recommendation: 'Verify DNS, TLS certificate, uptime, and firewall/CORS accessibility for this route.',
-          status: 'open',
-          detectedAt: now,
-        },
-      ],
-      isSpa: false,
-      spaRoutes: [],
-      capturedAt: now,
-    };
+  // Prefer real Playwright/CDP headless Chromium when configured; fall back cleanly to HTTP fetch
+  const pwEvidence = await captureWithPlaywrightIfAvailable({
+    url: parsedReq.toString(),
+    viewport,
+    storageState: params.storageState,
+    timeoutMs: 14000,
+  });
+
+  const runnerCaps = getRunnerCapabilities();
+  let runnerMode: RunnerMode = 'http-audit';
+  let finalUrl = parsedReq.toString();
+  let httpStatus = 0;
+  let httpStatusText = '';
+  let contentType = 'text/html';
+  let rawHtml = '';
+  let getHeader: (name: string) => string | null = () => null;
+  let screenshotDataUrl: string | undefined;
+  let consoleErrors: BrowserConsoleEntry[] | undefined;
+  let networkEntries: BrowserNetworkEntry[] | undefined;
+  let performanceMetrics: BrowserPerformanceMetrics | undefined;
+  let cookieAudit: BrowserCookieAudit[] | undefined;
+  let pwAriaSnapshot = '';
+
+  if (pwEvidence) {
+    runnerMode = runnerCaps.mode;
+    finalUrl = pwEvidence.finalUrl || parsedReq.toString();
+    httpStatus = pwEvidence.httpStatus;
+    contentType = pwEvidence.headers['content-type'] || 'text/html';
+    rawHtml = pwEvidence.html.slice(0, 180_000);
+    const lowerHeaders = Object.fromEntries(
+      Object.entries(pwEvidence.headers).map(([k, v]) => [k.toLowerCase(), v]),
+    );
+    getHeader = (name: string) => lowerHeaders[name.toLowerCase()] ?? null;
+    screenshotDataUrl = pwEvidence.screenshotDataUrl;
+    consoleErrors = pwEvidence.consoleErrors;
+    networkEntries = pwEvidence.networkEntries;
+    performanceMetrics = pwEvidence.performanceMetrics;
+    cookieAudit = pwEvidence.cookieAudit;
+    pwAriaSnapshot = pwEvidence.ariaSnapshot;
+  } else {
+    const cookieHeader = buildScopedCookieHeader(params.storageState, parsedReq);
+    const fetched = await safeFetchManualRedirect(parsedReq.toString(), {
+      method: 'GET',
+      timeoutMs: 7000,
+      cookieHeader,
+    });
+    if ('error' in fetched) {
+      const rp = normalizeRoutePattern(parsedReq.pathname);
+      return {
+        url: parsedReq.toString(),
+        routePattern: rp,
+        title: `Unreachable (${rp})`,
+        httpStatus: 0,
+        contentType: '',
+        viewport,
+        runnerMode: 'http-audit',
+        rawHtmlBytes: 0,
+        snapshotBytes: 0,
+        estimatedTokensSaved: 0,
+        textTree: `[UNREACHABLE] ${parsedReq.toString()} — ${fetched.error}`,
+        elements: [],
+        headings: [],
+        internalLinks: [],
+        externalLinks: [],
+        hasAuthGate: false,
+        hasDestructiveAction: false,
+        missingHeaders: [],
+        findings: [
+          {
+            id: makeFindingId(),
+            title: `Route ${rp} unreachable`,
+            description: `Automated agent could not fetch ${parsedReq.toString()} during exploration.`,
+            category: 'http-error',
+            severity: 'High',
+            priority: 'P1',
+            routePattern: rp,
+            sampleUrl: parsedReq.toString(),
+            evidence: fetched.error,
+            recommendation: 'Verify DNS, TLS certificate, uptime, and firewall/CORS accessibility for this route.',
+            status: 'open',
+            detectedAt: now,
+          },
+        ],
+        isSpa: false,
+        spaRoutes: [],
+        capturedAt: now,
+      };
+    }
+    const { response: res, finalUrl: resolvedFinalUrl } = fetched;
+    finalUrl = resolvedFinalUrl;
+    httpStatus = res.status;
+    httpStatusText = res.statusText || '';
+    contentType = res.headers.get('content-type') || '';
+    rawHtml = (await res.text()).slice(0, 180_000);
+    getHeader = (name: string) => res.headers.get(name);
   }
 
-  const { response: res, finalUrl } = fetched;
   const finalParsed = new URL(finalUrl);
   const routePattern = normalizeRoutePattern(finalParsed.pathname);
-  const contentType = res.headers.get('content-type') || '';
-  const rawHtml = (await res.text()).slice(0, 180_000);
   const rawHtmlBytes = Buffer.byteLength(rawHtml, 'utf8');
   const findings: AutoBugFinding[] = [];
+  const res = {
+    status: httpStatus,
+    statusText: httpStatusText,
+    headers: { get: getHeader },
+  };
 
   // 1. HTTP status check
   if (res.status >= 400) {
@@ -754,15 +838,97 @@ export async function snapshotAndAuditPage(params: {
     }
   }
 
+  // Real Playwright/CDP runtime evidence checks (console errors, failed XHR/fetch, cookie flags, slow load)
+  if (consoleErrors && consoleErrors.length > 0) {
+    const severeConsole = consoleErrors.filter((c) => c.type === 'pageerror' || c.type === 'error');
+    if (severeConsole.length > 0) {
+      findings.push({
+        id: makeFindingId(),
+        title: `${severeConsole.length} runtime console/JS error(s) on ${routePattern}`,
+        description: 'Unhandled JavaScript exceptions or console errors occurred while rendering this route in Chromium.',
+        category: 'console-error',
+        severity: severeConsole.some((c) => c.type === 'pageerror') ? 'High' : 'Medium',
+        priority: 'P1',
+        routePattern,
+        sampleUrl: finalUrl,
+        evidence: severeConsole.slice(0, 3).map((e) => e.text).join(' | ').slice(0, 320),
+        recommendation: 'Fix the failing script or unhandled promise rejection and re-run verification.',
+        status: 'open',
+        detectedAt: now,
+      });
+    }
+  }
+  if (networkEntries && networkEntries.length > 0) {
+    const failedReqs = networkEntries.filter((n) => n.failed);
+    if (failedReqs.length > 0) {
+      findings.push({
+        id: makeFindingId(),
+        title: `${failedReqs.length} failed network request(s) on ${routePattern}`,
+        description: 'One or more API/XHR or asset requests returned 4xx/5xx or failed to complete during page load.',
+        category: 'network-error',
+        severity: failedReqs.some((n) => n.status >= 500 || n.status === 0) ? 'High' : 'Medium',
+        priority: 'P1',
+        routePattern,
+        sampleUrl: finalUrl,
+        evidence: failedReqs.slice(0, 3).map((n) => `${n.method} ${n.url} (${n.status || n.failureText || 'ERR'})`).join(' | ').slice(0, 320),
+        recommendation: 'Resolve the broken endpoint, CORS policy, or missing asset before release.',
+        status: 'open',
+        detectedAt: now,
+      });
+    }
+  }
+  if (cookieAudit && cookieAudit.length > 0 && finalParsed.protocol === 'https:') {
+    const insecureCookies = cookieAudit.filter((c) => !c.secure || !c.httpOnly);
+    if (insecureCookies.length > 0) {
+      findings.push({
+        id: makeFindingId(),
+        title: `${insecureCookies.length} cookie(s) missing Secure/HttpOnly flag on ${routePattern}`,
+        description: 'Cookies without Secure or HttpOnly flags are exposed to interception or client-side scripts.',
+        category: 'security-header',
+        severity: 'Medium',
+        priority: 'P2',
+        routePattern,
+        sampleUrl: finalUrl,
+        evidence: insecureCookies
+          .slice(0, 4)
+          .map((c) => `${c.name} (Secure=${c.secure}, HttpOnly=${c.httpOnly}, SameSite=${c.sameSite})`)
+          .join(', '),
+        recommendation: 'Set Secure, HttpOnly, and SameSite=Lax/Strict flags on session and sensitive cookies.',
+        status: 'open',
+        detectedAt: now,
+      });
+    }
+  }
+  if (performanceMetrics && (performanceMetrics.ttfbMs > 1500 || (performanceMetrics.fcpMs ?? 0) > 3500)) {
+    findings.push({
+      id: makeFindingId(),
+      title: `Slow initial render on ${routePattern}`,
+      description: 'Page timing exceeded target responsiveness thresholds during headless Chromium load.',
+      category: 'performance',
+      severity: 'Low',
+      priority: 'P3',
+      routePattern,
+      sampleUrl: finalUrl,
+      evidence: `TTFB: ${performanceMetrics.ttfbMs}ms · FCP: ${performanceMetrics.fcpMs ?? 'n/a'}ms · Load: ${performanceMetrics.loadEventMs}ms · Requests: ${performanceMetrics.requestCount}`,
+      recommendation: 'Optimize server TTFB, defer non-critical bundles, and compress large media assets.',
+      status: 'open',
+      detectedAt: now,
+    });
+  }
+
   // Build compact, token-efficient BrowserQA-style text snapshot!
   const lines: string[] = [
-    `PAGE ${routePattern} | HTTP ${res.status} | viewport=${viewport}${isSpa ? ' | SPA' : ''}`,
+    `PAGE ${routePattern} | HTTP ${res.status} | viewport=${viewport} | mode=${runnerMode}${isSpa ? ' | SPA' : ''}`,
     `Title: ${title || '(none)'}`,
   ];
   if (headings.length > 0) lines.push(`Headings: ${headings.slice(0, 6).join(' · ')}`);
   if (hasAuthGate) lines.push('State: [AUTH_GATE detected — password/secret fields redacted]');
   if (hasDestructiveAction) lines.push('State: [DESTRUCTIVE_CONTROL detected — Safe Mode guarded]');
   if (missingHeaders.length > 0) lines.push(`Missing headers: ${missingHeaders.join(', ')}`);
+  if (pwAriaSnapshot) {
+    lines.push('ARIA Accessibility Tree (Playwright):');
+    lines.push(pwAriaSnapshot.slice(0, 3200));
+  }
   if (elements.length > 0) {
     lines.push('Interactive Elements:');
     for (const el of elements.slice(0, 28)) {
@@ -789,6 +955,7 @@ export async function snapshotAndAuditPage(params: {
     httpStatus: res.status,
     contentType,
     viewport,
+    runnerMode,
     rawHtmlBytes,
     snapshotBytes,
     estimatedTokensSaved,
@@ -800,6 +967,11 @@ export async function snapshotAndAuditPage(params: {
     hasAuthGate,
     hasDestructiveAction,
     missingHeaders,
+    screenshotDataUrl,
+    consoleErrors,
+    networkEntries,
+    performanceMetrics,
+    cookieAudit,
     findings,
     isSpa,
     spaRoutes: Array.from(spaRoutesSet),
@@ -900,7 +1072,9 @@ export function registerAgenticQaRoutes(
       maxPages = 5,
       excludePatterns = ['/logout', '/signout', '/admin/*', '/billing/*', 'delete'],
       knowledgeBaseContext = '',
+      storageState: rawStorageState,
     } = req.body ?? {};
+    const storageState = sanitizeStorageState(rawStorageState);
 
     const parsedBase = validateSafeHttpUrl(String(baseUrl || ''));
     if (!parsedBase) {
@@ -1009,10 +1183,11 @@ export function registerAgenticQaRoutes(
 
     try {
       const ai = getGeminiClient();
+      const activeCaps = getRunnerCapabilities();
       traceStep(
         'status',
-        `Agent initialized for ${parsedBase.origin}`,
-        `Viewport: ${safeViewport} · Safe Mode: ${safeMode ? 'ON (passwords redacted & destructive actions gated)' : 'OFF'} · Budget: ${cappedMaxPages} pages`,
+        `Agent initialized for ${parsedBase.origin} (${activeCaps.mode})`,
+        `Engine: ${activeCaps.realBrowserReady ? activeCaps.cdpProviderHint || 'Local Playwright Chromium' : 'HTTP Audit Fallback (set PLAYWRIGHT_CDP_URL for real Chromium)'} · Viewport: ${safeViewport} · Safe Mode: ${safeMode ? 'ON' : 'OFF'}${storageState ? ' · Auth session loaded' : ''}`,
       );
 
       // Step 1: Take initial entry snapshot immediately so user sees live output fast!
@@ -1026,6 +1201,7 @@ export function registerAgenticQaRoutes(
         baseOrigin: parsedBase.origin,
         viewport: safeViewport,
         safeMode: Boolean(safeMode),
+        storageState,
       });
       visitedSnapshots.set(entrySnap.routePattern, entrySnap);
       emit('snapshot', entrySnap);
@@ -1292,6 +1468,7 @@ Explore the most important discovered routes, check link/form/security health, c
                 baseOrigin: parsedBase.origin,
                 viewport: safeViewport,
                 safeMode: Boolean(safeMode),
+                storageState,
               });
               visitedSnapshots.set(snap.routePattern, snap);
               emit('snapshot', snap);
@@ -1683,5 +1860,157 @@ Explore the most important discovered routes, check link/form/security health, c
       id,
       error: { code: -32601, message: `Unsupported MCP method: ${method}` },
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // Runner Capabilities Probe — honestly reports CDP vs local Playwright vs HTTP fallback
+  // -------------------------------------------------------------------------
+  app.get('/api/agent/runner-capabilities', (_req: Request, res: Response) => {
+    res.json(getRunnerCapabilities());
+  });
+
+  // -------------------------------------------------------------------------
+  // AI QA Browser Resume Endpoint — closes the Questions -> Agent loop
+  // -------------------------------------------------------------------------
+  app.post('/api/agent/qa-browser/resume', async (req: Request, res: Response) => {
+    try {
+      const {
+        projectName = 'QA Project',
+        environmentName = 'QA',
+        baseUrl = '',
+        safeMode = true,
+        question,
+        answer = '',
+        existingRoutes = [],
+        knowledgeBaseContext = '',
+        storageState: rawStorageState,
+      } = req.body ?? {};
+
+      if (!question || !String(answer).trim()) {
+        res.status(400).json({ error: 'Both the queued question and your answer are required to resume.' });
+        return;
+      }
+
+      const parsedBase = validateSafeHttpUrl(String(baseUrl || ''));
+      if (!parsedBase) {
+        res.status(400).json({ error: 'Provide a valid public http:// or https:// base URL to resume exploration.' });
+        return;
+      }
+
+      const storageState = sanitizeStorageState(rawStorageState);
+      const routePattern = normalizeRoutePattern(String(question.routePattern || '/'));
+      const targetUrl = new URL(routePattern.replace(/:id/g, '1'), parsedBase.origin).toString();
+
+      const snap = await snapshotAndAuditPage({
+        url: targetUrl,
+        baseOrigin: parsedBase.origin,
+        viewport: 'desktop',
+        safeMode: Boolean(safeMode),
+        storageState,
+      });
+
+      const now = new Date().toISOString();
+      const page = {
+        id: `apage-resume-${Date.now()}`,
+        routePattern: snap.routePattern,
+        sampleUrl: snap.url,
+        title: snap.title,
+        moduleName: snap.routePattern === '/' ? 'Home' : snap.routePattern.split('/').filter(Boolean)[0] || 'Core',
+        depth: 1,
+        branchStatus: 'Discovered' as const,
+        skipByDefault: false,
+        locators: snap.elements.slice(0, 20).map((el, idx) => ({
+          id: `aloc-resume-${Date.now()}-${idx}`,
+          label: el.label,
+          selector: el.selector,
+          tier: el.tier,
+          region: el.region,
+          elementType: el.role,
+          verificationStatus: (el.tier === 'data-testid' || el.tier === 'role' || el.tier === 'label'
+            ? 'Verified'
+            : 'Discovered') as 'Verified' | 'Discovered',
+        })),
+        functions: [
+          {
+            region: 'content' as const,
+            name: snap.title || snap.routePattern,
+            summary: `Resumed branch using your answer ("${String(answer).slice(0, 80)}") via ${snap.runnerMode}.`,
+            controls: snap.elements.slice(0, 8).map((e) => `${e.ref} ${e.label}`),
+          },
+        ],
+        observedStates: ['resumed', snap.httpStatus >= 400 ? `http-${snap.httpStatus}` : 'loaded'],
+        notes: `Resumed via AI QA Browser (${snap.runnerMode}).`,
+        lastDiscoveredAt: now,
+      };
+
+      const ai = getGeminiClient();
+      const prompt = [
+        `You resumed a gated QA branch on "${projectName}" (${environmentName}) after the user answered a question.`,
+        `Route: ${routePattern}`,
+        `Question: ${String(question.question || '').slice(0, 300)}`,
+        `User Answer: ${String(answer).slice(0, 400)}`,
+        `Known routes: ${Array.isArray(existingRoutes) ? existingRoutes.slice(0, 20).join(', ') : ''}`,
+        knowledgeBaseContext ? `Knowledge Base: ${String(knowledgeBaseContext).slice(0, 800)}` : '',
+        '',
+        'Live page snapshot after resuming:',
+        snap.textTree,
+        '',
+        'Produce 1-2 realistic DiscoveredAppFlow objects capturing the resumed business rule / user journey using ONLY locators visible above (or sensible Playwright role/label locators for the answered rule). Return concise JSON: { "resumeSummary": string, "flows": [{ "title": string, "moduleName": string, "startRoute": string, "description": string, "acceptanceCriteria": string, "priority": "P0"|"P1"|"P2"|"P3", "observedStates": string[], "steps": [{ "fromRoute": string, "action": string, "targetLabel": string, "locator": string, "toRoute": string, "expectedOutcome": string }] }] }',
+      ].join('\n');
+
+      let resumeSummary = `Resumed ${routePattern} with your answer (${snap.elements.length} locator(s) captured via ${snap.runnerMode}).`;
+      let flows: Array<Record<string, unknown>> = [];
+
+      try {
+        const result = await ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: prompt,
+          config: { responseMimeType: 'application/json' },
+        });
+        const parsed = JSON.parse((result.text ?? '{}').trim()) as {
+          resumeSummary?: string;
+          flows?: Array<Record<string, unknown>>;
+        };
+        if (parsed.resumeSummary) resumeSummary = String(parsed.resumeSummary).slice(0, 400);
+        if (Array.isArray(parsed.flows)) {
+          flows = parsed.flows.slice(0, 3).map((f, idx) => ({
+            id: `aflow-resume-${Date.now()}-${idx}`,
+            title: String(f.title || `${routePattern} Resumed Flow`).slice(0, 80),
+            moduleName: String(f.moduleName || page.moduleName).slice(0, 60),
+            startRoute: normalizeRoutePattern(String(f.startRoute || routePattern)),
+            description: String(f.description || '').slice(0, 400),
+            acceptanceCriteria: String(f.acceptanceCriteria || '').slice(0, 600),
+            priority: ['P0', 'P1', 'P2', 'P3'].includes(String(f.priority)) ? String(f.priority) : 'P1',
+            observedStates: Array.isArray(f.observedStates) ? f.observedStates.map(String).slice(0, 6) : ['resumed'],
+            steps: Array.isArray(f.steps)
+              ? f.steps.slice(0, 8).map((s: Record<string, unknown>) => ({
+                  fromRoute: normalizeRoutePattern(String(s.fromRoute || routePattern)),
+                  action: String(s.action || 'click').slice(0, 30),
+                  targetLabel: String(s.targetLabel || 'Control').slice(0, 80),
+                  locator: String(s.locator || '').slice(0, 200),
+                  toRoute: normalizeRoutePattern(String(s.toRoute || routePattern)),
+                  expectedOutcome: String(s.expectedOutcome || '').slice(0, 240),
+                }))
+              : [],
+            lastDiscoveredAt: now,
+          }));
+        }
+      } catch {
+        // Keep captured page snapshot even if AI synthesis fails
+      }
+
+      res.json({
+        resumeSummary,
+        runnerMode: snap.runnerMode,
+        pages: [page],
+        flows,
+        bugs: snap.findings,
+        snapshot: snap,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to resume AI QA Browser branch.',
+      });
+    }
   });
 }

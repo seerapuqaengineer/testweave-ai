@@ -11,13 +11,18 @@ import {
   Download,
   ExternalLink,
   Eye,
+  Gauge,
   Globe,
+  KeyRound,
   Loader2,
   Monitor,
+  Network,
+  Package,
   Play,
   Plug,
   Route,
   Settings2,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
@@ -28,8 +33,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  downloadPlaywrightZip,
+  fetchRunnerCapabilities,
   runAgenticQaBrowser,
   type AgenticBrowserDonePayload,
+  type RunnerCapabilitiesResponse,
 } from '../services/qaAgentApi';
 import type {
   AgentBugFinding,
@@ -51,6 +59,7 @@ import {
   mergeDiscoveryQuestions,
 } from '../utils/appDiscovery';
 import { formatKnowledgeBaseContext } from '../utils/knowledgeBasePrompt';
+import { compilePlaywrightProject } from '../utils/playwrightCompiler';
 
 interface AgenticBrowserPanelProps {
   project: QAProject;
@@ -70,7 +79,7 @@ interface AgenticBrowserPanelProps {
   onJumpToRequirements?: () => void;
 }
 
-type OutputTab = 'bugs' | 'flows' | 'locators' | 'playwright';
+type OutputTab = 'bugs' | 'flows' | 'locators' | 'requests' | 'speed' | 'security' | 'playwright';
 
 const GOAL_PRESETS = [
   {
@@ -164,6 +173,11 @@ export function AgenticBrowserPanel({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [showMcpDrawer, setShowMcpDrawer] = useState(false);
+  const [showAuthDrawer, setShowAuthDrawer] = useState(false);
+  const [authStorageInput, setAuthStorageInput] = useState('');
+  const [authStorageError, setAuthStorageError] = useState<string | null>(null);
+  const [runnerCaps, setRunnerCaps] = useState<RunnerCapabilitiesResponse | null>(null);
+  const [isExportingZip, setIsExportingZip] = useState(false);
   const [leftTab, setLeftTab] = useState<'trace' | 'snapshot'>('trace');
   const [outputTab, setOutputTab] = useState<OutputTab>('bugs');
 
@@ -183,6 +197,18 @@ export function AgenticBrowserPanel({
 
   const abortRef = useRef<AbortController | null>(null);
   const traceEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchRunnerCapabilities()
+      .then((caps) => {
+        if (active) setRunnerCaps(caps);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (activeEnv?.baseUrl) {
@@ -299,6 +325,25 @@ export function AgenticBrowserPanel({
     const localFlows: DiscoveredAppFlow[] = [];
     const localApprovals: DiscoveryAgentQuestion[] = [];
 
+    let parsedStorageState: Record<string, unknown> | undefined;
+    if (authStorageInput.trim()) {
+      try {
+        const candidate = JSON.parse(authStorageInput.trim()) as unknown;
+        if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+          setErrorMsg('Auth storageState must be a valid JSON object containing cookies or origins.');
+          setIsRunning(false);
+          return;
+        }
+        parsedStorageState = candidate as Record<string, unknown>;
+        setAuthStorageError(null);
+      } catch {
+        setAuthStorageError('Invalid JSON — check your Playwright storageState export.');
+        setErrorMsg('Invalid auth storageState JSON. Fix or clear it before launching.');
+        setIsRunning(false);
+        return;
+      }
+    }
+
     try {
       await runAgenticQaBrowser(
         {
@@ -311,6 +356,7 @@ export function AgenticBrowserPanel({
           maxPages,
           excludePatterns: discoveryState.scope.excludePatterns,
           knowledgeBaseContext: formatKnowledgeBaseContext(project),
+          ...(parsedStorageState ? { storageState: parsedStorageState } : {}),
         },
         {
           onTrace: (step) => {
@@ -485,6 +531,35 @@ export function AgenticBrowserPanel({
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadPomZip = async () => {
+    setIsExportingZip(true);
+    setErrorMsg(null);
+    try {
+      const compiled = compilePlaywrightProject(
+        { ...project, appDiscovery: discoveryState },
+        { target: 'playwright-ts', includeHybridCases: true },
+      );
+      const files = compiled.files.map((f) => ({ path: f.path, content: f.content }));
+      if (playwrightSpec && !files.some((f) => f.path.includes('agent-qa.spec.ts'))) {
+        files.push({
+          path: `tests/${project.key.toLowerCase()}-agent-qa.spec.ts`,
+          content: playwrightSpec,
+        });
+      }
+      const filename = await downloadPlaywrightZip({
+        projectKey: project.key,
+        framework: 'playwright-ts',
+        files,
+        includeCiWorkflow: true,
+      });
+      setStatusNotice(`Downloaded standalone Playwright framework: ${filename}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to export Playwright ZIP.');
+    } finally {
+      setIsExportingZip(false);
+    }
+  };
+
   const openBugsCount = findings.filter((f) => f.status === 'open').length;
 
   return (
@@ -509,6 +584,35 @@ export function AgenticBrowserPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {runnerCaps && (
+              <span
+                className="text-[11px] text-slate-600 whitespace-nowrap"
+                title={runnerCaps.setupNote}
+              >
+                Engine:{' '}
+                <strong className={runnerCaps.realBrowserReady ? 'text-emerald-700' : 'text-amber-700'}>
+                  {runnerCaps.mode === 'cdp'
+                    ? runnerCaps.cdpProviderHint || 'CDP Browser'
+                    : runnerCaps.mode === 'local-playwright'
+                      ? 'Local Playwright'
+                      : 'HTTP Audit'}
+                </strong>
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowAuthDrawer((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+                authStorageInput.trim()
+                  ? 'border-blue-300 bg-blue-50 text-blue-800'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>{authStorageInput.trim() ? 'Auth Loaded' : 'Auth Session'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setShowMcpDrawer((prev) => !prev)}
@@ -537,6 +641,64 @@ export function AgenticBrowserPanel({
             </button>
           </div>
         </div>
+
+        {/* Optional In-Memory Playwright storageState Drawer for Authenticated Staging Apps */}
+        {showAuthDrawer && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-900">
+                  Optional Test-Account Auth Session (Playwright storageState JSON)
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  Kept only in memory for this run (never saved to project storage). Use dedicated
+                  staging/test account cookies only.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAuthDrawer(false)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <textarea
+              rows={4}
+              value={authStorageInput}
+              onChange={(e) => {
+                setAuthStorageInput(e.target.value);
+                setAuthStorageError(null);
+              }}
+              placeholder='{"cookies":[{"name":"session","value":"...","domain":"staging.example.com","path":"/","httpOnly":true,"secure":true,"sameSite":"Lax"}]}'
+              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 font-mono text-[11px] text-slate-900"
+            />
+            {authStorageError && (
+              <p className="text-[11px] font-medium text-red-700">{authStorageError}</p>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              {authStorageInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthStorageInput('');
+                    setAuthStorageError(null);
+                  }}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowAuthDrawer(false)}
+                className="rounded bg-slate-900 px-3 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* MCP Connection Snippet */}
         {showMcpDrawer && (
@@ -868,7 +1030,7 @@ export function AgenticBrowserPanel({
                     ))}
                   </div>
                   {activeSnapshot && (
-                    <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                    <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
                         <span>
                           Raw HTML: {(activeSnapshot.rawHtmlBytes / 1024).toFixed(1)} KB → Snapshot:{' '}
@@ -878,6 +1040,15 @@ export function AgenticBrowserPanel({
                           ~{activeSnapshot.estimatedTokensSaved.toLocaleString()} tokens saved
                         </span>
                       </div>
+                      {activeSnapshot.screenshotDataUrl && (
+                        <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                          <img
+                            src={activeSnapshot.screenshotDataUrl}
+                            alt={`Rendered screenshot of ${activeSnapshot.routePattern}`}
+                            className="w-full h-auto object-contain max-h-52"
+                          />
+                        </div>
+                      )}
                       <pre className="whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-[11px] leading-relaxed text-slate-100">
                         {activeSnapshot.textTree}
                       </pre>
@@ -924,7 +1095,7 @@ export function AgenticBrowserPanel({
                 }`}
               >
                 <Bug className="h-3.5 w-3.5" />
-                <span>Bugs Found ({findings.length})</span>
+                <span>Issues ({findings.length})</span>
               </button>
               <button
                 type="button"
@@ -936,7 +1107,7 @@ export function AgenticBrowserPanel({
                 }`}
               >
                 <Route className="h-3.5 w-3.5" />
-                <span>Flows &amp; Reqs ({liveFlows.length})</span>
+                <span>Flows ({liveFlows.length})</span>
               </button>
               <button
                 type="button"
@@ -952,6 +1123,42 @@ export function AgenticBrowserPanel({
               </button>
               <button
                 type="button"
+                onClick={() => setOutputTab('requests')}
+                className={`inline-flex items-center gap-1.5 border-b-2 pb-1 -mb-2.5 whitespace-nowrap ${
+                  outputTab === 'requests'
+                    ? 'border-blue-700 font-semibold text-blue-700'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Network className="h-3.5 w-3.5" />
+                <span>Requests</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutputTab('speed')}
+                className={`inline-flex items-center gap-1.5 border-b-2 pb-1 -mb-2.5 whitespace-nowrap ${
+                  outputTab === 'speed'
+                    ? 'border-blue-700 font-semibold text-blue-700'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Gauge className="h-3.5 w-3.5" />
+                <span>Speed</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutputTab('security')}
+                className={`inline-flex items-center gap-1.5 border-b-2 pb-1 -mb-2.5 whitespace-nowrap ${
+                  outputTab === 'security'
+                    ? 'border-blue-700 font-semibold text-blue-700'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Shield className="h-3.5 w-3.5" />
+                <span>Security</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setOutputTab('playwright')}
                 className={`inline-flex items-center gap-1.5 border-b-2 pb-1 -mb-2.5 whitespace-nowrap ${
                   outputTab === 'playwright'
@@ -960,7 +1167,7 @@ export function AgenticBrowserPanel({
                 }`}
               >
                 <Code2 className="h-3.5 w-3.5" />
-                <span>Playwright Spec</span>
+                <span>Playwright</span>
               </button>
             </div>
 
@@ -1215,15 +1422,181 @@ export function AgenticBrowserPanel({
               </div>
             )}
 
-            {/* PLAYWRIGHT SPEC */}
+            {/* REQUESTS (REAL NETWORK CAPTURE) */}
+            {outputTab === 'requests' && (
+              <div className="space-y-3">
+                {activeSnapshot?.networkEntries && activeSnapshot.networkEntries.length > 0 ? (
+                  <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 overflow-hidden">
+                    {activeSnapshot.networkEntries.map((req, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 font-mono text-[11px]">
+                            <span className="font-semibold text-slate-700">{req.method}</span>
+                            <span className="truncate text-slate-800">{req.url}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {req.resourceType}
+                            {req.failureText ? ` · ${req.failureText}` : ''}
+                          </div>
+                        </div>
+                        <span
+                          className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
+                            req.failed ? 'text-red-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {req.status || 'ERR'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center justify-center py-12 text-center px-6 space-y-2">
+                    <Network className="h-7 w-7 text-slate-300" />
+                    <p className="text-xs font-medium text-slate-700">
+                      {runnerCaps?.realBrowserReady
+                        ? 'Run AI Explore to capture live XHR, fetch, and asset requests.'
+                        : 'Live XHR/fetch capture requires a real Chromium browser'}
+                    </p>
+                    <p className="max-w-sm text-[11px] leading-relaxed text-slate-500">
+                      {runnerCaps?.setupNote ||
+                        'Configure PLAYWRIGHT_CDP_URL (Browserbase, Browserless, or Steel) or run TestWeave locally with Playwright installed.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SPEED (PERFORMANCE VITALS) */}
+            {outputTab === 'speed' && (
+              <div className="space-y-3">
+                {activeSnapshot?.performanceMetrics ? (
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {[
+                      { label: 'TTFB', value: `${activeSnapshot.performanceMetrics.ttfbMs} ms` },
+                      {
+                        label: 'First Contentful Paint',
+                        value:
+                          activeSnapshot.performanceMetrics.fcpMs !== null
+                            ? `${activeSnapshot.performanceMetrics.fcpMs} ms`
+                            : 'N/A',
+                      },
+                      { label: 'DOM Content Loaded', value: `${activeSnapshot.performanceMetrics.domContentLoadedMs} ms` },
+                      { label: 'Page Load', value: `${activeSnapshot.performanceMetrics.loadEventMs} ms` },
+                      {
+                        label: 'Transfer Size',
+                        value: `${(activeSnapshot.performanceMetrics.transferBytes / 1024).toFixed(1)} KB`,
+                      },
+                      { label: 'Requests', value: String(activeSnapshot.performanceMetrics.requestCount) },
+                    ].map((metric) => (
+                      <div key={metric.label} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                        <div className="text-[11px] text-slate-500">{metric.label}</div>
+                        <div className="mt-1 font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {metric.value}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center justify-center py-12 text-center px-6 space-y-2">
+                    <Gauge className="h-7 w-7 text-slate-300" />
+                    <p className="text-xs font-medium text-slate-700">
+                      {runnerCaps?.realBrowserReady
+                        ? 'Run AI Explore to capture real page timing vitals.'
+                        : 'Timing vitals require a real Chromium browser'}
+                    </p>
+                    <p className="max-w-sm text-[11px] leading-relaxed text-slate-500">
+                      HTTP Audit mode captures HTML size and response status. Connect a Playwright/CDP
+                      browser to record TTFB, FCP, DOM load, and total asset weight.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SECURITY (HEADERS & COOKIE FLAGS) */}
+            {outputTab === 'security' && (
+              <div className="space-y-4">
+                {!activeSnapshot ? (
+                  <div className="flex flex-col items-center justify-center py-12 text-center text-xs text-slate-500">
+                    <Shield className="h-7 w-7 text-slate-300 mb-2" />
+                    <span>Run AI Explore to audit response security headers and cookie flags.</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="rounded-lg border border-slate-200 p-3.5 space-y-1.5">
+                      <div className="text-xs font-semibold text-slate-900">
+                        Security Headers — {activeSnapshot.routePattern}
+                      </div>
+                      {activeSnapshot.missingHeaders.length === 0 ? (
+                        <p className="text-xs text-emerald-700">
+                          All checked browser security headers (CSP, X-Frame-Options, XCTO, HSTS, Referrer-Policy) were present.
+                        </p>
+                      ) : (
+                        <div className="text-xs text-amber-800">
+                          Missing: {activeSnapshot.missingHeaders.join(' · ')}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-lg border border-slate-200 p-3.5 space-y-2">
+                      <div className="text-xs font-semibold text-slate-900">Cookies Audit</div>
+                      {activeSnapshot.cookieAudit && activeSnapshot.cookieAudit.length > 0 ? (
+                        <div className="divide-y divide-slate-100 text-xs">
+                          {activeSnapshot.cookieAudit.map((c, idx) => (
+                            <div key={idx} className="flex items-center justify-between gap-2 py-1.5">
+                              <span className="font-mono text-slate-800 truncate">{c.name}</span>
+                              <span className="text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
+                                HttpOnly: {c.httpOnly ? 'Yes' : 'No'} · Secure: {c.secure ? 'Yes' : 'No'} · SameSite: {c.sameSite}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-slate-500">
+                          {runnerCaps?.realBrowserReady
+                            ? 'No cookies were set on this route.'
+                            : 'Full browser cookie flag inspection activates when running with Playwright or CDP.'}
+                        </p>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* PLAYWRIGHT SPEC & UNIFIED POM ZIP */}
             {outputTab === 'playwright' && (
               <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900">
+                      Standalone Playwright Framework (TypeScript POM + GitHub Actions CI)
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Includes linked locators, page objects, specs, and CI workflow to run headless anywhere.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isExportingZip}
+                    onClick={handleDownloadPomZip}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {isExportingZip ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Package className="h-3.5 w-3.5" />
+                    )}
+                    <span>Download Full POM ZIP</span>
+                  </button>
+                </div>
+
                 {!playwrightSpec ? (
-                  <div className="flex flex-col items-center justify-center py-14 text-center text-xs text-slate-500">
+                  <div className="flex flex-col items-center justify-center py-10 text-center text-xs text-slate-500">
                     <Code2 className="h-7 w-7 text-slate-300 mb-2" />
                     <span>
-                      Run the AI QA Agent to export repeatable Playwright test scripts generated
-                      directly from discovered flows and verified locators.
+                      Run AI Explore to preview an instant spec file, or download the full compiled
+                      Playwright framework ZIP above.
                     </span>
                   </div>
                 ) : (
@@ -1248,10 +1621,10 @@ export function AgenticBrowserPanel({
                         <button
                           type="button"
                           onClick={handleDownloadSpec}
-                          className="inline-flex items-center gap-1 rounded-md bg-blue-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-800"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                         >
                           <Download className="h-3.5 w-3.5" />
-                          <span>Download .spec.ts</span>
+                          <span>.spec.ts</span>
                         </button>
                       </div>
                     </div>
