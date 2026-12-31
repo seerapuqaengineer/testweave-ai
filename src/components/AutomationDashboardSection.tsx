@@ -4,7 +4,6 @@ import {
   Code2,
   Globe,
   PlayCircle,
-  Radio,
   Wrench,
 } from 'lucide-react';
 import type {
@@ -12,8 +11,9 @@ import type {
   QAProject,
   SelfHealEvent,
 } from '../types/qa';
-import { AUTOMATION_FRAMEWORK_META } from '../types/qa';
 import { createInitialAutomationWorkspace } from '../utils/automationWorkspace';
+import { FRAMEWORK_LANGUAGES, languageOf } from '../utils/framework';
+import { automatedCount, realHeals, realRuns } from '../utils/framework/results';
 import type { AutomationSubTab } from './AutomationStudioView';
 
 interface AutomationDashboardSectionProps {
@@ -28,8 +28,6 @@ export function AutomationDashboardSection({
   onOpenProjectAutomation,
 }: AutomationDashboardSectionProps) {
   const stats = useMemo(() => {
-    let totalFiles = 0;
-    let totalFlows = 0;
     let totalRuns = 0;
     let totalPassed = 0;
     let totalHealed = 0;
@@ -44,25 +42,22 @@ export function AutomationDashboardSection({
     const allHeals: Array<{ project: QAProject; event: SelfHealEvent }> = [];
 
     for (const project of projects) {
-      const ws = project.automationWorkspace ?? createInitialAutomationWorkspace(project, false);
-      totalFiles += ws.files.length;
-      totalFlows += ws.recordedFlows.length;
-      totalRuns += ws.runs.length;
+      const ws = project.automationWorkspace ?? createInitialAutomationWorkspace(project);
+      const runs = realRuns(ws);
+      totalRuns += runs.length;
       ws.environments.forEach((e) => envNames.add(e.name));
 
-      const projectCaseCount = project.suites.reduce((sum, s) => sum + s.testCases.length, 0);
-      totalCases += projectCaseCount;
-      const linkedIds = new Set<string>();
-      ws.files.forEach((f) => f.linkedTestCaseIds.forEach((id) => linkedIds.add(id)));
-      automatedCases += Math.min(projectCaseCount, linkedIds.size);
+      const cases = automatedCount(project);
+      totalCases += cases.total;
+      automatedCases += cases.automated;
 
-      for (const run of ws.runs) {
+      for (const run of runs) {
         totalPassed += run.passed;
         totalHealed += run.healed;
         totalFailed += run.failed;
         allRuns.push({ project, run });
       }
-      for (const ev of ws.healEvents) {
+      for (const ev of realHeals(ws)) {
         if (ev.status === 'Pending') pendingHeals += 1;
         if (ev.status === 'Applied') appliedHeals += 1;
         allHeals.push({ project, event: ev });
@@ -82,8 +77,6 @@ export function AutomationDashboardSection({
     const coveragePct = totalCases > 0 ? Math.round((automatedCases / totalCases) * 100) : 0;
 
     return {
-      totalFiles,
-      totalFlows,
       totalRuns,
       totalPassed,
       totalHealed,
@@ -119,7 +112,7 @@ export function AutomationDashboardSection({
             </span>
           </div>
           <div className="mt-2 text-xs text-slate-500 tabular-nums">
-            {stats.totalFiles} framework files · {stats.totalFlows} recorded flows
+            Test cases with code
           </div>
         </div>
 
@@ -143,12 +136,12 @@ export function AutomationDashboardSection({
         </div>
 
         <div className="p-5">
-          <div className="text-xs font-medium text-slate-500">AI Self-Healing Health</div>
+          <div className="text-xs font-medium text-slate-500">Self-Healing</div>
           <div className="mt-1.5 flex items-baseline gap-2">
             <span className="font-display text-2xl font-bold tabular-nums text-blue-700">
               {stats.allHeals.length}
             </span>
-            <span className="text-xs text-slate-500">locators diagnosed</span>
+            <span className="text-xs text-slate-500">locators healed</span>
           </div>
           <div className="mt-2 font-mono text-[11px] tabular-nums text-slate-600">
             <span className="text-amber-700">{stats.pendingHeals} pending review</span>
@@ -177,11 +170,11 @@ export function AutomationDashboardSection({
           <div className="flex items-center gap-2">
             <Code2 className="h-4 w-4 text-blue-700 shrink-0" />
             <h2 className="font-display text-sm font-semibold text-slate-900">
-              Automation Framework &amp; VS Code Sync
+              Test projects
             </h2>
           </div>
           <span className="text-xs text-slate-500">
-            Framework, environments, and local VS Code link for this project
+            Language, environment and folder
           </span>
         </div>
 
@@ -190,21 +183,22 @@ export function AutomationDashboardSection({
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
                 <th className="px-5 py-2.5">Project</th>
-                <th className="px-4 py-2.5">Framework & Modules</th>
+                <th className="px-4 py-2.5">Language</th>
                 <th className="px-4 py-2.5">Active Environment</th>
                 <th className="px-4 py-2.5">Latest Run Outcome</th>
-                <th className="px-4 py-2.5">VS Code Link</th>
+                <th className="px-4 py-2.5">Folder</th>
                 <th className="px-5 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {projects.map((project) => {
                 const ws =
-                  project.automationWorkspace ?? createInitialAutomationWorkspace(project, false);
+                  project.automationWorkspace ?? createInitialAutomationWorkspace(project);
                 const env =
                   ws.environments.find((e) => e.id === ws.activeEnvironmentId) ??
                   ws.environments[0];
-                const latestRun = ws.runs[0];
+                const latestRun = realRuns(ws)[0];
+                const cases = automatedCount(project);
                 const isCurrent = project.id === activeProjectId;
 
                 return (
@@ -218,16 +212,16 @@ export function AutomationDashboardSection({
                         <span className="font-semibold text-slate-900">{project.name}</span>
                       </div>
                       <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-                        {project.releaseVersion} · {ws.recordedFlows.length} recorded flows
+                        {project.releaseVersion}
                       </div>
                     </td>
 
                     <td className="px-4 py-3.5 align-top">
                       <div className="font-medium text-slate-900">
-                        {AUTOMATION_FRAMEWORK_META[ws.framework].label}
+                        Playwright {FRAMEWORK_LANGUAGES.find((l) => l.id === languageOf(ws.framework))?.label}
                       </div>
                       <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
-                        {ws.files.length} files · {ws.architecture.toUpperCase()}
+                        {cases.automated} of {cases.total} test cases
                       </div>
                     </td>
 
@@ -268,21 +262,10 @@ export function AutomationDashboardSection({
                       <div className="font-mono text-[11px] text-slate-600 max-w-[180px] truncate">
                         {ws.localProjectPath}
                       </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">
-                        {ws.lastSyncedAt ? 'Synced locally' : 'Ready to link'}
-                      </div>
                     </td>
 
                     <td className="px-5 py-3.5 align-top text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onOpenProjectAutomation(project.id, 'recorder')}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                        >
-                          <Radio className="h-3 w-3 text-red-600" />
-                          <span>Record</span>
-                        </button>
                         <button
                           type="button"
                           onClick={() => onOpenProjectAutomation(project.id, 'framework')}
@@ -318,7 +301,7 @@ export function AutomationDashboardSection({
 
           {stats.allRuns.length === 0 ? (
             <div className="px-5 py-10 text-center text-xs text-slate-500">
-              No automated executions yet. Open Automation Studio to execute scenarios on QA, Staging, or UAT.
+              No automated tests have been run yet. Run them in Automation Studio.
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
@@ -384,7 +367,7 @@ export function AutomationDashboardSection({
 
           {stats.allHeals.length === 0 ? (
             <div className="px-5 py-10 text-center text-xs text-slate-500">
-              No locator drift detected yet across automated runs.
+              No healed locators yet.
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
@@ -397,7 +380,7 @@ export function AutomationDashboardSection({
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-mono font-semibold text-slate-700">
-                      {project.key} · {event.testCaseId} · {event.confidence}%
+                      {project.key} · {event.testCaseId}
                     </span>
                     <span
                       className={

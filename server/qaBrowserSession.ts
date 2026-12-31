@@ -45,6 +45,8 @@ interface FoundLocator {
   tier: LocatorTier;
   region: string;
   elementType: string;
+  /** Other selectors that matched only this element, for self-healing */
+  fallbackSelectors?: string[];
 }
 
 interface QaStep {
@@ -293,9 +295,9 @@ async function describeElement(s: Session, ref: string, role: string, name: stri
           : info.area === 'form' ? 'form'
             : info.area === 'table' ? 'table' : 'content';
   const base = { id: newId('loc'), label: short(name || info.label || attrs.placeholder || attrs.name || attrs.id || role, 80), region, elementType: role || info.tag };
-  for (const o of options) {
-    if (await s.page.locator(o.selector).count().catch(() => 0) === 1) return { ...base, selector: o.selector, tier: o.tier };
-  }
+  const counts = await Promise.all(options.map((o) => s.page.locator(o.selector).count().catch(() => 0)));
+  const [best, ...others] = options.filter((_, i) => counts[i] === 1);
+  if (best) return { ...base, selector: best.selector, tier: best.tier, ...(others.length ? { fallbackSelectors: others.map((o) => o.selector) } : {}) };
   if (!exact || !options.length) return null;
   // Repeated controls (one "Edit" per row): pin the position
   const handle = await el.elementHandle({ timeout: 1_000 }).catch(() => null);

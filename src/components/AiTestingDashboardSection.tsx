@@ -7,7 +7,6 @@ import {
 } from 'lucide-react';
 import type {
   ActivityEvent,
-  AutomationRunRecord,
   BugReport,
   QAProject,
   SelfHealEvent,
@@ -19,6 +18,7 @@ import {
   isBugActive,
 } from '../types/qa';
 import { createInitialAutomationWorkspace } from '../utils/automationWorkspace';
+import { automatedCount, realHeals, realRuns } from '../utils/framework/results';
 import type { AutomationSubTab } from './AutomationStudioView';
 
 interface AiTestingDashboardSectionProps {
@@ -147,7 +147,7 @@ export function AiTestingDashboardSection({
     }> = [];
 
     const projectSummaries = projects.map((project) => {
-      const ws = project.automationWorkspace ?? createInitialAutomationWorkspace(project, false);
+      const ws = project.automationWorkspace ?? createInitialAutomationWorkspace(project);
       totalSuites += project.suites.length;
       aiDatasetsCount += project.testDataSets?.length ?? 0;
 
@@ -157,8 +157,6 @@ export function AiTestingDashboardSection({
       let projCases = 0;
       let projReqs = 0;
       const caseLookup = new Map<string, string>();
-      const linkedAutoIds = new Set<string>();
-      ws.files.forEach((f) => f.linkedTestCaseIds.forEach((id) => linkedAutoIds.add(id)));
 
       for (const suite of project.suites) {
         projCases += suite.testCases.length;
@@ -200,7 +198,7 @@ export function AiTestingDashboardSection({
 
       totalCases += projCases;
       totalReqs += projReqs;
-      const projAutomated = Math.min(projCases, linkedAutoIds.size);
+      const projAutomated = automatedCount(project).automated;
       automatedCases += projAutomated;
 
       // AI Playwright / Hybrid test cycles
@@ -258,7 +256,7 @@ export function AiTestingDashboardSection({
       const linkedAutoRunIds = new Set(
         project.testRuns.map((r) => r.linkedAutomationRunId).filter(Boolean),
       );
-      for (const autoRun of ws.runs as AutomationRunRecord[]) {
+      for (const autoRun of realRuns(ws)) {
         if (linkedAutoRunIds.has(autoRun.id)) continue;
         const total = autoRun.passed + autoRun.failed + autoRun.healed + autoRun.skipped;
         const executed = autoRun.passed + autoRun.failed + autoRun.healed;
@@ -289,13 +287,13 @@ export function AiTestingDashboardSection({
 
       // Open AI-detected bugs
       const openAiBugs: BugReport[] = (project.bugs ?? []).filter((b) => isBugActive(b.status));
-      const pendingHeals: SelfHealEvent[] = ws.healEvents.filter((h) => h.status === 'Pending');
+      const pendingHeals: SelfHealEvent[] = realHeals(ws).filter((h) => h.status === 'Pending');
       for (const heal of pendingHeals) {
         healAndRiskItems.unshift({
           project,
           kind: 'heal',
           title: `${heal.testCaseId}: ${heal.stepDescription}`,
-          severityLabel: `${project.key} · ${heal.confidence}% Heal`,
+          severityLabel: `${project.key} · Healed locator`,
           detail: `${heal.brokenSelector} -> ${heal.healedSelector}`,
         });
       }

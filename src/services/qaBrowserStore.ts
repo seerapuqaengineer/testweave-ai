@@ -10,6 +10,7 @@ export interface QaLocator {
   tier: DiscoveryLocatorTier;
   region: DiscoveryRegionKind;
   elementType: string;
+  fallbackSelectors?: string[];
 }
 
 export interface QaBrowserStep {

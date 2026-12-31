@@ -4,6 +4,7 @@ import type {
   BugReport, DiscoveredApiEndpoint, DiscoveredAppPage, FeatureSuite, ProjectAppDiscoveryState, ProjectRequirement, QAProject, StructuredStep, TestCase, TestPriority, TestRun, TestRunEntry,
 } from '../types/qa';
 import { createInitialAppDiscoveryState } from './appDiscovery';
+import { frameworkBaseUrl } from './framework/model';
 import { buildKnowledgeBaseFromProject } from './migrateProject';
 
 export interface QaCaseDraft {
@@ -16,7 +17,7 @@ export interface QaCaseDraft {
   category?: TestCase['category'];
   priority?: TestPriority;
   requirementIds?: string[];
-  /** For a case nobody has run yet: there are no recorded steps, so it stays a manual case. */
+  /** For a case nobody has run yet. Its steps are recorded the first time it passes in the Smart Browser. */
   manual?: { steps: string[]; expected: string[] };
 }
 
@@ -40,6 +41,7 @@ export function mergeQaDiscovery(existing: ProjectAppDiscoveryState | undefined,
   const incoming: DiscoveredAppPage[] = pages.map((p) => {
     const old = state.pages.find((x) => x.routePattern === p.route);
     const known = new Set((old?.locators ?? []).map((l) => l.selector));
+    const seen = new Map(p.locators.map((l) => [l.selector, l]));
     return {
       id: old?.id ?? id('page'),
       routePattern: p.route,
@@ -52,7 +54,7 @@ export function mergeQaDiscovery(existing: ProjectAppDiscoveryState | undefined,
       // Each selector was tested against the live page and matched exactly one element
       locators: [
         // Known ones keep their id: saved test cases point at it
-        ...(old?.locators ?? []),
+        ...(old?.locators ?? []).map((l) => (seen.get(l.selector)?.fallbackSelectors?.length ? { ...l, fallbackSelectors: seen.get(l.selector)!.fallbackSelectors } : l)),
         ...p.locators.filter((l) => !known.has(l.selector)).map((l) => ({ ...l, verificationStatus: 'Verified' as const })),
       ],
       functions: old?.functions ?? [],
@@ -108,28 +110,37 @@ function toStructured(step: QaBrowserStep, startUrl: string, locatorId?: string)
   }
 }
 
-/** Adds one test case, and any pages and locators it needs, to the project. */
-export function addCaseToProject(project: QAProject, draft: QaCaseDraft, pages: QaBrowserPage[], apis: DiscoveredApiEndpoint[], startUrl: string): { project: QAProject; suiteId: string; caseId: string } {
-  const now = new Date().toISOString();
-  const discovery = mergeQaDiscovery(project.appDiscovery, pages, apis);
-
+/** The steps in the form the test project is written from. Adds locators the App Map does not have yet to `discovery`. */
+function recordSteps(discovery: ProjectAppDiscoveryState, steps: QaBrowserStep[], codeBase: string, startUrl: string): StructuredStep[] {
   const locatorIdFor = (step: QaBrowserStep): string | undefined => {
     if (!step.locator) return undefined;
-    const known = discovery.pages.flatMap((p) => p.locators).find((l) => l.selector === step.locator!.selector);
+    const selector = step.locator.selector;
+    // The same button can be on several pages, so look on the step's own page first
+    const own = discovery.pages.find((p) => p.routePattern === step.route);
+    const known = own?.locators.find((l) => l.selector === selector) ?? discovery.pages.flatMap((p) => p.locators).find((l) => l.selector === selector);
     if (known) return known.id;
     // Repeated controls ("Edit" in row 2) are only kept when a test uses them
-    const page = discovery.pages.find((p) => p.routePattern === step.route) ?? discovery.pages[0];
+    const page = own ?? discovery.pages[0];
     if (!page) return undefined;
     const added = { ...step.locator, id: id('loc'), verificationStatus: 'Verified' as const };
     discovery.pages = discovery.pages.map((p) => (p.id === page.id ? { ...p, locators: [...p.locators, added] } : p));
     return added.id;
   };
+  // Short paths only when the generated project will use the same address; else full addresses
+  const list = steps.flatMap((s) => toStructured(s, codeBase, locatorIdFor(s)));
+  // A test that was cut out of a longer session still has to open its page
+  if (!list.length || list[0].action === 'navigate' || list[0].action === 'apiRequest') return list;
+  const route = steps[0].route.includes(':') ? relative(startUrl, codeBase) : new URL(steps[0].route, startUrl).toString();
+  return [{ id: id('st'), intent: 'Open the page', action: 'navigate', value: relative(route, codeBase) }, ...list];
+}
 
-  // Short paths only when the generated project will use the same address (see buildCompileContext); else full addresses
-  const workspace = project.automationWorkspace;
-  const active = workspace?.environments.find((e) => e.id === workspace.activeEnvironmentId) ?? workspace?.environments[0];
-  const codeBase = project.environmentUrls?.qaUrl || project.environmentUrls?.devUrl || active?.baseUrl || 'http://localhost:3000';
-  const structuredSteps = draft.steps.flatMap((s) => toStructured(s, codeBase, locatorIdFor(s)));
+/** Adds one test case, and any pages and locators it needs, to the project. */
+export function addCaseToProject(project: QAProject, draft: QaCaseDraft, pages: QaBrowserPage[], apis: DiscoveredApiEndpoint[], startUrl: string): { project: QAProject; suiteId: string; caseId: string } {
+  const now = new Date().toISOString();
+  const discovery = mergeQaDiscovery(project.appDiscovery, pages, apis);
+
+  const codeBase = frameworkBaseUrl(project);
+  const structuredSteps = recordSteps(discovery, draft.steps, codeBase, startUrl);
   const isCheck = (s: QaBrowserStep) => s.status !== 'info';
   const usesLogin = [...new Set(draft.steps.flatMap((s) => (`${s.value ?? ''} ${JSON.stringify(s.api?.body ?? '')}`).match(/\{\{[A-Z0-9_]+\}\}/g) ?? []))].map((v) => `TEST_${v.slice(2, -2)}`);
   const firstApi = draft.steps.find((s) => s.api)?.api;
@@ -144,7 +155,7 @@ export function addCaseToProject(project: QAProject, draft: QaCaseDraft, pages: 
     priority: draft.priority ?? 'P1',
     severity: ({ P0: 'Critical', P1: 'High', P2: 'Medium', P3: 'Low' } as const)[draft.priority ?? 'P1'],
     reviewStatus: 'Draft',
-    automationReadiness: draft.manual ? 'Manual Only' : 'Automate',
+    automationReadiness: 'Automate',
     requirementIds: draft.requirementIds ?? [],
     preconditions: usesLogin.length ? [`Set ${usesLogin.join(' and ')} before running the automated test.`] : [],
     testData: usesLogin.length ? 'Saved test login' : '',
@@ -203,6 +214,7 @@ const RUN_STATUS: Record<string, TestRunEntry['status']> = { passed: 'Pass', fai
 /** Stores browser results as test runs: one run per browser session, newest first so "last run" shows it. */
 export function addCaseResults(project: QAProject, results: QaCaseResult[], runIds: Map<string, string>): QAProject {
   let runs = project.testRuns;
+  let { suites, appDiscovery } = project;
   for (const r of results) {
     const tc = project.suites.find((s) => s.id === r.suiteId)?.testCases.find((t) => t.id === r.caseId);
     if (!tc) continue; // deleted while it was running
@@ -227,8 +239,20 @@ export function addCaseResults(project: QAProject, results: QaCaseResult[], runI
         };
     runIds.set(r.sessionId, id);
     runs = [run, ...runs.filter((x) => x.id !== id)];
+
+    // The first time a written test case passes, its steps are kept, so that Automation Studio can write its code
+    if (status === 'Pass' && !tc.structuredSteps?.length && r.steps.some((x) => x.status === 'pass')) {
+      const pages: QaBrowserPage[] = [...new Set(r.steps.filter((x) => x.locator).map((x) => x.route))].map((route) => {
+        const known = appDiscovery?.pages.find((p) => p.routePattern === route);
+        return { route, url: known?.sampleUrl ?? new URL(route, r.startUrl).toString(), title: known?.title ?? route, locators: [] };
+      });
+      const discovery = mergeQaDiscovery(appDiscovery, pages, []);
+      const structuredSteps = recordSteps(discovery, r.steps.filter((x) => x.status !== 'fail'), frameworkBaseUrl(project), r.startUrl);
+      appDiscovery = discovery;
+      suites = suites.map((s) => (s.id === r.suiteId ? { ...s, testCases: s.testCases.map((t) => (t.id === r.caseId ? { ...t, structuredSteps } : t)) } : s));
+    }
   }
-  return runs === project.testRuns ? project : { ...project, testRuns: runs, updatedAt: new Date().toISOString() };
+  return runs === project.testRuns ? project : { ...project, suites, appDiscovery, testRuns: runs, updatedAt: new Date().toISOString() };
 }
 
 function environmentOf(project: QAProject, url: string): TestRun['environment'] {

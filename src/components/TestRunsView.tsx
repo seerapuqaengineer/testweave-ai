@@ -1,6 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
-  AlertCircle,
   ArrowRight,
   Bug,
   Check,
@@ -14,19 +13,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { executePlaywrightWithAI } from '../services/qaAgentApi';
+import { isRunning, stopAutomationRun, useAutomationRun } from '../services/automationRunStore';
 import {
   basicTestTypeLabel,
   STEP_EXECUTION_STATUSES,
   formatExecutionMode,
   formatExecutionSource,
-  type AutomationBrowser,
-  type AutomationRunRecord,
   type BugReport,
   type ExecutionStatus,
   type QAProject,
   type RunEnvironment,
-  type SelfHealEvent,
   type StepExecutionResult,
   type StepExecutionStatus,
   type TestCaseRef,
@@ -34,16 +30,15 @@ import {
   type TestRun,
   type TestRunEntry,
 } from '../types/qa';
-import {
-  upsertFailureBugs,
-  type IncomingBugFailureDraft,
-} from '../utils/bugDeduplication';
+import { isInventedEntry } from '../utils/framework/results';
 import {
   exportTestRunToCsv,
   slugifyFilename,
   triggerFileDownload,
 } from '../utils/exportSuite';
+import type { AutomationSubTab } from './AutomationStudioView';
 import { BugReportModal, type BugDraftContext } from './BugReportModal';
+import { RunAutomatedTestsModal } from './RunAutomatedTestsModal';
 
 interface TestRunsViewProps {
   project: QAProject;
@@ -60,16 +55,8 @@ interface TestRunsViewProps {
   onCreateBug?: (bug: BugReport) => void;
   onOpenBug?: (bugId: string) => void;
   onOpenCycles?: () => void;
-  onSyncPlaywrightExecution?: (payload: {
-    run: TestRun;
-    automationRun: AutomationRunRecord;
-    healEvents: SelfHealEvent[];
-    draftedBugs: BugReport[];
-    updatedBugs?: BugReport[];
-    mergedBugs?: BugReport[];
-    summary: string;
-  }) => void;
-  onOpenAppDiscovery?: (openSetup?: boolean) => void;
+  onRecordCases: (refs: TestCaseRef[]) => void;
+  onOpenAutomation: (tab: AutomationSubTab) => void;
   onOpenGenerator: () => void;
 }
 
@@ -195,8 +182,8 @@ export function TestRunsView({
   onCreateBug,
   onOpenBug,
   onOpenCycles,
-  onSyncPlaywrightExecution,
-  onOpenAppDiscovery,
+  onRecordCases,
+  onOpenAutomation,
   onOpenGenerator,
 }: TestRunsViewProps) {
   const [selectedEntryKey, setSelectedEntryKey] = useState<string | null>(null);
@@ -204,36 +191,8 @@ export function TestRunsView({
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedStepNoteKey, setExpandedStepNoteKey] = useState<string | null>(null);
 
-  // AI Playwright Execution Modal state
-  const [pwModalOpen, setPwModalOpen] = useState(false);
-  const [pwScope, setPwScope] = useState<'all' | 'remaining' | 'selected'>('remaining');
-  const [pwBrowser, setPwBrowser] = useState<AutomationBrowser>('Chromium');
-  const [pwEnvId, setPwEnvId] = useState<string>(
-    () =>
-      project.automationWorkspace?.activeEnvironmentId ||
-      project.automationWorkspace?.environments[0]?.id ||
-      '',
-  );
-  const [pwSelfHeal, setPwSelfHeal] = useState<boolean>(
-    () => project.automationWorkspace?.autoSelfHeal ?? true,
-  );
-  const [pwUseAppMap, setPwUseAppMap] = useState<boolean>(true);
-  const [pwAutoDraftBugs, setPwAutoDraftBugs] = useState(true);
-
-  const discoveredAppPages = useMemo(
-    () =>
-      (project.appDiscovery?.pages ?? []).filter(
-        (p) => p.branchStatus !== 'Excluded' && p.branchStatus !== 'Skipped',
-      ),
-    [project.appDiscovery?.pages],
-  );
-  const discoveredLocatorTotal = useMemo(
-    () => discoveredAppPages.reduce((sum, p) => sum + p.locators.length, 0),
-    [discoveredAppPages],
-  );
-  const [isRunningPw, setIsRunningPw] = useState(false);
-  const [pwError, setPwError] = useState<string | null>(null);
-  const [pwSummaryBanner, setPwSummaryBanner] = useState<string | null>(null);
+  const [automatedOpen, setAutomatedOpen] = useState(false);
+  const automated = useAutomationRun();
 
   // Inline Bug Report Modal state & Auto-AI Bug trigger on Manual Fail
   const [autoAiBugOnFail, setAutoAiBugOnFail] = useState(true);
@@ -500,310 +459,6 @@ export function TestRunsView({
     });
   };
 
-  const handleRunWithAiPlaywright = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!activeRun) return;
-
-    const targetItems = resolvedEntries.filter((item) => {
-      if (pwScope === 'selected') return item.key === selectedItem?.key;
-      if (pwScope === 'remaining') {
-        return item.entry.status === 'Not Run' || item.entry.status === 'Fail' || item.entry.status === 'Retest';
-      }
-      return true;
-    });
-
-    if (targetItems.length === 0) {
-      setPwError('No test cases match the selected scope. Choose "All Cases in Cycle".');
-      return;
-    }
-
-    const ws = project.automationWorkspace;
-    const envConfig =
-      ws?.environments.find((env) => env.id === pwEnvId) ??
-      ws?.environments.find((env) => env.id === ws.activeEnvironmentId) ??
-      ws?.environments[0];
-    const envName = envConfig?.name ?? activeRun.environment;
-    const baseUrl = envConfig?.baseUrl ?? 'https://eventhub.rahulshettyacademy.com';
-    const viewport = envConfig?.viewport ?? '1440x900';
-
-    setIsRunningPw(true);
-    setPwError(null);
-
-    try {
-      const discoveredAppMapPayload =
-        pwUseAppMap && discoveredAppPages.length > 0
-          ? discoveredAppPages.slice(0, 25).map((p) => ({
-              routePattern: p.routePattern,
-              title: p.title,
-              locators: p.locators.slice(0, 12).map((l) => ({
-                label: l.label,
-                selector: l.selector,
-                tier: l.tier,
-                region: l.region,
-              })),
-            }))
-          : undefined;
-
-      const response = await executePlaywrightWithAI({
-        projectName: project.name,
-        runName: activeRun.cycleName || activeRun.name,
-        environmentName: envName,
-        baseUrl,
-        browser: pwBrowser,
-        viewport,
-        selfHealingEnabled: pwSelfHeal,
-        discoveredAppMap: discoveredAppMapPayload,
-        cases: targetItems.map((item) => {
-          const matchingSpec = ws?.files.find(
-            (f) => f.kind === 'spec' && f.linkedTestCaseIds.includes(item.tc.id),
-          );
-          return {
-            suiteId: item.suite.id,
-            suiteTitle: item.suite.suiteTitle,
-            testCaseId: item.tc.id,
-            title: item.tc.title,
-            category: item.tc.category,
-            priority: item.tc.priority,
-            steps: item.tc.steps,
-            expectedResults: item.tc.expectedResults,
-            testData: item.tc.testData,
-            specSnippet: matchingSpec?.content.slice(0, 800),
-          };
-        }),
-      });
-
-      const now = new Date().toISOString();
-      const autoRunId = `AUTO-${String((ws?.runs.length ?? 0) + 1).padStart(3, '0')}`;
-      const resultMap = new Map(
-        response.results.map((r) => [`${r.suiteId}::${r.testCaseId}`, r]),
-      );
-
-      const newHealEvents: SelfHealEvent[] = [];
-      const incomingBugDrafts: Array<{ key: string; draft: IncomingBugFailureDraft }> = [];
-
-      if (pwAutoDraftBugs) {
-        for (const item of targetItems) {
-          const pwRes = resultMap.get(item.key);
-          if (!pwRes) continue;
-          const firstFailedStep = pwRes.stepResults.find((sr) => sr.status === 'Fail');
-          const hasFailure = pwRes.status === 'Fail' || Boolean(firstFailedStep);
-          if (!hasFailure) continue;
-
-          const failStepIdx =
-            typeof pwRes.failedStepIndex === 'number'
-              ? pwRes.failedStepIndex
-              : firstFailedStep?.stepIndex;
-          const failStepText =
-            typeof failStepIdx === 'number' ? item.tc.steps[failStepIdx] : undefined;
-          const stepExpected =
-            typeof failStepIdx === 'number' && item.tc.expectedResults[failStepIdx]
-              ? item.tc.expectedResults[failStepIdx]
-              : item.tc.expectedResults.join('; ');
-          const stepObserved =
-            typeof failStepIdx === 'number'
-              ? pwRes.stepResults.find((sr) => sr.stepIndex === failStepIdx)?.actualResult
-              : undefined;
-          const traceText =
-            pwRes.playwrightTrace ||
-            (pwRes.logs.length > 0 ? pwRes.logs.join('\n') : undefined);
-          const domLogLine = pwRes.logs.find((line) =>
-            /dom|selector|locator|<[a-z]+|role=|testid/i.test(line),
-          );
-
-          incomingBugDrafts.push({
-            key: item.key,
-            draft: {
-              title:
-                typeof failStepIdx === 'number'
-                  ? `${item.tc.id} Step ${failStepIdx + 1} failed: ${item.tc.title}`
-                  : `${item.tc.id} failed in AI Testing: ${item.tc.title}`,
-              summary: pwRes.errorMessage || stepObserved || pwRes.actualResult,
-              severity: item.tc.severity,
-              priority: item.tc.priority,
-              executionSource: 'AI Playwright',
-              environment: envName,
-              buildVersion: activeRun.buildVersion,
-              runId: activeRun.id,
-              runName: activeRun.name,
-              suiteId: item.suite.id,
-              suiteTitle: item.suite.suiteTitle,
-              testCaseId: item.tc.id,
-              testCaseTitle: item.tc.title,
-              failedStepIndex: failStepIdx,
-              failedStepText: failStepText,
-              stepsToReproduce: item.tc.steps.slice(
-                0,
-                typeof failStepIdx === 'number' ? failStepIdx + 1 : item.tc.steps.length,
-              ),
-              expectedResult: stepExpected,
-              actualResult: stepObserved || pwRes.actualResult,
-              suspectedRootCause: pwRes.errorMessage,
-              playwrightTrace: traceText,
-              domSnippet: domLogLine,
-              requirementIds: item.tc.requirementIds,
-              assignee: 'Engineering Team',
-            },
-          });
-        }
-      }
-
-      const bugMerge = upsertFailureBugs(project.bugs ?? [], incomingBugDrafts, now);
-
-      const updatedEntries: TestRunEntry[] = activeRun.entries.map((entry) => {
-        const key = `${entry.suiteId}::${entry.testCaseId}`;
-        const pwRes = resultMap.get(key);
-        if (!pwRes) return entry;
-
-        const hasFailedStep = pwRes.stepResults.some((sr) => sr.status === 'Fail');
-        const mappedStatus: ExecutionStatus =
-          pwRes.status === 'Fail' || hasFailedStep
-            ? 'Fail'
-            : pwRes.status === 'Pass' || pwRes.status === 'Healed'
-              ? 'Pass'
-              : pwRes.status === 'Blocked'
-                ? 'Blocked'
-                : 'Fail';
-
-        const stepResultsRecord: Record<number, StepExecutionResult> = {};
-        const completedSteps: number[] = [];
-        pwRes.stepResults.forEach((sr) => {
-          stepResultsRecord[sr.stepIndex] = {
-            status: sr.status,
-            ...(sr.actualResult ? { actualResult: sr.actualResult } : {}),
-          };
-          if (sr.status === 'Pass') completedSteps.push(sr.stepIndex);
-        });
-
-        let healedNote: string | undefined;
-        if (pwRes.status === 'Healed' && pwRes.healedEvent) {
-          const healId = `HEAL-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-          newHealEvents.push({
-            id: healId,
-            runId: autoRunId,
-            testCaseId: entry.testCaseId,
-            filePath: pwRes.healedEvent.filePath,
-            stepDescription: pwRes.healedEvent.stepDescription,
-            brokenSelector: pwRes.healedEvent.brokenSelector,
-            healedSelector: pwRes.healedEvent.healedSelector,
-            fallbackSelectors: pwRes.healedEvent.fallbackSelectors,
-            confidence: pwRes.healedEvent.confidence,
-            rootCause: pwRes.healedEvent.rootCause,
-            status: 'Applied',
-            createdAt: now,
-          });
-          healedNote = `Self-healed selector: ${pwRes.healedEvent.brokenSelector} -> ${pwRes.healedEvent.healedSelector} (${pwRes.healedEvent.confidence}% confidence)`;
-        }
-
-        const mergedBugId = bugMerge.bugIdByKey.get(key);
-        const linkedBugIds = mergedBugId
-          ? Array.from(new Set([...(entry.linkedBugIds ?? []), mergedBugId]))
-          : [...(entry.linkedBugIds ?? [])];
-        const nextDefectId = mergedBugId ?? entry.defectId;
-
-        return {
-          ...entry,
-          status: mappedStatus,
-          executionSource: 'AI Playwright',
-          actualResult: pwRes.actualResult,
-          defectId: nextDefectId,
-          linkedBugIds,
-          completedSteps,
-          stepResults: stepResultsRecord,
-          durationMs: pwRes.durationMs,
-          automationLogs: [
-            ...pwRes.logs,
-            ...(pwRes.playwrightTrace ? [pwRes.playwrightTrace] : []),
-          ],
-          healedSelectorNote: healedNote,
-          executedAt: now,
-        };
-      });
-
-      const allExecuted =
-        updatedEntries.length > 0 && updatedEntries.every((en) => en.status !== 'Not Run');
-      const hasManual = updatedEntries.some((en) => en.executionSource === 'Manual');
-
-      const updatedRun: TestRun = {
-        ...activeRun,
-        executionMode: hasManual ? 'Hybrid' : 'AI Playwright',
-        browser: pwBrowser,
-        linkedAutomationRunId: autoRunId,
-        status: allExecuted ? 'Completed' : 'In Progress',
-        updatedAt: now,
-        entries: updatedEntries,
-      };
-
-      const totalDurationMs = response.results.reduce((sum, r) => sum + r.durationMs, 0);
-      const automationRun: AutomationRunRecord = {
-        id: autoRunId,
-        name: `${activeRun.cycleName || activeRun.name} (AI Testing)`,
-        framework: ws?.framework ?? 'playwright-ts',
-        environmentName: envName,
-        baseUrl,
-        browser: pwBrowser,
-        viewport,
-        headless: true,
-        buildVersion: activeRun.buildVersion,
-        triggeredBy: `AI Testing · ${activeRun.id}`,
-        selfHealingEnabled: pwSelfHeal,
-        startedAt: now,
-        completedAt: now,
-        totalDurationMs,
-        passed: response.results.filter((r) => r.status === 'Pass').length,
-        failed: response.results.filter((r) => r.status === 'Fail').length,
-        healed: response.results.filter((r) => r.status === 'Healed').length,
-        skipped: response.results.filter((r) => r.status === 'Blocked').length,
-        results: response.results.map((r) => {
-          const item = targetItems.find((i) => i.key === `${r.suiteId}::${r.testCaseId}`);
-          return {
-            testCaseId: r.testCaseId,
-            title: item?.tc.title ?? r.testCaseId,
-            moduleName: item?.suite.suiteTitle ?? 'Suite',
-            filePath: `specs/${r.testCaseId.toLowerCase()}.spec.ts`,
-            status: r.status === 'Blocked' ? 'Skipped' : r.status,
-            durationMs: r.durationMs,
-            errorMessage: r.errorMessage,
-            logs: r.logs,
-          };
-        }),
-      };
-
-      if (onSyncPlaywrightExecution) {
-        onSyncPlaywrightExecution({
-          run: updatedRun,
-          automationRun,
-          healEvents: newHealEvents,
-          draftedBugs: bugMerge.createdBugs,
-          updatedBugs: bugMerge.updatedBugs,
-          mergedBugs: bugMerge.mergedBugs,
-          summary: response.summary,
-        });
-      } else {
-        onUpdateRun(updatedRun);
-      }
-
-      const bugBannerParts: string[] = [];
-      if (bugMerge.createdBugs.length > 0) {
-        bugBannerParts.push(
-          `${bugMerge.createdBugs.length} new bug${bugMerge.createdBugs.length === 1 ? '' : 's'} drafted`,
-        );
-      }
-      if (bugMerge.updatedBugs.length > 0) {
-        bugBannerParts.push(
-          `${bugMerge.updatedBugs.length} open bug${bugMerge.updatedBugs.length === 1 ? '' : 's'} updated with new run evidence`,
-        );
-      }
-      setPwSummaryBanner(
-        `${response.summary}${bugBannerParts.length > 0 ? ` · ${bugBannerParts.join(' & ')} in Bug Reporting.` : ''}`,
-      );
-      setPwModalOpen(false);
-    } catch (err) {
-      setPwError(err instanceof Error ? err.message : 'Unable to execute AI test run.');
-    } finally {
-      setIsRunningPw(false);
-    }
-  };
-
   const buildNormalizedStepResults = (
     entry: TestRunEntry,
     totalSteps: number,
@@ -955,7 +610,6 @@ export function TestRunsView({
               onChange={(e) => {
                 onSelectRun(e.target.value);
                 setSelectedEntryKey(null);
-                setPwSummaryBanner(null);
               }}
               className="max-w-xs sm:max-w-md rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-900 focus:border-blue-600 focus:outline-none"
             >
@@ -982,14 +636,11 @@ export function TestRunsView({
             <>
               <button
                 type="button"
-                onClick={() => {
-                  setPwError(null);
-                  setPwModalOpen(true);
-                }}
+                onClick={() => setAutomatedOpen(true)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
                 <Play className="h-3.5 w-3.5" />
-                <span>Run with AI</span>
+                <span>Run automated tests</span>
               </button>
               <button
                 type="button"
@@ -1063,18 +714,7 @@ export function TestRunsView({
         <>
           {/* Run Metadata + Execution Progress Strip */}
           <div className="border-b border-slate-200 bg-slate-50/70 px-6 py-3">
-            {pwSummaryBanner && (
-              <div className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs text-blue-950">
-                <span>{pwSummaryBanner}</span>
-                <button
-                  type="button"
-                  onClick={() => setPwSummaryBanner(null)}
-                  className="text-blue-700 hover:text-blue-900 font-medium whitespace-nowrap"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
+            <AutomatedRunStatus state={automated} projectId={project.id} run={activeRun} onOpenReport={() => onOpenAutomation('runs')} />
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
                 <span className="font-mono font-semibold text-slate-900">{activeRun.id}</span>
@@ -1933,202 +1573,15 @@ export function TestRunsView({
         </div>
       )}
 
-      {/* AI-Driven Execution Modal */}
-      {pwModalOpen && activeRun && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pw-runner-modal-title"
-        >
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-              <div>
-                <h2
-                  id="pw-runner-modal-title"
-                  className="font-display text-base font-bold text-slate-900"
-                >
-                  AI-Driven Test Execution
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Autonomously runs your planned test cases against the target environment and syncs step results back to {activeRun.id}.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPwModalOpen(false)}
-                aria-label="Close AI runner"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleRunWithAiPlaywright} className="p-6 space-y-4">
-              {pwError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                  <span>{pwError}</span>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-800">Execution Scope</label>
-                <div className="mt-1.5 grid grid-cols-3 gap-2 text-xs">
-                  {(
-                    [
-                      { id: 'remaining', label: 'Not Run & Failed' },
-                      { id: 'all', label: `All ${resolvedEntries.length} Cases` },
-                      { id: 'selected', label: 'Selected Case' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setPwScope(opt.id)}
-                      className={`rounded-lg border px-2.5 py-2 font-medium transition-colors ${
-                        pwScope === opt.id
-                          ? 'border-blue-600 bg-blue-50/50 text-blue-800'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800">Environment</label>
-                  <select
-                    value={pwEnvId}
-                    onChange={(e) => setPwEnvId(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-                  >
-                    {(project.automationWorkspace?.environments ?? []).map((env) => (
-                      <option key={env.id} value={env.id}>
-                        {env.name} ({env.baseUrl.replace(/^https?:\/\//, '').slice(0, 26)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800">Browser Engine</label>
-                  <select
-                    value={pwBrowser}
-                    onChange={(e) => setPwBrowser(e.target.value as AutomationBrowser)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
-                  >
-                    <option value="Chromium">Chromium</option>
-                    <option value="Firefox">Firefox</option>
-                    <option value="WebKit">WebKit</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-2 pt-1">
-                {discoveredAppPages.length > 0 ? (
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={pwUseAppMap}
-                        onChange={(e) => setPwUseAppMap(e.target.checked)}
-                        className="h-4 w-4 rounded border-slate-300 text-blue-700"
-                      />
-                      <span className="tabular-nums">
-                        Use App Discovery routes &amp; resilient Playwright locators (
-                        {discoveredAppPages.length}{' '}
-                        {discoveredAppPages.length === 1 ? 'route' : 'routes'} ·{' '}
-                        {discoveredLocatorTotal} locators)
-                      </span>
-                    </label>
-                    {onOpenAppDiscovery && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPwModalOpen(false);
-                          onOpenAppDiscovery(false);
-                        }}
-                        className="text-[11px] font-medium text-teal-700 hover:underline whitespace-nowrap shrink-0"
-                      >
-                        View App Map
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  onOpenAppDiscovery && (
-                    <div className="flex items-center justify-between gap-2 rounded-md border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
-                      <span>
-                        No App Discovery locators captured yet. Crawl your app to feed resilient
-                        locators into AI runs.
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPwModalOpen(false);
-                          onOpenAppDiscovery(true);
-                        }}
-                        className="font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0"
-                      >
-                        App Discovery
-                      </button>
-                    </div>
-                  )
-                )}
-                <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={pwSelfHeal}
-                    onChange={(e) => setPwSelfHeal(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-blue-700"
-                  />
-                  <span>Enable AI locator self-healing &amp; sync updates to Test Automation Studio</span>
-                </label>
-                <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={pwAutoDraftBugs}
-                    onChange={(e) => setPwAutoDraftBugs(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-blue-700"
-                  />
-                  <span>Automatically create AI Bug Reports in Bug Reporting for any failed step or case</span>
-                </label>
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setPwModalOpen(false)}
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isRunningPw}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-                >
-                  {isRunningPw ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Running AI Tests...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-3.5 w-3.5" />
-                      <span>Start AI Execution</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {automatedOpen && activeRun && (
+        <RunAutomatedTestsModal
+          project={project}
+          run={activeRun}
+          selected={selectedItem ? { suiteId: selectedItem.suite.id, testCaseId: selectedItem.tc.id } : null}
+          onRecordCases={onRecordCases}
+          onOpenStudio={() => onOpenAutomation('framework')}
+          onClose={() => setAutomatedOpen(false)}
+        />
       )}
 
       {/* Inline AI Bug Report Modal */}
@@ -2153,5 +1606,35 @@ export function TestRunsView({
         />
       )}
     </div>
+  );
+}
+
+function AutomatedRunStatus({ state, projectId, run, onOpenReport }: { state: ReturnType<typeof useAutomationRun>; projectId: string; run: TestRun; onOpenReport: () => void }) {
+  const invented = run.entries.filter(isInventedEntry).length;
+  const mine = state.projectId === projectId && state.target?.testRunId === run.id ? state.run : null;
+  const results = mine?.report?.results ?? [];
+  const text = !mine ? '' : {
+    installing: 'Preparing the automated tests…',
+    running: 'Running the automated tests…',
+    done: `Automated tests finished: ${results.filter((r) => r.status === 'Pass').length} passed, ${results.filter((r) => r.status === 'Fail').length} failed.`,
+    stopped: mine.error ?? 'Automated tests stopped. No result was saved.',
+    error: mine.error ?? 'The automated tests could not run.',
+  }[mine.status];
+  return (
+    <>
+      {mine && (
+        <div role="status" className="mb-2.5 flex flex-wrap items-center gap-3 rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs text-blue-950">
+          {isRunning(mine) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          <span className="flex-1">{text}</span>
+          {isRunning(mine) && <button type="button" className="font-semibold text-blue-700 hover:underline" onClick={() => void stopAutomationRun()}>Stop</button>}
+          <button type="button" className="font-semibold text-blue-700 hover:underline" onClick={onOpenReport}>{isRunning(mine) || mine.status === 'error' ? 'Open log' : 'Open report'}</button>
+        </div>
+      )}
+      {invented > 0 && (
+        <p className="mb-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
+          {invented} result{invented === 1 ? '' : 's'} in this run {invented === 1 ? 'was' : 'were'} simulated by an older version of TestWeave. No browser was opened, so don’t rely on {invented === 1 ? 'it' : 'them'}. Run the tests again to replace {invented === 1 ? 'it' : 'them'}.
+        </p>
+      )}
+    </>
   );
 }

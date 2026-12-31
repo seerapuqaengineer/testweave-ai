@@ -799,7 +799,10 @@ export interface SelfHealEvent {
   brokenSelector: string;
   healedSelector: string;
   fallbackSelectors: string[];
-  confidence: number;
+  /** Only on events that were estimated instead of measured in a real run */
+  confidence?: number;
+  /** The App Map locator this event is about */
+  locatorId?: string;
   rootCause: string;
   domSnippet?: string;
   status: 'Pending' | 'Applied' | 'Dismissed';

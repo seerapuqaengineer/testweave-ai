@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -13,14 +13,11 @@ import {
   Database,
   FileText,
   GitBranch,
-  Globe,
   Layers,
   LayoutDashboard,
   LogOut,
   Map as MapIcon,
-  Play,
   PlayCircle,
-  Radio,
   Repeat,
   Settings,
   Sparkles,
@@ -30,7 +27,7 @@ import {
 } from 'lucide-react';
 import type { ProjectRole, UserProfile } from '../types/auth';
 import { isBugActive, type QAProject } from '../types/qa';
-import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
+import { automatedCount, realHeals, realRuns } from '../utils/framework/results';
 import type { AutomationSubTab } from './AutomationStudioView';
 
 export type DiscoveryNavTab = 'chat' | 'api' | 'agent' | 'map' | 'locators' | 'flows' | 'questions';
@@ -200,8 +197,8 @@ export function Sidebar({
       activeView === 'reports');
 
   const automationWs = activeProject?.automationWorkspace;
-  const pendingHealsCount =
-    automationWs?.healEvents.filter((h) => h.status === 'Pending').length ?? 0;
+  const pendingHealsCount = realHeals(automationWs).filter((h) => h.status === 'Pending').length;
+  const automatedTests = useMemo(() => (activeProject ? automatedCount(activeProject).automated : 0), [activeProject]);
 
   const automationSubItems: {
     id: AutomationSubTab;
@@ -211,33 +208,15 @@ export function Sidebar({
   }[] = [
     {
       id: 'framework',
-      label: 'Framework & VS Code',
-      count: automationWs?.files.length ?? 0,
+      label: 'Framework',
+      count: automatedTests,
       icon: Code2,
     },
     {
       id: 'runs',
-      label: 'Automated Runs',
-      count: automationWs?.runs.length ?? 0,
+      label: 'Run & Reports',
+      count: realRuns(automationWs).length,
       icon: PlayCircle,
-    },
-    {
-      id: 'environments',
-      label: 'Environments',
-      count: activeProject ? getProjectConfiguredEnvironments(activeProject).length : 0,
-      icon: Globe,
-    },
-    {
-      id: 'recorder',
-      label: 'Play & Record',
-      count: automationWs?.recordedFlows.length ?? 0,
-      icon: Radio,
-    },
-    {
-      id: 'execute',
-      label: 'Execute & Reports',
-      count: automationWs?.runs.length ?? 0,
-      icon: Play,
     },
     {
       id: 'self-healing',

@@ -59,7 +59,7 @@ import {
   mergeDiscoveryQuestions,
 } from '../utils/appDiscovery';
 import { formatKnowledgeBaseContext } from '../utils/knowledgeBasePrompt';
-import { compilePlaywrightProject } from '../utils/playwrightCompiler';
+import { buildFramework } from '../utils/framework';
 
 interface AgenticBrowserPanelProps {
   project: QAProject;
@@ -535,10 +535,7 @@ export function AgenticBrowserPanel({
     setIsExportingZip(true);
     setErrorMsg(null);
     try {
-      const compiled = compilePlaywrightProject(
-        { ...project, appDiscovery: discoveryState },
-        { target: 'playwright-ts', includeHybridCases: true },
-      );
+      const compiled = buildFramework({ ...project, appDiscovery: discoveryState }, 'playwright-ts');
       const files = compiled.files.map((f) => ({ path: f.path, content: f.content }));
       if (playwrightSpec && !files.some((f) => f.path.includes('agent-qa.spec.ts'))) {
         files.push({
@@ -550,7 +547,6 @@ export function AgenticBrowserPanel({
         projectKey: project.key,
         framework: 'playwright-ts',
         files,
-        includeCiWorkflow: true,
       });
       setStatusNotice(`Downloaded standalone Playwright framework: ${filename}`);
     } catch (err) {

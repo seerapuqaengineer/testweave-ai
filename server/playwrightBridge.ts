@@ -577,53 +577,6 @@ export function buildZipArchive(files: ZipFileEntry[]): Buffer {
   return Buffer.concat([...localParts, ...centralParts, endRecord]);
 }
 
-export function buildGitHubActionsWorkflow(framework: string, syncHintOrigin: string): string {
-  const safeOrigin = /^https?:\/\//i.test(syncHintOrigin) ? syncHintOrigin.replace(/\/$/, '') : 'https://your-testweave-url';
-  if (framework === 'playwright-python') {
-    return `name: Playwright Python Tests
-on: [push, workflow_dispatch]
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install -r requirements.txt && playwright install --with-deps chromium
-      - run: pytest -v --junitxml=junit.xml
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: junit-report
-          path: junit.xml
-# Import junit.xml into TestWeave via POST ${safeOrigin}/api/automation/import-report
-`;
-  }
-  return `name: Playwright E2E Tests
-on: [push, workflow_dispatch]
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npx playwright test
-        env:
-          BASE_URL: \${{ secrets.BASE_URL }}
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report
-          path: playwright-report/
-# Import playwright-report/results.json into TestWeave via POST ${safeOrigin}/api/automation/import-report
-`;
-}
-
 export function hashEvidenceToken(input: string): string {
   return crypto.createHash('sha256').update(input).digest('hex').slice(0, 12);
 }

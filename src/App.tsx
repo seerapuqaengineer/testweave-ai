@@ -68,7 +68,6 @@ import {
   formatExecutionSource,
   inferModuleName,
   type ActivityEvent,
-  type AutomationRunRecord,
   type BugReport,
   type BugStatus,
   type DiscoveredApiEndpoint,
@@ -92,16 +91,16 @@ import {
   type TestRun,
 } from './types/qa';
 import { upsertRememberedRuleIntoTestData } from './utils/appDiscovery';
-import { compilePlaywrightProject } from './utils/playwrightCompiler';
+import { buildFramework } from './utils/framework';
+import { addFrameworkRun, applyHeal } from './utils/framework/results';
+import { markAutomationRunSaved, useAutomationRun } from './services/automationRunStore';
 import { addCaseToProject, type QaCaseDraft, addCaseResults, addReviewSelection, caseRun, type QaReviewSelection } from './utils/qaBrowserCase';
 import { queueQaCases, setQaDraft, takeQaCaseResults, useQaCaseResults, type QaBrowserPage } from './services/qaBrowserStore';
 import {
   applyProjectEnvironmentSeed,
-  buildSyncedSuiteFrameworkFiles,
   createDefaultDemoEnvironment,
   createInitialAutomationWorkspace,
   deriveEnvironmentUrlsFromWorkspace,
-  mergeAutomationFiles,
 } from './utils/automationWorkspace';
 import {
   exportSuiteToCsv,
@@ -189,7 +188,7 @@ function hydrateProjectAutomation(project: QAProject): QAProject {
   if (!normalizedProject.automationWorkspace) {
     return {
       ...normalizedProject,
-      automationWorkspace: createInitialAutomationWorkspace(normalizedProject, false),
+      automationWorkspace: createInitialAutomationWorkspace(normalizedProject),
     };
   }
 
@@ -677,7 +676,7 @@ function WorkspaceShell({
     const now = new Date().toISOString();
     updateActiveProject((proj) => {
       const currentWs =
-        proj.automationWorkspace ?? createInitialAutomationWorkspace(proj, false);
+        proj.automationWorkspace ?? createInitialAutomationWorkspace(proj);
       const nextWs = updater(currentWs);
       const envsChanged = nextWs.environments !== currentWs.environments;
       return {
@@ -712,7 +711,7 @@ function WorkspaceShell({
         prev.map((entry) => {
           if (entry.project.id !== editId) return entry;
           const p = entry.project;
-          const currentWs = p.automationWorkspace ?? createInitialAutomationWorkspace(p, false);
+          const currentWs = p.automationWorkspace ?? createInitialAutomationWorkspace(p);
           const nextWs = applyProjectEnvironmentSeed(
             currentWs,
             data.environmentUrls,
@@ -953,13 +952,6 @@ function WorkspaceShell({
           : undefined;
 
       updateActiveProject((proj) => {
-        const currentWs =
-          proj.automationWorkspace ?? createInitialAutomationWorkspace(proj, false);
-        const syncedAutoFiles = buildSyncedSuiteFrameworkFiles(
-          newSuite,
-          currentWs.framework,
-          syncedDataset,
-        );
         const nextFolders = Array.from(
           new Set([...(proj.moduleFolders ?? []), resolvedModuleName]),
         );
@@ -971,12 +963,6 @@ function WorkspaceShell({
           testDataSets: syncedDataset
             ? [syncedDataset, ...(proj.testDataSets ?? [])]
             : proj.testDataSets,
-          automationWorkspace: {
-            ...currentWs,
-            files: mergeAutomationFiles(currentWs.files, syncedAutoFiles),
-            lastManualSyncAt: now,
-            updatedAt: now,
-          },
         };
       });
 
@@ -1377,28 +1363,10 @@ function WorkspaceShell({
               testCases: suite.testCases.map((tc) => (tc.id === updated.id ? updated : tc)),
             },
       );
-      const changedSuite = nextSuites.find((s) => s.id === suiteId);
-      const currentWs = proj.automationWorkspace ?? createInitialAutomationWorkspace(proj, false);
-      const linkedDataset = changedSuite?.linkedDatasetId
-        ? (proj.testDataSets ?? []).find((d) => d.id === changedSuite.linkedDatasetId)
-        : undefined;
-      const syncedFiles = changedSuite
-        ? mergeAutomationFiles(
-            currentWs.files,
-            buildSyncedSuiteFrameworkFiles(changedSuite, currentWs.framework, linkedDataset),
-          )
-        : currentWs.files;
-
       return {
         ...proj,
         updatedAt: now,
         suites: nextSuites,
-        automationWorkspace: {
-          ...currentWs,
-          files: syncedFiles,
-          lastManualSyncAt: now,
-          updatedAt: now,
-        },
       };
     });
   };
@@ -1416,32 +1384,17 @@ function WorkspaceShell({
               testCases: [...suite.testCases, newCase],
             },
       );
-      const changedSuite = nextSuites.find((s) => s.id === suiteId);
-      const currentWs = proj.automationWorkspace ?? createInitialAutomationWorkspace(proj, false);
-      const syncedFiles = changedSuite
-        ? mergeAutomationFiles(
-            currentWs.files,
-            buildSyncedSuiteFrameworkFiles(changedSuite, currentWs.framework),
-          )
-        : currentWs.files;
-
       return {
         ...proj,
         updatedAt: now,
         suites: nextSuites,
-        automationWorkspace: {
-          ...currentWs,
-          files: syncedFiles,
-          lastManualSyncAt: now,
-          updatedAt: now,
-        },
       };
     });
     recordActivity(
       activeProject,
       'case',
       `Added manual case ${newCase.id}`,
-      `${newCase.title} (${newCase.category}, ${newCase.priority}) · synced to Automation Studio.`,
+      `${newCase.title} (${newCase.category}, ${newCase.priority}).`,
     );
   };
 
@@ -1626,64 +1579,6 @@ function WorkspaceShell({
     }
   };
 
-  const handleSyncPlaywrightExecution = (payload: {
-    run: TestRun;
-    automationRun: AutomationRunRecord;
-    healEvents: SelfHealEvent[];
-    draftedBugs: BugReport[];
-    updatedBugs?: BugReport[];
-    mergedBugs?: BugReport[];
-    summary: string;
-  }) => {
-    if (!activeProject) return;
-    const now = new Date().toISOString();
-    updateActiveProject((proj) => {
-      const currentWs =
-        proj.automationWorkspace ?? createInitialAutomationWorkspace(proj, false);
-      const nextBugs = payload.mergedBugs
-        ? payload.mergedBugs
-        : payload.draftedBugs.length > 0
-          ? [...payload.draftedBugs, ...(proj.bugs ?? [])]
-          : proj.bugs;
-      return {
-        ...proj,
-        updatedAt: now,
-        testRuns: proj.testRuns.map((r) => (r.id === payload.run.id ? payload.run : r)),
-        bugs: nextBugs,
-        automationWorkspace: {
-          ...currentWs,
-          runs: [payload.automationRun, ...currentWs.runs],
-          healEvents:
-            payload.healEvents.length > 0
-              ? [...payload.healEvents, ...currentWs.healEvents]
-              : currentWs.healEvents,
-          lastManualSyncAt: now,
-          updatedAt: now,
-        },
-      };
-    });
-
-    const updatedCount = payload.updatedBugs?.length ?? 0;
-    const bugDetailParts: string[] = [];
-    if (payload.draftedBugs.length > 0) {
-      bugDetailParts.push(
-        `${payload.draftedBugs.length} bug${payload.draftedBugs.length === 1 ? '' : 's'} drafted`,
-      );
-    }
-    if (updatedCount > 0) {
-      bugDetailParts.push(
-        `${updatedCount} existing bug${updatedCount === 1 ? '' : 's'} updated`,
-      );
-    }
-
-    recordActivity(
-      activeProject,
-      'automation',
-      `AI Testing executed ${payload.run.id} (${payload.automationRun.id})`,
-      `${payload.automationRun.passed} Pass · ${payload.automationRun.failed} Fail · ${payload.automationRun.healed} Self-Healed${bugDetailParts.length > 0 ? ` · ${bugDetailParts.join(', ')}` : ''}.`,
-    );
-  };
-
   const handleDeleteRun = (runId: string) => {
     const now = new Date().toISOString();
     updateActiveProject((proj) => {
@@ -1847,17 +1742,7 @@ function WorkspaceShell({
       next = added.project;
       return added;
     });
-    const now = new Date().toISOString();
-    const workspace = next.automationWorkspace ?? createInitialAutomationWorkspace(next, false);
-    // Write this test's own files, and shared ones only when missing, so files edited in Studio are left alone
-    const caseIds = new Set(saved.map((s) => s.caseId));
-    const have = new Set(workspace.files.map((f) => f.path));
-    const files = workspace.framework === 'playwright-ts' && drafts.some((d) => !d.manual)
-      ? compilePlaywrightProject(next, { target: 'playwright-ts', existingFiles: workspace.files }).files
-          .filter((f) => !have.has(f.path) || f.linkedTestCaseIds.some((c) => caseIds.has(c)))
-      : [];
-    const result: QAProject = { ...next, automationWorkspace: { ...workspace, files: mergeAutomationFiles(workspace.files, files), updatedAt: now } };
-    updateActiveProject(() => result);
+    updateActiveProject(() => next);
     if (!saved.length) return [];
     setActiveSuiteId(saved[0].suiteId);
     setSelectedCaseId(saved[0].caseId);
@@ -1889,6 +1774,18 @@ function WorkspaceShell({
     setActiveRunId(null); // Test Runs then opens on the newest run
     for (const r of mine) recordActivity(activeProject, 'run', `Ran ${r.caseId} in the Smart Browser`, r.summary);
   }, [qaCaseResults, activeProject?.id]);
+
+  // Automated runs too: they go on while the tester is on another screen
+  const automationRun = useAutomationRun();
+  useEffect(() => {
+    const { unsaved, projectId, info, run, target } = automationRun;
+    if (!unsaved || !activeProject || projectId !== activeProject.id || !info || !run?.report) return;
+    const { results } = run.report;
+    markAutomationRunSaved();
+    updateActiveProject((proj) => addFrameworkRun(proj, buildFramework(proj, run.language), results, { ...info, startedAt: run.startedAt, finishedAt: run.finishedAt ?? new Date().toISOString() }, target));
+    const failed = results.filter((r) => r.status === 'Fail').length;
+    recordActivity(activeProject, 'automation', `Ran ${results.length} automated test${results.length === 1 ? '' : 's'}`, `${failed} failed on ${info.baseUrl}`);
+  }, [automationRun, activeProject?.id]);
 
   const handleSaveRememberedRuleToTestData = (rule: RememberedDiscoveryRule) => {
     if (!activeProject) return;
@@ -2138,67 +2035,10 @@ function WorkspaceShell({
     setActiveView('discovery');
   };
 
-  // Closed-loop Self-Healing sync: updates single Locator Registry in AI Discovery + any referencing Smart Design test steps
-  const handleSyncSelfHealToRegistry = (event: SelfHealEvent) => {
-    const now = new Date().toISOString();
-    let updatedLocators = 0;
-    let updatedCases = 0;
-
-    updateActiveProject((proj) => {
-      const currentDiscovery = proj.appDiscovery;
-      const nextPages = currentDiscovery
-        ? currentDiscovery.pages.map((page) => {
-            let pageTouched = false;
-            const nextLocators = page.locators.map((loc) => {
-              const matchesBroken =
-                Boolean(event.brokenSelector) &&
-                (loc.selector === event.brokenSelector ||
-                  loc.selector.includes(event.brokenSelector));
-              if (!matchesBroken) return loc;
-              pageTouched = true;
-              updatedLocators += 1;
-              return {
-                ...loc,
-                previousSelector: loc.selector,
-                selector: event.healedSelector,
-                verificationStatus: 'Verified' as const,
-                lastHealedAt: now,
-              };
-            });
-            return pageTouched ? { ...page, locators: nextLocators } : page;
-          })
-        : undefined;
-
-      const nextSuites = proj.suites.map((suite) => {
-        let suiteTouched = false;
-        const nextCases = suite.testCases.map((tc) => {
-          const hasBrokenInSteps =
-            Boolean(event.brokenSelector) &&
-            tc.steps.some((step) => step.includes(event.brokenSelector));
-          if (!hasBrokenInSteps) return tc;
-          suiteTouched = true;
-          updatedCases += 1;
-          return {
-            ...tc,
-            steps: tc.steps.map((step) =>
-              step.split(event.brokenSelector).join(event.healedSelector),
-            ),
-          };
-        });
-        return suiteTouched ? { ...suite, testCases: nextCases, updatedAt: now } : suite;
-      });
-
-      return {
-        ...proj,
-        suites: nextSuites,
-        appDiscovery:
-          currentDiscovery && nextPages
-            ? { ...currentDiscovery, pages: nextPages }
-            : currentDiscovery,
-      };
-    });
-
-    return { updatedLocators, updatedCases };
+  const handleApplyHeal = (event: SelfHealEvent) => {
+    if (!activeProject) return;
+    updateActiveProject((proj) => applyHeal(proj, event));
+    recordActivity(activeProject, 'automation', `Updated the locator of ${event.stepDescription}`, `${event.brokenSelector} → ${event.healedSelector}`);
   };
 
   const dashboardTitle = activeProject
@@ -2994,8 +2834,11 @@ function WorkspaceShell({
               onCreateBug={handleSaveBug}
               onOpenBug={handleOpenBug}
               onOpenCycles={() => setActiveView('cycles')}
-              onSyncPlaywrightExecution={handleSyncPlaywrightExecution}
-              onOpenAppDiscovery={handleOpenAppDiscovery}
+              onRecordCases={handleRunCasesInBrowser}
+              onOpenAutomation={(tab) => {
+                setActiveAutomationTab(tab);
+                setActiveView('automation');
+              }}
               onOpenGenerator={() => setActiveView('generator')}
             />
           )}
@@ -3079,21 +2922,11 @@ function WorkspaceShell({
               activeTab={activeAutomationTab}
               onChangeTab={setActiveAutomationTab}
               onUpdateWorkspace={handleUpdateAutomationWorkspace}
-              onUpdateManualTestCase={(suiteId, updated) => {
-                handleUpdateTestCase(suiteId, updated);
-                recordActivity(
-                  activeProject,
-                  'case',
-                  `Updated ${updated.id} from recorded flow`,
-                  `${updated.title} (${updated.steps.length} steps synced).`,
-                );
-              }}
-              onRecordAutomationActivity={(title, detail) =>
-                recordActivity(activeProject, 'automation', title, detail)
-              }
-              onSyncSelfHealToRegistry={handleSyncSelfHealToRegistry}
-              onOpenDiscoveryLocators={() => handleOpenAppDiscovery(false, 'locators')}
-              onOpenExploration={() => handleStartAiTester()}
+              onUpdateProject={updateActiveProject}
+              onActivity={(title, detail) => recordActivity(activeProject, 'automation', title, detail)}
+              onRecordCases={handleRunCasesInBrowser}
+              onApplyHeal={handleApplyHeal}
+              onOpenCases={() => setActiveView('cases')}
             />
           )}
             </>

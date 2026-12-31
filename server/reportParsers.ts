@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 
 export interface ParsedLocalTestResult {
   title: string;
@@ -7,6 +5,26 @@ export interface ParsedLocalTestResult {
   status: 'Pass' | 'Fail' | 'Skipped';
   durationMs: number;
   errorMessage?: string;
+  /** Locators that no longer worked, and what was used instead */
+  healed?: Array<{ page: string; name: string; selector: string; healed: string }>;
+  /** Path of the picture taken when the test failed */
+  screenshot?: string;
+}
+
+// eslint-disable-next-line no-control-regex
+const plain = (text: string) => text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '');
+
+function healedLocators(annotations: unknown): NonNullable<ParsedLocalTestResult['healed']> {
+  if (!Array.isArray(annotations)) return [];
+  return (annotations as Array<{ type?: string; description?: string }>).flatMap((a) => {
+    if (a.type !== 'healed') return [];
+    try {
+      const { page, name, selector, healed } = JSON.parse(a.description ?? '');
+      return [{ page: String(page), name: String(name), selector: String(selector), healed: String(healed) }];
+    } catch {
+      return [];
+    }
+  });
 }
 
 export interface ParsedLocalReport {
@@ -21,6 +39,7 @@ function unescapeXml(value: string): string {
   return value
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Math.min(Number(n), 0x10ffff)))
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
     .replace(/&amp;/g, '&');
@@ -63,12 +82,16 @@ export function parsePlaywrightJsonReport(rawJson: string): ParsedLocalReport {
       else if (status === 'Fail') failed += 1;
       else skipped += 1;
       const errObj = lastRes?.error as { message?: string } | undefined;
+      const healed = healedLocators(lastRes?.annotations ?? firstTest?.annotations);
+      const screenshot = (lastRes?.attachments as Array<{ name?: string; path?: string }> | undefined)?.find((a) => a.name === 'screenshot')?.path;
       results.push({
         title: String(spec.title || 'Unnamed test'),
         file: currentFile,
         status,
         durationMs: Number(lastRes?.duration || 0),
-        ...(errObj?.message ? { errorMessage: errObj.message.slice(0, 500) } : {}),
+        ...(errObj?.message ? { errorMessage: plain(errObj.message).slice(0, 1000) } : {}),
+        ...(healed.length ? { healed } : {}),
+        ...(screenshot ? { screenshot } : {}),
       });
     }
     const children = Array.isArray(suiteObj.suites)
@@ -194,84 +217,4 @@ export function parseTrxXmlReport(xml: string, defaultFile = ''): ParsedLocalRep
   }
 
   return { passed, failed, skipped, results, reportFormat: 'trx-xml' };
-}
-
-function findFilesByExtension(dir: string, predicate: (name: string) => boolean): string[] {
-  if (!fs.existsSync(dir)) return [];
-  try {
-    return fs
-      .readdirSync(dir)
-      .filter(predicate)
-      .map((name) => path.join(dir, name))
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-  } catch {
-    return [];
-  }
-}
-
-export function readLocalFrameworkReport(
-  resolvedDir: string,
-  framework: string,
-): ParsedLocalReport {
-  if (framework === 'playwright-ts') {
-    const jsonPath = path.join(resolvedDir, 'playwright-report', 'results.json');
-    if (fs.existsSync(jsonPath)) {
-      try {
-        return parsePlaywrightJsonReport(fs.readFileSync(jsonPath, 'utf8'));
-      } catch {
-        // Fall through to empty report
-      }
-    }
-  } else if (framework === 'playwright-python') {
-    const candidates = [
-      path.join(resolvedDir, 'junit.xml'),
-      path.join(resolvedDir, 'reports', 'junit.xml'),
-      path.join(resolvedDir, 'test-results', 'junit.xml'),
-    ];
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
-        try {
-          return parseJUnitXmlReport(fs.readFileSync(candidate, 'utf8'), path.basename(candidate));
-        } catch {
-          // Ignore malformed XML
-        }
-      }
-    }
-  } else if (framework === 'playwright-java') {
-    const surefireDir = path.join(resolvedDir, 'target', 'surefire-reports');
-    const xmlFiles = findFilesByExtension(
-      surefireDir,
-      (name) => name.startsWith('TEST-') && name.endsWith('.xml'),
-    );
-    if (xmlFiles.length > 0) {
-      let passed = 0;
-      let failed = 0;
-      let skipped = 0;
-      const results: ParsedLocalTestResult[] = [];
-      for (const file of xmlFiles) {
-        try {
-          const parsed = parseJUnitXmlReport(fs.readFileSync(file, 'utf8'), path.basename(file));
-          passed += parsed.passed;
-          failed += parsed.failed;
-          skipped += parsed.skipped;
-          results.push(...parsed.results);
-        } catch {
-          // Ignore individual unreadable XML files
-        }
-      }
-      return { passed, failed, skipped, results, reportFormat: 'junit-xml' };
-    }
-  } else if (framework === 'playwright-dotnet') {
-    const trxDir = path.join(resolvedDir, 'TestResults');
-    const trxFiles = findFilesByExtension(trxDir, (name) => name.endsWith('.trx'));
-    if (trxFiles.length > 0) {
-      try {
-        return parseTrxXmlReport(fs.readFileSync(trxFiles[0], 'utf8'), path.basename(trxFiles[0]));
-      } catch {
-        // Ignore malformed TRX
-      }
-    }
-  }
-
-  return { passed: 0, failed: 0, skipped: 0, results: [] };
 }

@@ -16,10 +16,10 @@ import type {
   TestRunEntry,
 } from '../types/qa';
 import {
-  AUTOMATION_FRAMEWORK_META,
   isBugActive,
 } from '../types/qa';
 import { createInitialAutomationWorkspace } from '../utils/automationWorkspace';
+import { automatedCount, realHeals, realRuns } from '../utils/framework/results';
 import { EmptyWorkspaceView } from './AccessDeniedView';
 import { AiTestingDashboardSection } from './AiTestingDashboardSection';
 import { AutomationDashboardSection } from './AutomationDashboardSection';
@@ -169,22 +169,19 @@ export function DashboardView({
         totalDatasets: 0,
         automatedCases: 0,
         automationCoveragePct: 0,
-        automationFilesCount: 0,
-        recordedFlowsCount: 0,
         automationRunsCount: 0,
         automationPassed: 0,
         automationHealed: 0,
         automationFailed: 0,
         automationPassRate: 0,
         pendingHealsCount: 0,
-        frameworkLabel: 'Playwright',
         overallExec: computeRunStats([]),
         flattenedRuns: [] as Array<{ project: QAProject; run: TestRun; stats: RunStats }>,
       };
     }
 
     const ws =
-      activeProject.automationWorkspace ?? createInitialAutomationWorkspace(activeProject, false);
+      activeProject.automationWorkspace ?? createInitialAutomationWorkspace(activeProject);
     const totalSuites = activeProject.suites.length;
     const totalPlans = activeProject.testPlans.length;
     const aiPlansCount = activeProject.testPlans.filter((p) => p.createdBy === 'AI').length;
@@ -198,9 +195,8 @@ export function DashboardView({
       totalReqs += suite.requirements.length;
     }
 
-    const linkedAutoIds = new Set<string>();
-    ws.files.forEach((f) => f.linkedTestCaseIds.forEach((id) => linkedAutoIds.add(id)));
-    const automatedCases = Math.min(totalCases, linkedAutoIds.size);
+    const automatedCases = automatedCount(activeProject).automated;
+    const autoRuns = realRuns(ws);
     const automationCoveragePct =
       totalCases > 0 ? Math.round((automatedCases / totalCases) * 100) : 0;
 
@@ -214,7 +210,7 @@ export function DashboardView({
     let automationPassed = 0;
     let automationHealed = 0;
     let automationFailed = 0;
-    for (const run of ws.runs) {
+    for (const run of autoRuns) {
       automationPassed += run.passed;
       automationHealed += run.healed;
       automationFailed += run.failed;
@@ -224,7 +220,7 @@ export function DashboardView({
       autoExecuted > 0
         ? Math.round(((automationPassed + automationHealed) / autoExecuted) * 100)
         : 0;
-    const pendingHealsCount = ws.healEvents.filter((h) => h.status === 'Pending').length;
+    const pendingHealsCount = realHeals(ws).filter((h) => h.status === 'Pending').length;
 
     const allRunEntries: TestRunEntry[] = [];
     const flattenedRuns: Array<{ project: QAProject; run: TestRun; stats: RunStats }> = [];
@@ -253,15 +249,12 @@ export function DashboardView({
       totalDatasets,
       automatedCases,
       automationCoveragePct,
-      automationFilesCount: ws.files.length,
-      recordedFlowsCount: ws.recordedFlows.length,
-      automationRunsCount: ws.runs.length,
+      automationRunsCount: autoRuns.length,
       automationPassed,
       automationHealed,
       automationFailed,
       automationPassRate,
       pendingHealsCount,
-      frameworkLabel: AUTOMATION_FRAMEWORK_META[ws.framework].label,
       overallExec,
       flattenedRuns,
     };
@@ -475,13 +468,13 @@ export function DashboardView({
                 </div>
                 <div className="mt-1.5 flex items-baseline gap-2">
                   <span className="font-display text-2xl font-bold tabular-nums text-slate-900">
-                    {projectSummary.automationFilesCount}
+                    {projectSummary.automatedCases}
                   </span>
-                  <span className="text-xs text-slate-500">framework files</span>
+                  <span className="text-xs text-slate-500">automated tests</span>
                 </div>
                 <div className="mt-2 text-xs text-slate-500 tabular-nums">
-                  {projectSummary.recordedFlowsCount} recorded flows ·{' '}
-                  {projectSummary.pendingHealsCount} pending heals
+                  {projectSummary.automationRunsCount} runs ·{' '}
+                  {projectSummary.pendingHealsCount} healed locators to review
                 </div>
               </div>
             </section>
@@ -552,14 +545,12 @@ export function DashboardView({
                   <ArrowRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-700" />
                 </div>
                 <p className="mt-2 text-xs text-slate-600">
-                  {projectSummary.frameworkLabel} framework, VS Code sync, recorded flows, and self-healing.
+                  A Playwright test project from your test cases, with real runs, reports and self-healing.
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
-                  <span>{projectSummary.automationFilesCount} files</span>
+                  <span>{projectSummary.automatedCases} automated tests</span>
                   <span className="text-slate-300">·</span>
-                  <span>{projectSummary.recordedFlowsCount} flows</span>
-                  <span className="text-slate-300">·</span>
-                  <span>{projectSummary.automationRunsCount} auto runs</span>
+                  <span>{projectSummary.automationRunsCount} runs</span>
                 </div>
               </button>
             </section>

@@ -692,7 +692,7 @@ export function GeneratorView({
             </div>
             <label className="flex items-start gap-2.5 text-xs text-slate-700">
               <input type="checkbox" checked={includeSyncedTestData} onChange={(e) => setIncludeSyncedTestData(e.target.checked)} disabled={isGenerating} className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-blue-700" />
-              <span>Also create test data and update the Automation Studio files</span>
+              <span>Also create test data</span>
             </label>
           </div>
         </details>

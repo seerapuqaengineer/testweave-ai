@@ -1,0 +1,466 @@
+/** The generated test project on this computer: its folder, its test runs and its Git repository. */
+import { spawn, type ChildProcess } from 'child_process';
+import crypto from 'crypto';
+import type { Express, Request, Response } from 'express';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { parseJUnitXmlReport, parsePlaywrightJsonReport, type ParsedLocalReport } from './reportParsers.ts';
+import { environmentForTests, onlyFromThisComputer } from './requestAccess.ts';
+
+type Language = 'playwright-ts' | 'playwright-python';
+interface ProjectFile { path: string; content: string }
+interface Manifest { note: string; language: Language; files: Record<string, string> }
+
+/** Remembers what TestWeave wrote, so that a file someone edited is never overwritten without asking. */
+const MANIFEST = '.testweave.json';
+const RUN_LIMIT_MS = 30 * 60_000;
+const LOG_LIMIT = 200_000;
+
+class Problem extends Error {}
+const sha = (text: string) => crypto.createHash('sha256').update(text).digest('hex');
+
+function folderFrom(raw: unknown): string {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  const home = os.homedir();
+  const full = text === '~' || text.startsWith('~/') ? path.join(home, text.slice(1)) : text;
+  if (!text || text.includes('\0') || !path.isAbsolute(full)) throw new Problem('Enter the full path of a folder, for example ~/testweave-projects/my-app.');
+  let folder = path.resolve(full);
+  if (fs.existsSync(folder)) {
+    folder = fs.realpathSync(folder);
+    if (!fs.statSync(folder).isDirectory()) throw new Problem('This path is a file. Enter a folder.');
+  }
+  const contains = (outer: string, inner: string) => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
+  const app = fs.realpathSync(process.cwd());
+  if (contains(folder, home) || contains(folder, app)) throw new Problem('Choose a folder of its own for the test project, not one that holds your other files.');
+  if (contains(app, folder)) throw new Problem('Choose a folder outside TestWeave itself.');
+  return folder;
+}
+
+function safeRelative(raw: string): string {
+  const parts = raw.split('/');
+  if (!raw || raw.includes('\\') || raw.includes('\0') || path.isAbsolute(raw) || parts.some((p) => !p || p === '.' || p === '..') || parts[0].toLowerCase() === '.git' || raw === MANIFEST || raw === '.env') {
+    throw new Problem(`This file name is not allowed: ${raw.slice(0, 100)}`);
+  }
+  return raw;
+}
+
+function filesFrom(raw: unknown): ProjectFile[] {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 600) throw new Problem('There are no project files to write.');
+  return raw.map((f: { path?: unknown; content?: unknown }) => {
+    if (typeof f?.path !== 'string' || typeof f.content !== 'string') throw new Problem('A project file is not valid.');
+    return { path: safeRelative(f.path), content: f.content };
+  });
+}
+
+const languageFrom = (raw: unknown): Language => {
+  if (raw === 'playwright-ts' || raw === 'playwright-python') return raw;
+  throw new Problem('Choose TypeScript or Python.');
+};
+
+function readManifest(folder: string): Manifest | null {
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(folder, MANIFEST), 'utf8')) as Manifest;
+    return m && typeof m.files === 'object' ? m : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The file's content, or null when there is none. Refuses a link that leads out of the folder. */
+function readInside(folder: string, relative: string): string | null {
+  const file = path.join(folder, relative);
+  let parent = path.dirname(file);
+  while (!fs.existsSync(parent)) parent = path.dirname(parent);
+  const real = fs.existsSync(file) ? fs.realpathSync(file) : fs.realpathSync(parent);
+  if (real !== folder && !real.startsWith(folder + path.sep)) throw new Problem(`${relative} leads outside the project folder.`);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+}
+
+/** What writing would do to each file. */
+function plan(folder: string, files: ProjectFile[]) {
+  const result = { added: [] as string[], updated: [] as string[], kept: [] as string[], removed: [] as string[] };
+  const known = readManifest(folder)?.files ?? {};
+  for (const f of files) {
+    const disk = readInside(folder, f.path);
+    if (disk === null) result.added.push(f.path);
+    else if (disk === f.content) continue;
+    else if (known[f.path] === sha(disk)) result.updated.push(f.path);
+    else result.kept.push(f.path);
+  }
+  const wanted = new Set(files.map((f) => f.path));
+  for (const [name, hash] of Object.entries(known)) {
+    if (wanted.has(name)) continue;
+    const disk = readInside(folder, safeRelative(name));
+    if (disk !== null && sha(disk) === hash) result.removed.push(name);
+  }
+  return result;
+}
+
+function folderState(folder: string): 'missing' | 'empty' | 'ready' | 'git' | 'other' {
+  if (!fs.existsSync(folder)) return 'missing';
+  if (readManifest(folder)) return 'ready';
+  const names = fs.readdirSync(folder).filter((n) => n !== '.DS_Store');
+  if (!names.length) return 'empty';
+  return names.includes('.git') ? 'git' : 'other';
+}
+
+function writeProject(folder: string, language: Language, files: ProjectFile[], replace: Set<string>) {
+  if (folderState(folder) === 'other') throw new Problem('This folder already has other files. Choose an empty folder, a new one, or a Git repository.');
+  fs.mkdirSync(folder, { recursive: true });
+  const todo = plan(folder, files);
+  const old = readManifest(folder)?.files ?? {};
+  const manifest: Manifest = { note: 'Written by TestWeave AI. It uses this to keep the files you edit.', language, files: {} };
+  const kept = todo.kept.filter((p) => !replace.has(p));
+  for (const f of files) {
+    if (kept.includes(f.path)) {
+      if (old[f.path]) manifest.files[f.path] = old[f.path];
+      continue;
+    }
+    const target = path.join(folder, f.path);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, f.content);
+    manifest.files[f.path] = sha(f.content);
+  }
+  for (const name of todo.removed) fs.rmSync(path.join(folder, name));
+  fs.writeFileSync(path.join(folder, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
+  return { ...todo, kept };
+}
+
+// --- Settings the tests need, such as a test login. They stay in .env in the folder. ---
+
+const ENV_NAME = /^TEST_[A-Z0-9_]{1,40}$/;
+
+function envNamesSet(folder: string): string[] {
+  const file = path.join(folder, '.env');
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').flatMap((l) => /^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*\S/.exec(l)?.[1] ?? []);
+}
+
+function saveEnv(folder: string, values: Record<string, unknown>) {
+  if (folderState(folder) !== 'ready') throw new Problem('Create the project first.');
+  readInside(folder, '.env');
+  const file = path.join(folder, '.env');
+  let lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\n$/, '').split('\n') : [];
+  for (const [name, value] of Object.entries(values)) {
+    if (!ENV_NAME.test(name) || typeof value !== 'string' || !value) continue;
+    // Node and Python read quotes and backslashes in .env differently, so only write what both read the same
+    if (/[\n\r]/.test(value) || (value.includes("'") && /["\\$]/.test(value)) || /\\['\\]/.test(value)) throw new Problem(`${name} has characters that can't be saved here. Add it to the .env file yourself.`);
+    const line = `${name}=${value.includes("'") ? `"${value}"` : `'${value}'`}`;
+    lines = [...lines.filter((l) => !new RegExp(`^\\s*(export\\s+)?${name}\\s*=`).test(l)), line];
+  }
+  fs.writeFileSync(file, `${lines.filter((l, i) => l || i).join('\n')}\n`, { mode: 0o600 });
+  fs.chmodSync(file, 0o600);
+}
+
+// --- Commands ---
+
+function command(binary: string, args: string[], cwd: string, timeout = 60_000): Promise<{ code: number; out: string; err: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(binary, args, { cwd, shell: false, env: { ...environmentForTests(), GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes' } });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => child.kill('SIGTERM'), timeout);
+    child.stdout.on('data', (c: Buffer) => { if (out.length < LOG_LIMIT) out += c.toString('utf8'); });
+    child.stderr.on('data', (c: Buffer) => { if (err.length < LOG_LIMIT) err += c.toString('utf8'); });
+    child.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, out, err: e.message }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code: code ?? -1, out, err }); });
+  });
+}
+
+const hideLogin = (text: string) => text.replace(/(https?:\/\/)[^/@\s]+@/g, '$1');
+
+async function git(folder: string, ...args: string[]): Promise<string> {
+  const r = await command('git', args, folder, 120_000);
+  if (r.code !== 0) throw new Problem(hideLogin((r.err || r.out).trim().split('\n').slice(-6).join('\n')) || `git ${args[0]} did not work.`);
+  return r.out.trim();
+}
+const tryGit = (folder: string, ...args: string[]) => git(folder, ...args).catch(() => '');
+
+async function gitState(folder: string) {
+  const root = fs.existsSync(folder) ? await tryGit(folder, 'rev-parse', '--show-toplevel') : '';
+  if (!root) return null;
+  const remote = hideLogin(await tryGit(folder, 'remote', 'get-url', 'origin'));
+  const changes = (await tryGit(folder, 'status', '--porcelain', '--untracked-files=all', '--', '.')).split('\n').filter(Boolean);
+  const pushed = await tryGit(folder, 'rev-parse', '--verify', '--quiet', '@{upstream}');
+  const ahead = Number(await tryGit(folder, 'rev-list', '--count', pushed ? '@{upstream}..HEAD' : 'HEAD')) || 0;
+  return {
+    branch: await tryGit(folder, 'symbolic-ref', '--short', 'HEAD'),
+    remote, ahead,
+    changes: changes.slice(0, 200).map((l) => l.trim().replace(/^\S+\s+/, '')),
+    changeCount: changes.length,
+    // GitHub only reads workflows at the top of a repository
+    atTop: fs.realpathSync(root) === folder,
+  };
+}
+
+const REMOTE = /^(https:\/\/[\w.-]+(:\d+)?\/[\w./~-]+|ssh:\/\/[\w.-]+@[\w.-]+(:\d+)?\/[\w./~-]+|[\w.-]+@[\w.-]+:[\w./~-]+)$/;
+
+// --- Test runs ---
+
+interface Run {
+  id: string;
+  folder: string;
+  language: Language;
+  status: 'installing' | 'running' | 'done' | 'stopped' | 'error';
+  log: string;
+  error?: string;
+  startedAt: string;
+  finishedAt?: string;
+  report?: ParsedLocalReport & { screenshots: Record<string, string> };
+  child?: ChildProcess;
+}
+const runs = new Map<string, Run>();
+const isActive = (r: Run) => r.status === 'installing' || r.status === 'running';
+// eslint-disable-next-line no-control-regex
+const plain = (text: string) => text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '');
+
+function killTree(child: ChildProcess | undefined) {
+  if (!child?.pid || child.exitCode !== null) return;
+  try {
+    // The browsers and workers are in the same process group
+    if (process.platform === 'win32') child.kill();
+    else process.kill(-child.pid, 'SIGTERM');
+  } catch {
+    child.kill();
+  }
+}
+process.on('exit', () => { for (const r of runs.values()) if (isActive(r)) killTree(r.child); });
+
+function step(run: Run, binary: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<number> {
+  return new Promise((resolve, reject) => {
+    if (run.status === 'stopped') return resolve(-1);
+    run.log += `\n$ ${[path.basename(binary), ...args.map((a) => (a.startsWith(run.folder) ? path.relative(run.folder, a) : a))].join(' ')}\n`;
+    const child = spawn(binary, args, { cwd: run.folder, shell: false, detached: process.platform !== 'win32', env: { ...environmentForTests(), ...env } });
+    run.child = child;
+    const add = (c: Buffer) => { run.log = (run.log + plain(c.toString('utf8'))).slice(-LOG_LIMIT); };
+    child.stdout.on('data', add);
+    child.stderr.on('data', add);
+    child.on('error', (e: NodeJS.ErrnoException) => reject(new Problem(e.code === 'ENOENT' ? `${path.basename(binary)} is not installed on this computer.` : e.message)));
+    child.on('close', (code) => resolve(code ?? -1));
+  });
+}
+
+const tsCli = (folder: string) => path.join(folder, 'node_modules', '@playwright', 'test', 'cli.js');
+const python = (folder: string) => path.join(folder, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
+
+/** Installs what the project lists, the first time and whenever the list changes. */
+async function install(run: Run, browser: string) {
+  const ts = run.language === 'playwright-ts';
+  const list = path.join(run.folder, ts ? 'package.json' : 'requirements.txt');
+  const mark = path.join(run.folder, ts ? 'node_modules' : '.venv', '.testweave-installed');
+  const need = sha(fs.readFileSync(list, 'utf8'));
+  const tool = ts ? tsCli(run.folder) : python(run.folder);
+  if (!fs.existsSync(tool) || !fs.existsSync(mark) || fs.readFileSync(mark, 'utf8') !== need) {
+    if (ts) {
+      if (await step(run, 'npm', ['install', '--no-audit', '--no-fund']) !== 0) throw new Problem('npm install did not work. See the log.');
+    } else {
+      if (!fs.existsSync(tool) && await step(run, process.platform === 'win32' ? 'python' : 'python3', ['-m', 'venv', '.venv']) !== 0) throw new Problem('The Python environment could not be created. See the log.');
+      if (await step(run, tool, ['-m', 'pip', 'install', '--disable-pip-version-check', '-q', '-r', 'requirements.txt']) !== 0) throw new Problem('pip install did not work. See the log.');
+    }
+    if (run.status === 'stopped') return;
+    fs.writeFileSync(mark, need);
+  }
+  const code = await (ts ? step(run, process.execPath, [tool, 'install', browser]) : step(run, tool, ['-m', 'playwright', 'install', browser]));
+  if (code !== 0 && run.status !== 'stopped') throw new Problem(`The ${browser} browser could not be installed. See the log.`);
+}
+
+function readReport(run: Run): Run['report'] {
+  const reports = path.join(run.folder, 'reports');
+  if (run.language === 'playwright-ts') {
+    const file = path.join(reports, 'results.json');
+    if (!fs.existsSync(file)) return undefined;
+    const report = parsePlaywrightJsonReport(fs.readFileSync(file, 'utf8'));
+    const screenshots: Record<string, string> = {};
+    for (const r of report.results.filter((x) => x.screenshot).slice(0, 10)) {
+      const image = path.resolve(r.screenshot!);
+      if (image.startsWith(reports + path.sep) && fs.existsSync(image) && fs.statSync(image).size < 1_500_000) {
+        screenshots[`${r.file}|${r.title}`] = `data:image/png;base64,${fs.readFileSync(image).toString('base64')}`;
+      }
+    }
+    return { ...report, screenshots };
+  }
+  const file = path.join(reports, 'junit.xml');
+  if (!fs.existsSync(file)) return undefined;
+  const report = parseJUnitXmlReport(fs.readFileSync(file, 'utf8'));
+  const log = path.join(reports, 'healing.jsonl');
+  const healed = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l) as Record<string, string>]; } catch { return []; } }) : [];
+  for (const r of report.results) {
+    // "tests.test_login" and "test_x[chromium]" become a file and a function name
+    r.file = `${r.file.replace(/\./g, '/')}.py`;
+    r.healed = healed.filter((h) => h.test === `${r.file}::${r.title}`).map(({ page, name, selector, healed: to }) => ({ page, name, selector, healed: to }));
+    r.title = r.title.replace(/\[[^\]]*\]$/, '');
+  }
+  return { ...report, screenshots: {} };
+}
+
+interface ChosenTest { file: string; name: string }
+
+/** Test files and the filter that together select exactly the chosen tests. */
+function selection(language: Language, tests: ChosenTest[]): string[] {
+  if (language === 'playwright-python') return tests.map((t) => `${t.file}::${t.name}`);
+  const plainText = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return [...new Set(tests.map((t) => plainText(t.file)))].concat('--grep', tests.map((t) => `(?:^|\\s)${plainText(t.name)}(?=\\s@|$)`).join('|'));
+}
+
+async function execute(run: Run, o: { browser: string; headed: boolean; selfHeal: boolean; baseUrl: string; file: string; tests: ChosenTest[]; lastFailed: boolean }) {
+  const timer = setTimeout(() => { run.error = 'The run took longer than 30 minutes and was stopped.'; run.status = 'stopped'; killTree(run.child); }, RUN_LIMIT_MS);
+  try {
+    await install(run, o.browser);
+    if (!isActive(run)) return;
+    run.status = 'running';
+    // An old result must never be shown as this run's result
+    for (const name of ['results.json', 'junit.xml', 'healing.jsonl', 'report.html']) fs.rmSync(path.join(run.folder, 'reports', name), { force: true });
+    fs.rmSync(path.join(run.folder, 'reports', 'html'), { recursive: true, force: true });
+    const env = { ...(o.baseUrl ? { BASE_URL: o.baseUrl } : {}), SELF_HEAL: o.selfHeal ? 'on' : 'off', FORCE_COLOR: '0' };
+    const code = run.language === 'playwright-ts'
+      ? await step(run, process.execPath, [tsCli(run.folder), 'test', ...(o.tests.length ? selection(run.language, o.tests) : o.file ? [o.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')] : []), `--project=${o.browser}`, ...(o.headed ? ['--headed'] : []), ...(o.lastFailed ? ['--last-failed'] : [])], env)
+      : await step(run, python(run.folder), ['-m', 'pytest', ...(o.tests.length ? selection(run.language, o.tests) : o.file ? [o.file] : []), '--browser', o.browser, ...(o.headed ? ['--headed'] : []), ...(o.lastFailed ? ['--last-failed'] : [])], env);
+    if (!isActive(run)) return;
+    run.report = readReport(run);
+    if (!run.report?.results.length) throw new Problem(code === 0 ? 'No tests were run.' : 'The tests could not start. See the log.');
+    run.status = 'done';
+  } catch (err) {
+    if (isActive(run)) {
+      run.status = 'error';
+      run.error = err instanceof Error ? err.message : 'The run did not work.';
+    }
+  } finally {
+    clearTimeout(timer);
+    run.finishedAt = new Date().toISOString();
+    run.child = undefined;
+  }
+}
+
+let reportServer: ChildProcess | undefined;
+process.on('exit', () => reportServer?.kill());
+
+function openReport(folder: string) {
+  if (readManifest(folder)?.language === 'playwright-python') {
+    const file = path.join(folder, 'reports', 'report.html');
+    if (!fs.existsSync(file)) throw new Problem('There is no report yet. Run the tests first.');
+    const [binary, args] = process.platform === 'darwin' ? ['open', [file]] : process.platform === 'win32' ? ['explorer', [file]] : ['xdg-open', [file]];
+    spawn(binary as string, args as string[], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+    return;
+  }
+  if (!fs.existsSync(path.join(folder, 'reports', 'html', 'index.html')) || !fs.existsSync(tsCli(folder))) throw new Problem('There is no report yet. Run the tests first.');
+  reportServer?.kill();
+  // Playwright serves it on its own port, so the report's scripts stay apart from this app
+  reportServer = spawn(process.execPath, [tsCli(folder), 'show-report', path.join('reports', 'html'), '--port', '0'], { cwd: folder, stdio: 'ignore', env: environmentForTests() });
+  reportServer.on('error', () => {});
+}
+
+export function registerAutomationProjectRoutes(app: Express) {
+  const base = '/api/automation/project';
+  app.use(base, onlyFromThisComputer);
+
+  const route = (name: string, handler: (body: Record<string, unknown>, req: Request) => unknown) =>
+    app.post(`${base}/${name}`, async (req: Request, res: Response) => {
+      try {
+        res.json(await handler((req.body ?? {}) as Record<string, unknown>, req));
+      } catch (err) {
+        if (!(err instanceof Problem)) console.error(`Automation project (${name}):`, err);
+        res.status(err instanceof Problem ? 400 : 500).json({ error: err instanceof Error ? err.message : 'This did not work.' });
+      }
+    });
+  const noRunIn = (folder: string) => {
+    if ([...runs.values()].some((r) => r.folder === folder && isActive(r))) throw new Problem('Tests are running in this folder. Wait until they finish.');
+  };
+
+  route('status', async (b) => {
+    const folder = folderFrom(b.folder);
+    const state = folderState(folder);
+    return {
+      folder, state,
+      language: readManifest(folder)?.language ?? null,
+      changes: state === 'ready' || state === 'git' ? plan(folder, filesFrom(b.files)) : null,
+      envSet: state === 'missing' ? [] : envNamesSet(folder),
+      git: await gitState(folder),
+      hasReport: ['html/index.html', 'report.html'].some((f) => fs.existsSync(path.join(folder, 'reports', f))),
+      activeRunId: [...runs.values()].find((r) => r.folder === folder && isActive(r))?.id ?? null,
+    };
+  });
+
+  route('write', (b) => {
+    const folder = folderFrom(b.folder);
+    noRunIn(folder);
+    return writeProject(folder, languageFrom(b.language), filesFrom(b.files), new Set(Array.isArray(b.replace) ? b.replace.map(String) : []));
+  });
+
+  route('env', (b) => {
+    const folder = folderFrom(b.folder);
+    saveEnv(folder, (b.values ?? {}) as Record<string, unknown>);
+    return { envSet: envNamesSet(folder) };
+  });
+
+  route('run', (b) => {
+    const folder = folderFrom(b.folder);
+    const manifest = readManifest(folder);
+    if (!manifest) throw new Problem('Create the project first.');
+    noRunIn(folder);
+    const file = typeof b.file === 'string' ? b.file : '';
+    if (file && !manifest.files[file]) throw new Problem('This test file is not in the project.');
+    const tests = (Array.isArray(b.tests) ? b.tests : []).map((x: { file?: unknown; name?: unknown }): ChosenTest => {
+      if (typeof x?.file !== 'string' || !manifest.files[x.file] || typeof x.name !== 'string' || !x.name || x.name.length > 1_000) throw new Problem('A chosen test is not in the project.');
+      return { file: x.file, name: x.name };
+    });
+    if (tests.length > 1_000) throw new Problem('Choose at most 1000 tests, or run whole test suites.');
+    const browser = ['chromium', 'firefox', 'webkit'].includes(String(b.browser)) ? String(b.browser) : 'chromium';
+    const baseUrl = typeof b.baseUrl === 'string' ? b.baseUrl.trim() : '';
+    if (baseUrl && !/^https?:\/\/[^\s]+$/i.test(baseUrl)) throw new Problem('The address to test must start with http:// or https://');
+    for (const [id, r] of runs) if (!isActive(r) && runs.size > 10) runs.delete(id);
+    const run: Run = { id: crypto.randomUUID(), folder, language: manifest.language, status: 'installing', log: '', startedAt: new Date().toISOString() };
+    runs.set(run.id, run);
+    void execute(run, { browser, headed: b.headed === true, selfHeal: b.selfHeal !== false, baseUrl, file, tests, lastFailed: b.lastFailed === true });
+    return { id: run.id };
+  });
+
+  route('run-state', (b) => {
+    const run = runs.get(String(b.id));
+    if (!run) throw new Problem('This run is no longer known. TestWeave was probably restarted.');
+    const { child: _child, folder: _folder, ...rest } = run;
+    return { ...rest, log: run.log.slice(-20_000) };
+  });
+
+  route('stop', (b) => {
+    const run = runs.get(String(b.id));
+    if (run && isActive(run)) {
+      run.status = 'stopped';
+      killTree(run.child);
+    }
+    return { ok: true };
+  });
+
+  route('report', (b) => {
+    openReport(folderFrom(b.folder));
+    return { ok: true };
+  });
+
+  route('git-connect', async (b) => {
+    const folder = folderFrom(b.folder);
+    if (folderState(folder) !== 'ready') throw new Problem('Create the project first.');
+    const remote = typeof b.remote === 'string' ? b.remote.trim() : '';
+    if (remote && !REMOTE.test(remote)) throw new Problem('Enter the address of the repository, for example https://github.com/you/my-app-tests.git, without a password in it.');
+    const now = await gitState(folder);
+    if (now && !now.atTop) {
+      if (remote) throw new Problem('This folder is part of a larger Git repository, so it uses that repository and its address.');
+      return { git: now };
+    }
+    if (!now) await git(folder, 'init', '-b', 'main');
+    if (remote) await git(folder, 'remote', ...((await tryGit(folder, 'remote', 'get-url', 'origin')) ? ['set-url'] : ['add']), 'origin', remote);
+    return { git: await gitState(folder) };
+  });
+
+  route('git-commit', async (b) => {
+    const folder = folderFrom(b.folder);
+    if (folderState(folder) !== 'ready' || !(await gitState(folder))) throw new Problem('Connect a Git repository first.');
+    const message = (typeof b.message === 'string' ? b.message.trim() : '') || 'Update automated tests';
+    // .env holds the test login: never commit it, even when a .gitignore of the user's own forgets it
+    const here = ['.', ':(exclude,glob)**/.env', ':(exclude,glob)**/.env.local', ':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/.venv/**'];
+    await git(folder, 'add', '-A', '--', ...here);
+    const committed = Boolean(await tryGit(folder, 'diff', '--cached', '--name-only', '--', '.'));
+    if (committed) await git(folder, 'commit', '-m', message.slice(0, 500), '--', '.');
+    if (b.push === true) await git(folder, 'push', '-u', 'origin', 'HEAD');
+    return { committed, pushed: b.push === true, git: await gitState(folder) };
+  });
+}

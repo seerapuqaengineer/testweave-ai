@@ -121,110 +121,6 @@ export async function generateTestData(
   });
 }
 
-export interface GenerateFrameworkRequest {
-  projectKey: string;
-  projectName: string;
-  framework: string;
-  architecture: string;
-  baseUrl: string;
-  apiBaseUrl: string;
-  modules: Array<{
-    suiteTitle: string;
-    testCases: Array<{
-      id: string;
-      title: string;
-      category: string;
-      priority: string;
-      steps: string[];
-      expectedResults: string[];
-      testData?: string;
-    }>;
-  }>;
-}
-
-export interface GenerateFrameworkResponse {
-  summary: string;
-  files: Array<{
-    path: string;
-    moduleName: string;
-    kind: 'config' | 'page-object' | 'spec' | 'fixture' | 'helper' | 'readme';
-    language: 'typescript' | 'javascript' | 'java' | 'python' | 'json' | 'markdown';
-    content: string;
-    linkedTestCaseIds: string[];
-  }>;
-}
-
-export async function generateAutomationFramework(
-  request: GenerateFrameworkRequest,
-): Promise<GenerateFrameworkResponse> {
-  return fetchAgentJson<GenerateFrameworkResponse>('/api/automation/generate-framework', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-}
-
-export interface SelfHealLocatorRequest {
-  framework: string;
-  brokenSelector: string;
-  stepDescription: string;
-  domSnippet: string;
-  filePath?: string;
-  currentCodeLine?: string;
-  knowledgeBaseContext?: string;
-}
-
-export interface SelfHealLocatorResponse {
-  healedSelector: string;
-  fallbackSelectors: string[];
-  confidence: number;
-  rootCause: string;
-  explanation: string;
-  suggestedCodeSnippet: string;
-}
-
-export async function diagnoseAndHealLocator(
-  request: SelfHealLocatorRequest,
-): Promise<SelfHealLocatorResponse> {
-  return fetchAgentJson<SelfHealLocatorResponse>('/api/automation/self-heal', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-}
-
-export interface FlowConvertRequest {
-  flowName: string;
-  framework: string;
-  startUrl: string;
-  existingTestCaseTitle?: string;
-  steps: Array<{
-    action: string;
-    targetLabel: string;
-    selector: string;
-    value?: string;
-    expectedOutcome: string;
-  }>;
-}
-
-export interface FlowConvertResponse {
-  manualSteps: string[];
-  expectedResults: string[];
-  testData: string;
-  specFilePath: string;
-  specCode: string;
-}
-
-export async function convertRecordedFlow(
-  request: FlowConvertRequest,
-): Promise<FlowConvertResponse> {
-  return fetchAgentJson<FlowConvertResponse>('/api/automation/convert-flow', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-}
-
 export interface ParsedDocumentResponse {
   fileName: string;
   documentType: string;
@@ -380,81 +276,6 @@ export async function planSprintWithAI(
 }
 
 // --- AI Playwright Execution Engine ---
-
-export interface ExecutePlaywrightRequest {
-  projectName: string;
-  runName: string;
-  environmentName: string;
-  baseUrl: string;
-  browser: 'Chromium' | 'Firefox' | 'WebKit';
-  viewport: string;
-  selfHealingEnabled: boolean;
-  discoveredAppMap?: Array<{
-    routePattern: string;
-    title: string;
-    locators: Array<{
-      label: string;
-      selector: string;
-      tier: string;
-      region: string;
-    }>;
-  }>;
-  cases: Array<{
-    suiteId: string;
-    suiteTitle: string;
-    testCaseId: string;
-    title: string;
-    category: string;
-    priority: string;
-    steps: string[];
-    expectedResults: string[];
-    testData?: string;
-    specSnippet?: string;
-  }>;
-}
-
-export interface PlaywrightCaseExecutionResult {
-  suiteId: string;
-  testCaseId: string;
-  status: 'Pass' | 'Fail' | 'Healed' | 'Blocked';
-  durationMs: number;
-  actualResult: string;
-  failedStepIndex?: number;
-  errorMessage?: string;
-  playwrightTrace?: string;
-  logs: string[];
-  stepResults: Array<{
-    stepIndex: number;
-    status: 'Pass' | 'Fail' | 'Blocked' | 'Skipped';
-    actualResult: string;
-  }>;
-  healedEvent?: {
-    stepDescription: string;
-    brokenSelector: string;
-    healedSelector: string;
-    fallbackSelectors: string[];
-    confidence: number;
-    rootCause: string;
-    filePath: string;
-  };
-}
-
-export interface ExecutePlaywrightResponse {
-  executionMode?: 'simulated' | 'real-local' | 'real-ci-import';
-  disclaimer?: string;
-  summary: string;
-  results: PlaywrightCaseExecutionResult[];
-}
-
-export async function executePlaywrightWithAI(
-  request: ExecutePlaywrightRequest,
-): Promise<ExecutePlaywrightResponse> {
-  return fetchAgentJson<ExecutePlaywrightResponse>('/api/agent/execute-playwright', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-}
 
 // --- AI Bug Report Drafting ---
 
@@ -842,42 +663,6 @@ export async function analyzeGitRepoForExplore(
   });
 }
 
-export interface ExecuteLocalPlaywrightRequest {
-  framework: 'playwright-ts' | 'playwright-python' | 'playwright-java' | 'playwright-dotnet';
-  localProjectPath: string;
-  tagFilter?: string;
-}
-
-export interface ExecuteLocalPlaywrightResponse {
-  exitCode: number;
-  timedOut: boolean;
-  command: string;
-  cwd: string;
-  durationMs: number;
-  passed: number;
-  failed: number;
-  skipped: number;
-  reportFormat?: 'playwright-json' | 'junit-xml' | 'trx-xml';
-  results: Array<{
-    title: string;
-    file: string;
-    status: 'Pass' | 'Fail' | 'Skipped';
-    durationMs: number;
-    errorMessage?: string;
-  }>;
-  stdout: string;
-  stderr: string;
-}
-
-export async function executeLocalPlaywright(
-  request: ExecuteLocalPlaywrightRequest,
-): Promise<ExecuteLocalPlaywrightResponse> {
-  return fetchAgentJson<ExecuteLocalPlaywrightResponse>('/api/automation/execute-local', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-}
 export interface AgenticBrowserRunRequest {
   projectName: string;
   environmentName: string;
@@ -972,7 +757,6 @@ export async function downloadPlaywrightZip(request: {
   projectKey: string;
   framework: string;
   files: Array<{ path: string; content: string }>;
-  includeCiWorkflow?: boolean;
 }): Promise<string> {
   const response = await authorizedFetch('/api/automation/export-zip', {
     method: 'POST',
