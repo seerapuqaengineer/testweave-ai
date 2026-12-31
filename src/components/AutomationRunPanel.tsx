@@ -15,7 +15,7 @@ const LABEL = { Pass: 'Passed', Healed: 'Healed', Fail: 'Failed', Skipped: 'Skip
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 export function AutomationRunPanel(props: StudioPanelProps) {
-  const { project, workspace, language, build, files, folderInfo, onChangeTab, onUpdateProject, onActivity } = props;
+  const { project, workspace, language, build, files, folderInfo, onChangeTab, onUpdateProject } = props;
   const { status, here, refresh } = folderInfo;
   const live = useAutomationRun();
   const mine = live.projectId === project.id ? live : null;
@@ -67,7 +67,6 @@ export function AutomationRunPanel(props: StudioPanelProps) {
         mode: 'real-ci-import', environmentName: 'Cloud', baseUrl: frameworkBaseUrl(p), browser: 'Chromium', headless: true, selfHeal: true,
         startedAt: new Date(now.getTime() - report.totalDurationMs).toISOString(), finishedAt: now.toISOString(),
       }));
-      onActivity('Imported a test report', `${known} of ${report.results.length} results matched to test cases.`);
       setOpenRun('');
     } catch (err) {
       setError(messageOf(err));
@@ -160,7 +159,7 @@ export function AutomationRunPanel(props: StudioPanelProps) {
           <li>Push the project to GitHub from the Framework tab. The workflow file is already in it, and the tests run on every push and pull request.</li>
           {build.model.envNames.length > 0 && <li>In the GitHub repository, open Settings, Secrets and variables, Actions, and add {build.model.envNames.map((n, i) => <span key={n}>{i > 0 && ', '}<code>{n}</code></span>)}.</li>}
           <li>Your application must have an address that GitHub can reach. The tests use <code>{frameworkBaseUrl(project)}</code>{/localhost|127\.0\.0\.1/.test(frameworkBaseUrl(project)) ? ', which only this computer can open. Set the variable BASE_URL in GitHub to a public address' : ''}.</li>
-          <li>To see a result here, download <code>test-report</code> from the run in GitHub and import <code>{language === 'playwright-ts' ? 'results.json' : 'junit.xml'}</code>.</li>
+          <li>To see a result here, download <code>test-report</code> from the run in GitHub and import <code>{language !== 'playwright-python' ? 'results.json' : 'junit.xml'}</code>.</li>
         </ol>
         <div className="flex flex-wrap gap-2">
           <label className={`${SECONDARY} cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-600`}><Upload className="h-3.5 w-3.5" />Import report

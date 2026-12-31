@@ -61,9 +61,7 @@ import {
 } from './services/workspaceBackend';
 import type { ProjectWithRole, UserProfile } from './types/auth';
 import {
-  formatExecutionSource,
   inferModuleName,
-  type ActivityEvent,
   type BugReport,
   type BugStatus,
   type DiscoveredApiEndpoint,
@@ -424,7 +422,6 @@ function WorkspaceShell({
   const activeProject = activeProjectEntry?.project ?? null;
   const activeProjectRole = activeProjectEntry?.role ?? null;
 
-  const [activities, setActivities] = useState<ActivityEvent[]>([]);
   const [activeSuiteId, setActiveSuiteId] = useState<string | null>(
     () => activeProject?.suites[0]?.id ?? null,
   );
@@ -564,25 +561,6 @@ function WorkspaceShell({
     [user.id],
   );
 
-  const recordActivity = (
-    project: Pick<QAProject, 'id' | 'key' | 'name'>,
-    type: ActivityEvent['type'],
-    title: string,
-    detail: string,
-  ) => {
-    const event: ActivityEvent = {
-      id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      projectId: project.id,
-      projectKey: project.key,
-      projectName: project.name,
-      type,
-      title,
-      detail,
-      timestamp: new Date().toISOString(),
-    };
-    setActivities((prev) => [event, ...prev].slice(0, 60));
-  };
-
   const updateActiveProject = (updater: (project: QAProject) => QAProject) => {
     if (!activeProject) return;
     if (activeProjectRole === 'viewer') {
@@ -614,45 +592,6 @@ function WorkspaceShell({
         ? 'dashboard'
         : VIEW_TO_SLUG[activeView] || 'dashboard';
     navigate(`/projects/${target.id}/${targetSlug}`);
-  };
-
-  const handleOpenProjectRun = (projectId: string, runId: string) => {
-    const target = projects.find((p) => p.id === projectId);
-    if (!target) return;
-    setLastSelectedProjectId(target.id);
-    setActiveSuiteId(target.suites[0]?.id ?? null);
-    setActiveRunId(runId);
-    setSelectedCaseId(null);
-    navigate(`/projects/${target.id}/test-runs`);
-  };
-
-  const handleOpenProjectAutomation = (
-    projectId: string,
-    tab: AutomationSubTab = 'framework',
-  ) => {
-    const target = projects.find((p) => p.id === projectId);
-    if (!target) return;
-    setLastSelectedProjectId(target.id);
-    setActiveSuiteId(target.suites[0]?.id ?? null);
-    setActiveAutomationTab(tab);
-    navigate(`/projects/${target.id}/automation`);
-  };
-
-  const handleOpenProjectReports = (projectId: string) => {
-    const target = projects.find((p) => p.id === projectId);
-    if (!target) return;
-    setLastSelectedProjectId(target.id);
-    setActiveSuiteId(target.suites[0]?.id ?? null);
-    navigate(`/projects/${target.id}/reports`);
-  };
-
-  const handleOpenProjectBugs = (projectId: string) => {
-    const target = projects.find((p) => p.id === projectId);
-    if (!target) return;
-    setLastSelectedProjectId(target.id);
-    setActiveSuiteId(target.suites[0]?.id ?? null);
-    setSelectedBugId(target.bugs?.[0]?.id ?? null);
-    navigate(`/projects/${target.id}/bugs`);
   };
 
   const handleUpdateAutomationWorkspace = (
@@ -721,17 +660,6 @@ function WorkspaceShell({
           setPersistError(err instanceof Error ? err.message : 'Unable to save project settings.');
         });
       }
-      const envParts = [
-        data.environmentUrls.devUrl ? 'Dev' : '',
-        data.environmentUrls.liveUrl ? 'Live' : '',
-        ...(data.environmentUrls.customEnvironments ?? []).map((c) => c.name),
-      ].filter(Boolean);
-      recordActivity(
-        { id: editId, key: data.key, name: data.name },
-        'project',
-        `Updated project settings`,
-        `${data.key} · ${data.name} (${data.releaseVersion})${envParts.length > 0 ? ` · Environments: ${envParts.join(', ')}` : ''}.`,
-      );
       if (shouldReturnToDiscover) {
         setDiscoveryOpenSetup(true);
         navigate(`/projects/${editId}/explore`);
@@ -774,17 +702,6 @@ function WorkspaceShell({
         setActiveRunId(null);
         setSelectedCaseId(null);
         navigate(`/projects/${createdHydrated.id}/dashboard`);
-        const envParts = [
-          data.environmentUrls.devUrl ? 'Dev' : '',
-          data.environmentUrls.liveUrl ? 'Live' : '',
-          ...(data.environmentUrls.customEnvironments ?? []).map((c) => c.name),
-        ].filter(Boolean);
-        recordActivity(
-          createdHydrated,
-          'project',
-          `Created project ${createdHydrated.name}`,
-          `Key ${createdHydrated.key} · Target release ${createdHydrated.releaseVersion}${envParts.length > 0 ? ` · Environments: ${envParts.join(', ')}` : ''}.`,
-        );
       } catch (err) {
         setPersistError(err instanceof Error ? err.message : 'Unable to create project.');
       }
@@ -841,12 +758,6 @@ function WorkspaceShell({
       setActiveRunId(hydrated.testRuns[0]?.id ?? null);
       setSelectedCaseId(null);
       setSelectedBugId(null);
-      recordActivity(
-        hydrated,
-        'project',
-        'Reset demo project data',
-        `Restored original ${hydrated.name} (${hydrated.environmentUrls?.qaUrl || hydrated.environmentUrls?.devUrl || 'demo environment'}) sample data.`,
-      );
     } catch (err) {
       setPersistError(err instanceof Error ? err.message : 'Unable to reset demo project.');
     }
@@ -951,12 +862,6 @@ function WorkspaceShell({
         };
       });
 
-      recordActivity(
-        currentProject,
-        'suite',
-        `Generated "${newSuite.suiteTitle}"${request.jiraId ? ` (${request.jiraId})` : ''}`,
-        `Module: ${resolvedModuleName} · ${newSuite.testCases.length} test cases · ${newSuite.requirements.length} requirements${syncedDataset ? ` · ${syncedDataset.recordCount} synced test data records` : ''} · synced with Automation Studio.`,
-      );
       setActiveSuiteId(newSuite.id);
       setSelectedCaseId(newSuite.testCases[0]?.id ?? null);
       setActiveView('cases');
@@ -1106,12 +1011,6 @@ function WorkspaceShell({
     });
     setActiveSuiteId(newId);
     setSelectedCaseId(null);
-    recordActivity(
-      activeProject,
-      'suite',
-      `Duplicated suite "${source.suiteTitle}"`,
-      `Created "${clone.suiteTitle}" with ${clone.testCases.length} test cases.`,
-    );
   };
 
   const handleBulkUpdateTestCasesReview = (
@@ -1136,12 +1035,6 @@ function WorkspaceShell({
         };
       }),
     }));
-    recordActivity(
-      activeProject,
-      'case',
-      `Marked ${refs.length} test case${refs.length === 1 ? '' : 's'} as ${reviewStatus}`,
-      `Bulk review status update applied in Generated Test Cases.`,
-    );
   };
 
   const handleMoveTestCasesToSuite = (refs: TestCaseRef[], targetSuiteId: string) => {
@@ -1151,13 +1044,9 @@ function WorkspaceShell({
     const now = new Date().toISOString();
     const refKeys = new Set(movableRefs.map((r) => `${r.suiteId}::${r.testCaseId}`));
 
-    let movedCount = 0;
-    let targetTitle = '';
-
     updateActiveProject((proj) => {
       const targetSuite = proj.suites.find((s) => s.id === targetSuiteId);
       if (!targetSuite) return proj;
-      targetTitle = targetSuite.suiteTitle;
 
       const existingIds = new Set(targetSuite.testCases.map((tc) => tc.id));
       let maxNum = targetSuite.testCases.length;
@@ -1186,7 +1075,6 @@ function WorkspaceShell({
       }
 
       if (movedCases.length === 0) return proj;
-      movedCount = movedCases.length;
 
       return {
         ...proj,
@@ -1226,14 +1114,6 @@ function WorkspaceShell({
       };
     });
 
-    if (movedCount > 0) {
-      recordActivity(
-        activeProject,
-        'case',
-        `Moved ${movedCount} test case${movedCount === 1 ? '' : 's'} to "${targetTitle}"`,
-        `Updated suite organization and preserved plan/run links.`,
-      );
-    }
   };
 
   const handleMoveTestCasesToFolder = (refs: TestCaseRef[], folderName: string) => {
@@ -1375,12 +1255,6 @@ function WorkspaceShell({
         suites: nextSuites,
       };
     });
-    recordActivity(
-      activeProject,
-      'case',
-      `Added manual case ${newCase.id}`,
-      `${newCase.title} (${newCase.category}, ${newCase.priority}).`,
-    );
   };
 
   const handleDeleteTestCase = (suiteId: string, testCaseId: string) => {
@@ -1457,12 +1331,6 @@ function WorkspaceShell({
         ),
       }));
 
-      recordActivity(
-        currentProject,
-        'case',
-        `Expanded ${category} coverage in "${suite.suiteTitle}"`,
-        `Added ${numberedNewCases.length} new AI-generated ${category} test cases.`,
-      );
 
       if (numberedNewCases[0]) {
         setSelectedCaseId(numberedNewCases[0].id);
@@ -1486,33 +1354,16 @@ function WorkspaceShell({
       testRuns: [newRun, ...proj.testRuns],
     }));
     setActiveRunId(newRun.id);
-    recordActivity(
-      activeProject,
-      'run',
-      `Started test run ${newRun.id}`,
-      `${newRun.name} on ${newRun.environment} (${newRun.buildVersion}) · ${newRun.entries.length} cases.`,
-    );
   };
 
   const handleUpdateRun = (updatedRun: TestRun) => {
     if (!activeProject) return;
     const now = new Date().toISOString();
-    const previous = activeProject.testRuns.find((r) => r.id === updatedRun.id);
     updateActiveProject((proj) => ({
       ...proj,
       updatedAt: now,
       testRuns: proj.testRuns.map((r) => (r.id === updatedRun.id ? updatedRun : r)),
     }));
-    if (previous && previous.status !== 'Completed' && updatedRun.status === 'Completed') {
-      const passCount = updatedRun.entries.filter((e) => e.status === 'Pass').length;
-      const failCount = updatedRun.entries.filter((e) => e.status === 'Fail').length;
-      recordActivity(
-        activeProject,
-        'run',
-        `Completed test run ${updatedRun.id}`,
-        `${updatedRun.name} — ${passCount} Pass, ${failCount} Fail of ${updatedRun.entries.length} cases.`,
-      );
-    }
   };
 
   const handleDeleteRun = (runId: string) => {
@@ -1561,31 +1412,16 @@ function WorkspaceShell({
             )
           : proj.testRuns,
     }));
-    recordActivity(
-      activeProject,
-      'bug',
-      `Logged ${newBug.id}: ${newBug.title}`,
-      `${newBug.severity} / ${newBug.priority} · ${formatExecutionSource(newBug.executionSource)} on ${newBug.environment}${newBug.testCaseId ? ` (${newBug.testCaseId})` : ''}.`,
-    );
   };
 
   const handleUpdateBug = (updatedBug: BugReport) => {
     if (!activeProject) return;
     const now = new Date().toISOString();
-    const prev = (activeProject.bugs ?? []).find((b) => b.id === updatedBug.id);
     updateActiveProject((proj) => ({
       ...proj,
       updatedAt: now,
       bugs: (proj.bugs ?? []).map((b) => (b.id === updatedBug.id ? updatedBug : b)),
     }));
-    if (prev && prev.status !== updatedBug.status) {
-      recordActivity(
-        activeProject,
-        'bug',
-        `Updated ${updatedBug.id} -> ${updatedBug.status}`,
-        updatedBug.title,
-      );
-    }
   };
 
   const handleDeleteBug = (bugId: string) => {
@@ -1646,12 +1482,6 @@ function WorkspaceShell({
       updatedAt: now,
       releaseBrief: brief,
     }));
-    recordActivity(
-      activeProject,
-      'report',
-      `Generated AI Release Brief (${brief.verdict})`,
-      `${brief.scopeLabel} — ${brief.headline}`,
-    );
   };
 
   // Generated Test Datasets mutations
@@ -1663,12 +1493,6 @@ function WorkspaceShell({
       updatedAt: now,
       testDataSets: [dataset, ...(proj.testDataSets ?? [])],
     }));
-    recordActivity(
-      activeProject,
-      'data',
-      `Generated "${dataset.title}"`,
-      `${dataset.recordCount} ${dataset.constraint} records in ${dataset.format.toUpperCase()} format.`,
-    );
   };
 
   const handleDeleteDataset = (datasetId: string) => {
@@ -1689,13 +1513,10 @@ function WorkspaceShell({
     }));
   };
 
-  /** A test done in the Smart Browser becomes a test case, and its Playwright code appears in Automation Studio. */
+  /** A test done in the AI Tester becomes a test case, and its Playwright code appears in Automation Studio. */
   const handleSaveQaBrowserCase = (drafts: QaCaseDraft[], pages: QaBrowserPage[], apis: DiscoveredApiEndpoint[], startUrl: string, review?: QaReviewSelection): string[] => {
     if (!activeProject || (!drafts.length && !review)) return [];
     let next = review ? addReviewSelection(activeProject, review) : activeProject;
-    if (review) {
-      recordActivity(activeProject, 'suite', `Saved ${review.requirements.length} test scenario${review.requirements.length === 1 ? '' : 's'} from the Smart Browser`, review.requirements.map((q) => q.title).join(' · '));
-    }
     const saved = drafts.map((draft) => {
       const added = addCaseToProject(next, draft, pages, apis, startUrl);
       next = added.project;
@@ -1705,7 +1526,6 @@ function WorkspaceShell({
     if (!saved.length) return [];
     setActiveSuiteId(saved[0].suiteId);
     setSelectedCaseId(saved[0].caseId);
-    recordActivity(activeProject, 'case', `Saved ${saved.map((s) => s.caseId).join(', ')} from the Smart Browser`, drafts.map((d) => d.title).join(' · '));
     return saved.map((s) => s.caseId);
   };
 
@@ -1731,7 +1551,6 @@ function WorkspaceShell({
     takeQaCaseResults(mine.map((r) => r.id), `${last.caseId}: ${verdict}. The result is saved in Test Runs.`);
     updateActiveProject((proj) => addCaseResults(proj, mine, qaRunIds.current));
     setActiveRunId(null); // Test Runs then opens on the newest run
-    for (const r of mine) recordActivity(activeProject, 'run', `Ran ${r.caseId} in the Smart Browser`, r.summary);
   }, [qaCaseResults, activeProject?.id]);
 
   // Automated runs too: they go on while the tester is on another screen
@@ -1742,8 +1561,6 @@ function WorkspaceShell({
     const { results } = run.report;
     markAutomationRunSaved();
     updateActiveProject((proj) => addFrameworkRun(proj, buildFramework(proj, run.language), results, { ...info, startedAt: run.startedAt, finishedAt: run.finishedAt ?? new Date().toISOString() }, target));
-    const failed = results.filter((r) => r.status === 'Fail').length;
-    recordActivity(activeProject, 'automation', `Ran ${results.length} automated test${results.length === 1 ? '' : 's'}`, `${failed} failed on ${info.baseUrl}`);
   }, [automationRun, activeProject?.id]);
 
   const handleSaveRememberedRuleToTestData = (rule: RememberedDiscoveryRule) => {
@@ -1754,12 +1571,6 @@ function WorkspaceShell({
       updatedAt: now,
       testDataSets: upsertRememberedRuleIntoTestData(proj.testDataSets ?? [], rule),
     }));
-    recordActivity(
-      activeProject,
-      'data',
-      `Saved discovery rule "${rule.label}"`,
-      `Remembered for future Autonomous App Discovery & Playwright MCP runs.`,
-    );
   };
 
   // Suite export
@@ -1823,12 +1634,6 @@ function WorkspaceShell({
       moduleFolders: Array.from(new Set([...(proj.moduleFolders ?? []), resolvedModule])),
       customRequirements: [req, ...(proj.customRequirements ?? [])],
     }));
-    recordActivity(
-      activeProject,
-      'suite',
-      `Added test scenario ${req.id}: ${req.title}`,
-      `${resolvedModule} · ${req.priority}${req.sourceRef ? ` · ${req.sourceRef}` : ''}.`,
-    );
   };
 
   const handleAddRequirementsBatch = (
@@ -1853,12 +1658,6 @@ function WorkspaceShell({
       customRequirements: [...reqs, ...(proj.customRequirements ?? [])],
     }));
 
-    recordActivity(
-      activeProject,
-      'suite',
-      `${options?.sourceLabel || 'Imported'} ${reqs.length} draft test scenario${reqs.length === 1 ? '' : 's'}`,
-      `${reqs.map((r) => r.id).join(', ')} saved to Test Scenarios.`,
-    );
 
     if (options?.alsoGenerateTestCases) {
       const targetModule =
@@ -1978,7 +1777,7 @@ function WorkspaceShell({
     setActiveView('generator');
   };
 
-  /** Opens the Smart Browser. The text waits in the chat box; nothing runs until the tester presses Send. */
+  /** Opens the AI Tester. The text waits in the chat box; nothing runs until the tester presses Send. */
   const handleStartAiTester = (message = '') => {
     if (!activeProject) return;
     if (message) setQaDraft(message);
@@ -1997,18 +1796,17 @@ function WorkspaceShell({
   const handleApplyHeal = (event: SelfHealEvent) => {
     if (!activeProject) return;
     updateActiveProject((proj) => applyHeal(proj, event));
-    recordActivity(activeProject, 'automation', `Updated the locator of ${event.stepDescription}`, `${event.brokenSelector} → ${event.healedSelector}`);
   };
 
   const dashboardTitle = activeProject
-    ? `${activeProject.name} QA Management Dashboard`
+    ? `${activeProject.name} Dashboard`
     : 'Workspace Dashboard';
 
   const breadcrumbLeaf: Record<WorkspaceView, string> = {
     dashboard: dashboardTitle,
     discovery:
       activeDiscoveryTab === 'chat'
-        ? 'AI Explore / Smart Browser'
+        ? 'AI Explore / AI Tester'
         : activeDiscoveryTab === 'api'
         ? 'AI Explore / App Map / API Calls'
         : activeDiscoveryTab === 'agent'
@@ -2020,16 +1818,16 @@ function WorkspaceShell({
             : activeDiscoveryTab === 'questions'
               ? 'AI Explore / App Map / Questions'
               : 'AI Explore / App Map',
-    generator: 'Agentic QA Workspace / Test Cases / Generate',
+    generator: 'Test Management / Test Cases / Generate',
     knowledge: 'AI Explore / App Rules',
     requirements: 'AI Explore / Test Scenarios',
     cases: activeSuite
-      ? `Agentic QA Workspace / Test Cases / ${activeSuite.suiteTitle}`
-      : 'Agentic QA Workspace / Test Cases',
-    runs: 'Agentic QA Workspace / Test Runs',
-    bugs: 'Bug Reporting',
-    reports: 'Agentic QA Workspace / QA Reports',
-    testdata: 'Agentic QA Workspace / Test Data',
+      ? `Test Management / Test Cases / ${activeSuite.suiteTitle}`
+      : 'Test Management / Test Cases',
+    runs: 'Test Management / Test Runs',
+    bugs: 'Bugs',
+    reports: 'Test Management / QA Reports',
+    testdata: 'Test Management / Test Data',
     automation: `Automation Studio / ${AUTOMATION_TAB_LABELS[activeAutomationTab]}`,
   };
 
@@ -2457,16 +2255,14 @@ function WorkspaceShell({
             <>
           {activeView === 'dashboard' && (
             <DashboardView
-              projects={projects}
-              activeProjectId={activeProject.id}
-              activities={activities}
-              onOpenProject={handleSelectProject}
-              onOpenProjectRun={handleOpenProjectRun}
-              onOpenProjectAutomation={handleOpenProjectAutomation}
-              onOpenProjectReports={handleOpenProjectReports}
-              onOpenProjectBugs={handleOpenProjectBugs}
-              onOpenCreateProject={() => setProjectModalState({ open: true, editing: null })}
-              onOpenTestDataGenerator={() => setActiveView('testdata')}
+              project={activeProject}
+              onOpenView={setActiveView}
+              onOpenRun={(runId) => handleOpenRun(runId)}
+              onOpenAutomation={(tab) => {
+                setActiveAutomationTab(tab);
+                setActiveView('automation');
+              }}
+              onStartAiTester={() => handleStartAiTester()}
             />
           )}
 
@@ -2688,7 +2484,6 @@ function WorkspaceShell({
               onChangeTab={setActiveAutomationTab}
               onUpdateWorkspace={handleUpdateAutomationWorkspace}
               onUpdateProject={updateActiveProject}
-              onActivity={(title, detail) => recordActivity(activeProject, 'automation', title, detail)}
               onRecordCases={handleRunCasesInBrowser}
               onApplyHeal={handleApplyHeal}
               onOpenCases={() => setActiveView('cases')}

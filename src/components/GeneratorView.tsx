@@ -337,7 +337,7 @@ export function GeneratorView({
           className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-semibold text-blue-700 hover:underline"
         >
           <Sparkles className="h-3.5 w-3.5" />
-          <span>Open Smart Browser</span>
+          <span>Open AI Tester</span>
         </button>
       </div>
 

@@ -1,4 +1,4 @@
-import type { ActivityEvent, QAProject } from '../types/qa';
+import type { QAProject } from '../types/qa';
 
 export const DEMO_ECOMMERCE_PROJECT_ID = 'proj-demo-ecommerce-saucedemo';
 
@@ -1288,7 +1288,7 @@ export function createDemoEcommerceProject(): QAProject {
         environment: 'QA',
         browser: 'Chromium',
         buildVersion: '3.2.0-rc1',
-        assignee: 'QA Lead + AI Testing',
+        assignee: 'QA Lead + Automation',
         status: 'Completed',
         linkedAutomationRunId: 'demo-auto-run-1',
         createdAt: DEMO_TS_EARLIER,
@@ -2396,36 +2396,3 @@ test.describe('Catalog, Cart & Two-Step Checkout (REQ-003, REQ-005, REQ-006)', (
 }
 
 export const DEMO_ECOMMERCE_PROJECT: QAProject = createDemoEcommerceProject();
-
-export const DEMO_ECOMMERCE_ACTIVITIES: ActivityEvent[] = [
-  {
-    id: 'act-demo-shop-1',
-    projectId: DEMO_ECOMMERCE_PROJECT_ID,
-    projectKey: 'SHOP',
-    projectName: 'SauceDemo E-Commerce (Demo)',
-    type: 'automation',
-    title: 'Self-Healing synced [data-test="checkout"] to Locator Registry',
-    detail: 'Upgraded button.btn_action.checkout_button across pages/checkout.page.ts and AI App Discovery.',
-    timestamp: DEMO_TS_RECENT,
-  },
-  {
-    id: 'act-demo-shop-2',
-    projectId: DEMO_ECOMMERCE_PROJECT_ID,
-    projectKey: 'SHOP',
-    projectName: 'SauceDemo E-Commerce (Demo)',
-    type: 'bug',
-    title: 'Logged BUG-001 & BUG-002 on SauceDemo storefront',
-    detail: 'Catalog sl-404.jpg image defect (AI Testing) and Checkout Last Name binding defect (Manual QA).',
-    timestamp: DEMO_TS,
-  },
-  {
-    id: 'act-demo-shop-3',
-    projectId: DEMO_ECOMMERCE_PROJECT_ID,
-    projectKey: 'SHOP',
-    projectName: 'SauceDemo E-Commerce (Demo)',
-    type: 'suite',
-    title: 'Seeded 3 SauceDemo E-Commerce suites (12 test cases)',
-    detail: 'Authentication, Catalog & Search, and Cart & Checkout mapped to REQ-001..REQ-008.',
-    timestamp: DEMO_TS_EARLIER,
-  },
-];

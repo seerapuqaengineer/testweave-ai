@@ -70,7 +70,7 @@ export function QaChatBrowserPanel({ project, activeEnv, onUpdateAppDiscovery, o
   if (qa.sessionId && !mine) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-white p-8 text-center text-xs text-slate-600">
-        <p>The Smart Browser is open for another project.</p>
+        <p>The AI Tester is open for another project.</p>
         <button type="button" className={PRIMARY} onClick={() => void closeQaBrowser()}>Close it and start here</button>
       </div>
     );
@@ -426,7 +426,7 @@ export function ApiCallsTable({ apis, onSave }: { apis: DiscoveredApiEndpoint[];
   const [saved, setSaved] = useState('');
   const shown = apis.filter((a) => others || !a.thirdParty);
   const hidden = apis.filter((a) => a.thirdParty).length;
-  if (!apis.length) return <Empty text="No API calls yet. They appear while the Smart Browser uses your application." />;
+  if (!apis.length) return <Empty text="No API calls yet. They appear while the AI Tester uses your application." />;
   return (
     <div className="space-y-3 text-xs">
       <div className="flex flex-wrap items-center gap-3">

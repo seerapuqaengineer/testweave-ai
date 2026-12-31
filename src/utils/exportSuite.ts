@@ -369,7 +369,7 @@ export function exportUnifiedReportToCsv(
     'Priority',
     'Linked Cases',
     'Manual QA Status',
-    'AI Testing Status',
+    'Automated Status',
     'Combined Status',
     'Open Bugs',
   ];
@@ -504,14 +504,14 @@ export function exportUnifiedReportToHtml(params: {
     <div class="kpis">
       <div class="kpi"><div class="kpi-label">Combined Pass Rate</div><div class="kpi-val">${effectivePassRate}%</div></div>
       <div class="kpi"><div class="kpi-label">Requirement Coverage</div><div class="kpi-val">${requirementCoveragePct}%</div></div>
-      <div class="kpi"><div class="kpi-label">Manual QA / AI Testing</div><div class="kpi-val">${manualExecuted} / ${playwrightExecuted}</div></div>
+      <div class="kpi"><div class="kpi-label">Manual QA / Automated</div><div class="kpi-val">${manualExecuted} / ${playwrightExecuted}</div></div>
       <div class="kpi"><div class="kpi-label">Open / Blocking Bugs</div><div class="kpi-val">${openBugsCount} / ${blockingBugsCount}</div></div>
     </div>
     ${briefHtml}
     <h2>Requirement Traceability &amp; Unified Verification</h2>
     <table>
       <thead>
-        <tr><th>Req ID</th><th>Requirement</th><th>Priority</th><th>Cases</th><th>Manual QA</th><th>AI Testing</th><th>Combined</th><th>Open Bugs</th></tr>
+        <tr><th>Req ID</th><th>Requirement</th><th>Priority</th><th>Cases</th><th>Manual QA</th><th>Automated</th><th>Combined</th><th>Open Bugs</th></tr>
       </thead>
       <tbody>${tableRowsHtml}</tbody>
     </table>

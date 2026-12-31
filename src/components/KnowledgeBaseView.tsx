@@ -272,7 +272,7 @@ export function KnowledgeBaseView({ project, onUpdateKnowledgeBase }: KnowledgeB
               </span>
             </div>
             <p className="mt-1 text-sm text-slate-600">
-              Write down how your application should behave. The Smart Browser and the test generator use
+              Write down how your application should behave. The AI Tester and the test generator use
               these rules as expected results, so the AI asks less and finds more.
             </p>
           </div>

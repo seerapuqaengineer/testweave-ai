@@ -1,4 +1,4 @@
-/** State of the Smart Browser. Lives outside React, so a run keeps going when the tester switches tabs. */
+/** State of the AI Tester. Lives outside React, so a run keeps going when the tester switches tabs. */
 import { useSyncExternalStore } from 'react';
 import type { DiscoveredApiEndpoint, DiscoveryLocatorTier, DiscoveryRegionKind } from '../types/qa';
 import { authorizedFetch } from './authorizedFetch';

@@ -38,11 +38,11 @@ export const isInventedEntry = (e: TestRunEntry) => e.executionSource === 'AI Pl
 
 /** Reports name a test in slightly different ways: "tests.test_login", "login.spec.ts", "test_x[chromium]", "Suite › TC-001: ...". */
 export function matchTest(tests: FrameworkTest[], result: { file: string; title: string }): FrameworkTest | undefined {
-  const base = (p: string) => (/\.(ts|py)$/.test(p) ? p : `${p.replace(/\./g, '/')}.py`).split('/').pop()!;
+  const base = (p: string) => (/\.([jt]s|py)$/.test(p) ? p : `${p.replace(/\./g, '/')}.py`).split('/').pop()!;
   const title = result.title.replace(/\s+/g, ' ').trim();
   const named = tests.filter((t) => title === t.name || title.endsWith(` › ${t.name}`) || (t.file.endsWith('.py') && title.replace(/\[[^\]]*\]$/, '') === t.name));
   // JUnit puts the Playwright file name in the class name, which older reports leave out
-  return named.find((t) => base(t.file) === base(result.file)) ?? (/\.(ts|py)$|^tests\./.test(result.file) || named.length !== 1 ? undefined : named[0]);
+  return named.find((t) => base(t.file) === base(result.file)) ?? (/\.([jt]s|py)$|^tests\./.test(result.file) || named.length !== 1 ? undefined : named[0]);
 }
 
 const nextId = (ids: string[], prefix: string) => `${prefix}-${String(Math.max(0, ...ids.map((x) => Number(/(\d+)$/.exec(x)?.[1] ?? 0))) + 1).padStart(3, '0')}`;

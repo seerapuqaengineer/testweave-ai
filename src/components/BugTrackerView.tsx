@@ -554,10 +554,10 @@ export function BugTrackerView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="font-display text-lg font-bold tracking-tight text-slate-900">
-              Bug Reporting
+              Bugs
             </h1>
             <p className="text-xs text-slate-500">
-              Auto-drafted from failed AI Testing runs with deduplication and full inline editing for both AI and manual defects.
+              Auto-drafted from failed automated runs with deduplication and full inline editing for both AI and manual defects.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -631,7 +631,7 @@ export function BugTrackerView({
             </span>
           </div>
           <div className="flex items-baseline gap-1.5">
-            <span className="text-slate-500">AI Testing / Manual QA</span>
+            <span className="text-slate-500">Automated / Manual QA</span>
             <span className="font-mono font-semibold text-slate-900">
               {stats.fromAi} / {stats.fromManual}
             </span>
@@ -684,7 +684,7 @@ export function BugTrackerView({
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
             >
               <option value="all">All Sources</option>
-              <option value="AI Playwright">AI Testing</option>
+              <option value="AI Playwright">Automated</option>
               <option value="Manual">Manual QA</option>
             </select>
 
@@ -724,7 +724,7 @@ export function BugTrackerView({
             No defects logged yet
           </h2>
           <p className="mt-1 max-w-md text-sm text-slate-600">
-            Run AI Testing in Agentic Execution (or mark a step as Fail) to automatically draft and
+            Run automated tests in Test Runs (or mark a step as Fail) to automatically draft and
             deduplicate developer-ready bug reports, or log one manually now.
           </p>
           <button

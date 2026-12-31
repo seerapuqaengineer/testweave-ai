@@ -1302,7 +1302,7 @@ export function TestRunsView({
                               onClick={() => onOpenBug(selectedItem.entry.defectId)}
                               className="text-[11px] font-medium text-blue-700 hover:underline"
                             >
-                              Open in Bug Reporting
+                              Open in Bugs
                             </button>
                           )}
                         </div>
@@ -1344,7 +1344,7 @@ export function TestRunsView({
                       <div className="flex items-center justify-between text-xs">
                         <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
                           <Terminal className="h-3.5 w-3.5 text-blue-700" />
-                          <span>AI Execution Trace</span>
+                          <span>Execution Log</span>
                         </span>
                         {selectedItem.entry.durationMs && (
                           <span className="font-mono text-slate-500 tabular-nums">

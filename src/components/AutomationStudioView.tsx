@@ -11,7 +11,7 @@ export type AutomationSubTab = 'framework' | 'runs' | 'self-healing';
 
 export const AUTOMATION_TAB_LABELS: Record<AutomationSubTab, string> = {
   framework: 'Framework',
-  runs: 'Run & Reports',
+  runs: 'Automated Runs',
   'self-healing': 'Self-Healing',
 };
 
@@ -21,7 +21,6 @@ export interface AutomationStudioViewProps {
   onChangeTab: (tab: AutomationSubTab) => void;
   onUpdateWorkspace: (updater: (ws: ProjectAutomationWorkspace) => ProjectAutomationWorkspace) => void;
   onUpdateProject: (updater: (project: QAProject) => QAProject) => void;
-  onActivity: (title: string, detail: string) => void;
   onRecordCases: (refs: Array<{ suiteId: string; testCaseId: string }>) => void;
   onApplyHeal: (event: SelfHealEvent) => void;
   onOpenCases: () => void;

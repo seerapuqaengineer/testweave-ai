@@ -110,7 +110,7 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
               {without.length > 0 && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
                   <p>No code yet, so not run: {without.slice(0, 10).map((e) => e.testCaseId).join(', ')}{without.length > 10 ? ` and ${without.length - 10} more` : ''}. Their results stay as they are.</p>
-                  <button type="button" className="mt-1 font-semibold underline" onClick={() => onRecordCases(without.map(({ suiteId, testCaseId }) => ({ suiteId, testCaseId })))}>Record them in the Smart Browser</button> (uses AI)
+                  <button type="button" className="mt-1 font-semibold underline" onClick={() => onRecordCases(without.map(({ suiteId, testCaseId }) => ({ suiteId, testCaseId })))}>Record them in the AI Tester</button> (uses AI)
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3 font-medium">

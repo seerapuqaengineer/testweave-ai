@@ -202,11 +202,11 @@ export function isBugActive(status: BugStatus): boolean {
 }
 
 export function formatExecutionSource(source?: ExecutionSource): string {
-  return source === 'AI Playwright' ? 'AI Testing' : 'Manual QA';
+  return source === 'AI Playwright' ? 'Automated' : 'Manual QA';
 }
 
 export function formatExecutionMode(mode?: ExecutionMode): string {
-  if (mode === 'AI Playwright') return 'AI Testing';
+  if (mode === 'AI Playwright') return 'Automated';
   if (mode === 'Hybrid') return 'AI + Manual';
   return 'Manual QA';
 }
@@ -663,19 +663,9 @@ export interface GenerateTestDataRequest {
   projectName?: string;
 }
 
-export interface ActivityEvent {
-  id: string;
-  projectId: string;
-  projectKey: string;
-  projectName: string;
-  type: 'project' | 'suite' | 'case' | 'plan' | 'run' | 'data' | 'automation' | 'bug' | 'report';
-  title: string;
-  detail: string;
-  timestamp: string;
-}
-
 export type AutomationFrameworkKind =
   | 'playwright-ts'
+  | 'playwright-js'
   | 'playwright-python'
   | 'playwright-java'
   | 'playwright-dotnet'
@@ -1143,7 +1133,7 @@ export interface AgentTraceStep {
   timestamp: string;
 }
 
-/** One API call the application made while it was used in the Smart Browser. Samples have secrets removed. */
+/** One API call the application made while it was used in the AI Tester. Samples have secrets removed. */
 export interface DiscoveredApiEndpoint {
   id: string;
   method: string;
@@ -1288,6 +1278,12 @@ export const AUTOMATION_FRAMEWORK_META: Record<
     language: 'TypeScript',
     runnerCmd: 'npx playwright test',
     fileExt: 'ts',
+  },
+  'playwright-js': {
+    label: 'Playwright (JavaScript)',
+    language: 'JavaScript',
+    runnerCmd: 'npx playwright test',
+    fileExt: 'js',
   },
   'playwright-python': {
     label: 'Playwright (Python + Pytest)',

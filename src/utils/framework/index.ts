@@ -1,18 +1,28 @@
 import type { AutomationFrameworkFile, AutomationFrameworkKind, QAProject } from '../../types/qa';
 import { buildModel, isCheck, kebab, pascal, type FrameworkBuild, type FrameworkLanguage, type FrameworkModel } from './model';
+import { javascriptFiles } from './javascript';
 import { pythonFiles, pyTestNames } from './python';
 import { tsTestName, typescriptFiles } from './typescript';
 
 export type { FrameworkBuild, FrameworkLanguage, FrameworkTest } from './model';
 
-export const FRAMEWORK_LANGUAGES: Array<{ id: FrameworkLanguage; label: string; note: string }> = [
-  { id: 'playwright-ts', label: 'TypeScript', note: 'Playwright Test' },
-  { id: 'playwright-python', label: 'Python', note: 'Playwright with pytest' },
+/** Languages of a Playwright project. One without an id can't be generated yet and is only shown. */
+export const FRAMEWORK_LANGUAGES: Array<{ id?: FrameworkLanguage; label: string }> = [
+  { id: 'playwright-ts', label: 'TypeScript' },
+  { id: 'playwright-js', label: 'JavaScript' },
+  { id: 'playwright-python', label: 'Python (pytest)' },
+  { label: 'Java' },
+  { label: 'C#' },
 ];
 
-export const languageOf = (kind: AutomationFrameworkKind | undefined): FrameworkLanguage => (kind === 'playwright-python' ? kind : 'playwright-ts');
+/** Only Playwright projects can be generated so far. */
+export const FRAMEWORKS: Array<{ label: string; ready?: boolean }> = [
+  { label: 'Playwright', ready: true }, { label: 'Selenium' }, { label: 'Cypress' }, { label: 'WebdriverIO' }, { label: 'Appium' },
+];
 
-const LANGUAGE_BY_EXTENSION: Record<string, AutomationFrameworkFile['language']> = { ts: 'typescript', py: 'python', json: 'json', yml: 'yaml' };
+export const languageOf = (kind: AutomationFrameworkKind | undefined): FrameworkLanguage => (kind === 'playwright-python' || kind === 'playwright-js' ? kind : 'playwright-ts');
+
+const LANGUAGE_BY_EXTENSION: Record<string, AutomationFrameworkFile['language']> = { ts: 'typescript', js: 'javascript', py: 'python', json: 'json', yml: 'yaml' };
 
 function kindOf(path: string): AutomationFrameworkFile['kind'] {
   if (path === 'README.md') return 'readme';
@@ -25,7 +35,7 @@ function kindOf(path: string): AutomationFrameworkFile['kind'] {
 export function buildFramework(project: QAProject, language: FrameworkLanguage = languageOf(project.automationWorkspace?.framework)): FrameworkBuild {
   const model = buildModel(project);
   const python = language === 'playwright-python';
-  const files = (python ? pythonFiles(model) : typescriptFiles(model)).map((f): AutomationFrameworkFile => ({
+  const files = (python ? pythonFiles(model) : language === 'playwright-js' ? javascriptFiles(model) : typescriptFiles(model)).map((f): AutomationFrameworkFile => ({
     path: f.path,
     content: f.content,
     kind: kindOf(f.path),
@@ -38,7 +48,7 @@ export function buildFramework(project: QAProject, language: FrameworkLanguage =
     const names = python ? pyTestNames(s.tests) : null;
     return s.tests.map((t) => ({
       suiteId: s.suiteId, suiteTitle: s.title, caseId: t.tc.id, title: t.tc.title, todo: t.todo,
-      file: python ? `tests/test_${s.words.join('_')}.py` : `tests/${kebab(s.words)}.spec.ts`,
+      file: python ? `tests/test_${s.words.join('_')}.py` : `tests/${kebab(s.words)}.spec.${language === 'playwright-js' ? 'js' : 'ts'}`,
       name: names?.get(t) ?? tsTestName(t),
       checks: t.calls.filter(isCheck).length,
     }));

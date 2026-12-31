@@ -4,7 +4,7 @@ import {
   type AutomationFrameworkFile, type DiscoveredLocator, type QAProject, type StructuredStep, type TestCase,
 } from '../../types/qa';
 
-export type FrameworkLanguage = 'playwright-ts' | 'playwright-python';
+export type FrameworkLanguage = 'playwright-ts' | 'playwright-js' | 'playwright-python';
 
 export interface Field {
   /** Words for the variable name, e.g. ['save', 'button'] */
@@ -69,7 +69,7 @@ export interface FrameworkTest {
   caseId: string;
   title: string;
   file: string;
-  /** Test title (TypeScript) or function name (Python) as it appears in the report */
+  /** Test title (TypeScript, JavaScript) or function name (Python) as it appears in the report */
   name: string;
   todo: string;
   checks: number;
@@ -159,7 +159,7 @@ function buildPages(project: QAProject): PageModel[] {
   });
 }
 
-/** Checks the Smart Browser saved as TypeScript lines, read back so that every language can have them. */
+/** Checks the AI Tester saved as TypeScript lines, read back so that every language can have them. */
 function readSavedCheck(code: string): Call | { disabled: string } | null {
   if (/^await page\.goBack\(\);$/.test(code)) return { kind: 'back' };
   if (code.includes('The page must not scroll sideways')) return { kind: 'layout', phone: code.includes('width: 390') };
@@ -250,7 +250,7 @@ export function buildModel(project: QAProject): FrameworkModel {
   const suites = project.suites.map((suite): SuiteModel => ({
     suiteId: suite.id,
     title: suite.suiteTitle,
-    words: uniqueSuite(wordsOf(suite.suiteTitle.replace(/ · (Smart Browser|QA Chat)$/, ''), 6).length ? wordsOf(suite.suiteTitle.replace(/ · (Smart Browser|QA Chat)$/, ''), 6) : ['suite']),
+    words: uniqueSuite(wordsOf(suite.suiteTitle.replace(/ · (AI Tester|Smart Browser|QA Chat)$/, ''), 6).length ? wordsOf(suite.suiteTitle.replace(/ · (AI Tester|Smart Browser|QA Chat)$/, ''), 6) : ['suite']),
     tests: suite.testCases.filter((tc) => resolveAutomationReadiness(tc) !== 'Manual Only').map((tc): TestModel => {
       const steps = tc.structuredSteps ?? [];
       const calls = steps.length ? steps.map((s) => toCall(s, byId, bySelector)) : [apiCall(tc)];

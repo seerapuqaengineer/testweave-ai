@@ -170,7 +170,7 @@ export function Sidebar({
     },
     {
       id: 'runs',
-      label: 'Run & Reports',
+      label: 'Automated Runs',
       count: realRuns(automationWs).length,
       icon: PlayCircle,
     },
@@ -235,7 +235,7 @@ export function Sidebar({
               </button>
             </div>
 
-            {/* 1. AI Explore (Smart Browser, App Map, Test Scenarios, App Rules) */}
+            {/* 1. AI Explore (AI Tester, App Map, Test Scenarios, App Rules) */}
             <nav aria-label="AI Explore" className="border-t border-slate-200 px-3 py-2.5">
               <button
                 type="button"
@@ -284,7 +284,7 @@ export function Sidebar({
                             : 'text-slate-400'
                         }`}
                       />
-                      <span className="truncate">Smart Browser</span>
+                      <span className="truncate">AI Tester</span>
                     </span>
                     {openAgentFindingsCount > 0 && (
                       <span className="font-mono text-[11px] font-semibold text-red-700 shrink-0 tabular-nums">
@@ -411,8 +411,8 @@ export function Sidebar({
           )}
         </nav>
 
-        {/* 2. Agentic QA Workspace */}
-        <nav aria-label="Agentic QA Workspace" className="border-t border-slate-200 px-3 py-2.5">
+        {/* 2. Test Management */}
+        <nav aria-label="Test Management" className="border-t border-slate-200 px-3 py-2.5">
           <button
             type="button"
             aria-expanded={qaWorkspaceNavExpanded}
@@ -425,7 +425,7 @@ export function Sidebar({
           >
             <span className="flex items-center gap-2 truncate">
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-              <span>Agentic QA Workspace</span>
+              <span>Test Management</span>
             </span>
             {qaWorkspaceNavExpanded ? (
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
@@ -546,8 +546,8 @@ export function Sidebar({
           )}
         </nav>
 
-        {/* 4. Bug Reporting (Separate Standalone Tab) */}
-        <nav aria-label="Bug Reporting" className="border-t border-slate-200 px-3 py-2">
+        {/* 4. Bugs (Separate Standalone Tab) */}
+        <nav aria-label="Bugs" className="border-t border-slate-200 px-3 py-2">
           <button
             type="button"
             onClick={() => {
@@ -566,7 +566,7 @@ export function Sidebar({
                   openBugsCount > 0 ? 'text-red-600' : 'text-slate-500'
                 }`}
               />
-              <span>Bug Reporting</span>
+              <span>Bugs</span>
             </span>
             {openBugsCount > 0 && (
               <span className="font-mono text-[11px] tabular-nums font-semibold text-red-700">

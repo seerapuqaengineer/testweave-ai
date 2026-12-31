@@ -4,7 +4,7 @@ import { commitGit, connectGit, writeProject } from '../services/automationProje
 import { isRunning, useAutomationRun } from '../services/automationRunStore';
 import { downloadPlaywrightZip } from '../services/qaAgentApi';
 import { buildSafeVsCodeUri } from '../utils/automationWorkspace';
-import { FRAMEWORK_LANGUAGES } from '../utils/framework';
+import { FRAMEWORK_LANGUAGES, FRAMEWORKS, languageOf, type FrameworkLanguage } from '../utils/framework';
 import { FileTree } from './FileTree';
 import { CARD, FIELD, messageOf, PRIMARY, SECONDARY, type StudioPanelProps } from './AutomationStudioView';
 
@@ -20,7 +20,7 @@ export function AutomationFrameworkPanel(props: StudioPanelProps) {
   if (!build.tests.length) {
     return (
       <section className={`${CARD} p-8 text-center text-sm text-slate-600`}>
-        <p>There are no test cases to automate yet. Write some, or test your application in the Smart Browser and save what you did.</p>
+        <p>There are no test cases to automate yet. Write some, or test your application in the AI Tester and save what you did.</p>
         <button type="button" className={`${PRIMARY} mt-4`} onClick={onOpenCases}>Open test cases</button>
       </section>
     );
@@ -35,15 +35,22 @@ export function AutomationFrameworkPanel(props: StudioPanelProps) {
           </p>
           {byHand > 0 && <p className="mt-1 text-xs text-slate-500">{count(byHand, 'test case')} marked Manual Only {byHand === 1 ? 'is' : 'are'} left out.</p>}
         </div>
-        <fieldset className="flex items-center gap-2">
-          <legend className="sr-only">Language</legend>
-          {FRAMEWORK_LANGUAGES.map((l) => (
-            <label key={l.id} className={`cursor-pointer rounded-lg border px-3 py-2 text-xs has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-600 ${language === l.id ? 'border-blue-700 bg-blue-50 text-blue-900' : 'border-slate-300 text-slate-700 hover:bg-slate-50'}`}>
-              <input type="radio" name="language" className="sr-only" checked={language === l.id} onChange={() => onUpdateWorkspace((ws) => ({ ...ws, framework: l.id, updatedAt: new Date().toISOString() }))} />
-              <span className="font-semibold">{l.label}</span> <span className="text-slate-500">{l.note}</span>
-            </label>
-          ))}
-        </fieldset>
+        <div className="flex flex-wrap gap-3">
+          <label className="text-xs font-medium text-slate-700">Framework
+            <select className={`${FIELD} mt-1 block sm:w-52`} value="Playwright" onChange={() => {}}>
+              {FRAMEWORKS.map((f) => <option key={f.label} value={f.label} disabled={!f.ready}>{f.label}{f.ready ? '' : ' (coming soon)'}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-medium text-slate-700">Language
+            <select
+              className={`${FIELD} mt-1 block sm:w-52`}
+              value={language}
+              onChange={(e) => { const framework = languageOf(e.target.value as FrameworkLanguage); onUpdateWorkspace((ws) => ({ ...ws, framework, updatedAt: new Date().toISOString() })); }}
+            >
+              {FRAMEWORK_LANGUAGES.map((l) => <option key={l.label} value={l.id ?? l.label} disabled={!l.id}>{l.label}{l.id ? '' : ' (coming soon)'}</option>)}
+            </select>
+          </label>
+        </div>
       </section>
 
       <FolderSection {...props} />
@@ -53,7 +60,7 @@ export function AutomationFrameworkPanel(props: StudioPanelProps) {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
             <div>
               <h2 id="todo-heading" className="text-sm font-semibold text-slate-900">Not automated yet ({todo.length})</h2>
-              <p className="mt-0.5 text-xs text-slate-500">Run a test case once in the Smart Browser. When it passes, its steps and locators are saved and it gets code. This uses AI. Until then the project skips it.</p>
+              <p className="mt-0.5 text-xs text-slate-500">Run a test case once in the AI Tester. When it passes, its steps and locators are saved and it gets code. This uses AI. Until then the project skips it.</p>
             </div>
             <button type="button" className={SECONDARY} onClick={() => onRecordCases(todo.map((t) => ({ suiteId: t.suiteId, testCaseId: t.caseId })))}><PlayCircle className="h-3.5 w-3.5" />Record all</button>
           </div>
@@ -79,7 +86,7 @@ export function AutomationFrameworkPanel(props: StudioPanelProps) {
   );
 }
 
-function FolderSection({ project, workspace, language, build, files, folderInfo, onUpdateWorkspace, onActivity }: StudioPanelProps) {
+function FolderSection({ project, workspace, language, build, files, folderInfo, onUpdateWorkspace }: StudioPanelProps) {
   const { status, error, here, refresh } = folderInfo;
   const [folder, setFolder] = useState(workspace.localProjectPath);
   const [replace, setReplace] = useState<Set<string>>(new Set());
@@ -110,8 +117,6 @@ function FolderSection({ project, workspace, language, build, files, folderInfo,
     const done = await writeProject(workspace.localProjectPath, language, files, [...replace]);
     setReplace(new Set());
     await refresh();
-    const changed = done.added.length + done.updated.length + done.removed.length;
-    onActivity(isNew ? 'Created the test project' : 'Updated the test project', `${count(changed, 'file')} changed in ${workspace.localProjectPath}`);
     return `${isNew ? 'Project created' : 'Project updated'}: ${done.added.length} added, ${done.updated.length} updated, ${done.removed.length} removed${done.kept.length ? `, ${done.kept.length} of your own kept` : ''}.`;
   });
 

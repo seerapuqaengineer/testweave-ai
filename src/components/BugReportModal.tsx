@@ -367,7 +367,7 @@ export function BugReportModal({
                 onChange={(e) => setExecutionSource(e.target.value as ExecutionSource)}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
               >
-                <option value="AI Playwright">AI Testing</option>
+                <option value="AI Playwright">Automated</option>
                 <option value="Manual">Manual QA</option>
               </select>
             </div>

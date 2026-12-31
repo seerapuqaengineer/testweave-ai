@@ -454,7 +454,7 @@ export function TestMatrixView({
     return null;
   }, [selectedCaseId, activeSuite, scopedCaseRows]);
 
-  /** A suite's own scenarios plus the project's: the Smart Browser stores its scenarios on the project. */
+  /** A suite's own scenarios plus the project's: the AI Tester stores its scenarios on the project. */
   const scenariosFor = (s: FeatureSuite) => {
     const own = new Set(s.requirements.map((r) => r.id));
     return [...s.requirements, ...(project.customRequirements ?? []).filter((r) => !own.has(r.id))];
@@ -1218,7 +1218,7 @@ export function TestMatrixView({
           No test cases in {project.name} yet
         </h1>
         <p className="mt-2 max-w-md text-sm text-slate-600">
-          Test your application in the Smart Browser and it writes the cases for you. Or generate them from a
+          Test your application in the AI Tester and it writes the cases for you. Or generate them from a
           description or document.
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
@@ -1228,7 +1228,7 @@ export function TestMatrixView({
             className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
           >
             <Sparkles className="h-4 w-4" />
-            <span>Open Smart Browser</span>
+            <span>Open AI Tester</span>
           </button>
           <button
             type="button"
@@ -1495,7 +1495,7 @@ export function TestMatrixView({
                   <div className="fixed inset-0 z-20" onClick={() => setAddMenuOpen(false)} aria-hidden="true" />
                   <div role="menu" className="absolute left-0 z-30 mt-1.5 w-72 rounded-lg border border-slate-200 bg-white py-1.5 shadow-lg">
                     {([
-                      ['Test in Smart Browser', 'Writes cases from what really happened', onOpenSmartBrowser],
+                      ['Test in AI Tester', 'Writes cases from what really happened', onOpenSmartBrowser],
                       ['Generate from a description', 'Or from a document or user story', () => onOpenGenerator(activeSuite || scope.kind === 'module' ? currentModuleName : undefined)],
                       ...(activeSuite
                         ? ([

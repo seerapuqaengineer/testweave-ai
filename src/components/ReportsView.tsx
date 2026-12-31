@@ -145,7 +145,7 @@ export function ReportsView({
     }
     if (envFilter !== 'all') parts.push(envFilter);
     if (sourceFilter === 'manual') parts.push('Manual QA Only');
-    if (sourceFilter === 'playwright') parts.push('AI Testing Only');
+    if (sourceFilter === 'playwright') parts.push('Automated Only');
     return parts.join(' · ');
   }, [project.releaseVersion, project.testRuns, cycleFilter, envFilter, sourceFilter]);
 
@@ -298,7 +298,7 @@ export function ReportsView({
     let totalReqs = 0;
     let verifiedReqs = 0;
 
-    // Scenarios from the Smart Browser belong to the project, not to one suite, and can have cases in any suite
+    // Scenarios from the AI Tester belong to the project, not to one suite, and can have cases in any suite
     const scenarios = [
       ...project.suites.flatMap((suite) => suite.requirements.map((req) => ({ req, suites: [suite], scopeId: suite.id, scopeTitle: suite.suiteTitle }))),
       ...(project.customRequirements ?? []).map((req) => ({ req, suites: project.suites, scopeId: 'project', scopeTitle: req.moduleName?.trim() || 'General' })),
@@ -459,7 +459,7 @@ export function ReportsView({
               QA Reports &amp; Release Readiness
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Reconciles Manual QA and AI Testing execution against Requirements, Test Cases, and Active Bugs.
+              Manual and automated results together, with test scenarios, test cases and open bugs.
             </p>
           </div>
 
@@ -555,7 +555,7 @@ export function ReportsView({
               [
                 { id: 'combined', label: 'Combined' },
                 { id: 'manual', label: 'Manual QA' },
-                { id: 'playwright', label: 'AI Testing' },
+                { id: 'playwright', label: 'Automated' },
               ] as const
             ).map((tab) => (
               <button
@@ -626,7 +626,7 @@ export function ReportsView({
           </div>
 
           <div className="p-5">
-            <div className="text-xs font-medium text-slate-500">Manual QA vs. AI Testing</div>
+            <div className="text-xs font-medium text-slate-500">Manual QA vs. Automated</div>
             <div className="mt-1.5 flex items-baseline gap-2 font-display text-2xl font-bold tabular-nums text-slate-900">
               <span>{reportData.manualExecutedCount}</span>
               <span className="text-sm font-normal text-slate-400">/</span>
@@ -758,7 +758,7 @@ export function ReportsView({
                   No AI Release Readiness Brief generated yet
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
-                  Synthesize Manual QA + AI Testing execution outcomes, requirement verification, and open defects into an executive Go / Conditional Go / No-Go recommendation.
+                  Combines manual and automated results, scenario coverage and open bugs into an executive Go / Conditional Go / No-Go recommendation.
                 </p>
               </div>
               <button
@@ -812,7 +812,7 @@ export function ReportsView({
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
                     <th className="px-5 py-2.5">Test Run</th>
                     <th className="px-4 py-2.5">Mode &amp; Environment</th>
-                    <th className="px-4 py-2.5">Manual QA / AI Testing</th>
+                    <th className="px-4 py-2.5">Manual QA / Automated</th>
                     <th className="px-4 py-2.5 w-48">Pass / Fail / Blocked</th>
                     <th className="px-4 py-2.5">Open Bugs</th>
                     <th className="px-5 py-2.5 text-right">Action</th>
@@ -849,7 +849,7 @@ export function ReportsView({
                         <td className="px-4 py-3 align-top font-mono tabular-nums text-slate-700">
                           <span>Manual {row.manualExecuted}</span>
                           <span className="text-slate-300"> · </span>
-                          <span className="text-blue-700">AI {row.playwrightExecuted}</span>
+                          <span className="text-blue-700">Automated {row.playwrightExecuted}</span>
                         </td>
                         <td className="px-4 py-3 align-top">
                           <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
@@ -939,7 +939,7 @@ export function ReportsView({
                     <th className="px-4 py-2.5">Priority</th>
                     <th className="px-4 py-2.5">Cases</th>
                     <th className="px-4 py-2.5">Manual QA</th>
-                    <th className="px-4 py-2.5">AI Testing</th>
+                    <th className="px-4 py-2.5">Automated</th>
                     <th className="px-4 py-2.5">Combined Status</th>
                     <th className="px-5 py-2.5">Open Bugs</th>
                   </tr>

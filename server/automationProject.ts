@@ -8,7 +8,7 @@ import path from 'path';
 import { parseJUnitXmlReport, parsePlaywrightJsonReport, type ParsedLocalReport } from './reportParsers.ts';
 import { environmentForTests, onlyFromThisComputer } from './requestAccess.ts';
 
-type Language = 'playwright-ts' | 'playwright-python';
+type Language = 'playwright-ts' | 'playwright-js' | 'playwright-python';
 interface ProjectFile { path: string; content: string }
 interface Manifest { note: string; language: Language; files: Record<string, string> }
 
@@ -54,8 +54,8 @@ function filesFrom(raw: unknown): ProjectFile[] {
 }
 
 const languageFrom = (raw: unknown): Language => {
-  if (raw === 'playwright-ts' || raw === 'playwright-python') return raw;
-  throw new Problem('Choose TypeScript or Python.');
+  if (raw === 'playwright-ts' || raw === 'playwright-js' || raw === 'playwright-python') return raw;
+  throw new Problem('Choose TypeScript, JavaScript or Python.');
 };
 
 function readManifest(folder: string): Manifest | null {
@@ -241,18 +241,18 @@ function step(run: Run, binary: string, args: string[], env: NodeJS.ProcessEnv =
   });
 }
 
-const tsCli = (folder: string) => path.join(folder, 'node_modules', '@playwright', 'test', 'cli.js');
+const nodeCli = (folder: string) => path.join(folder, 'node_modules', '@playwright', 'test', 'cli.js');
 const python = (folder: string) => path.join(folder, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
 
 /** Installs what the project lists, the first time and whenever the list changes. */
 async function install(run: Run, browser: string) {
-  const ts = run.language === 'playwright-ts';
-  const list = path.join(run.folder, ts ? 'package.json' : 'requirements.txt');
-  const mark = path.join(run.folder, ts ? 'node_modules' : '.venv', '.testweave-installed');
+  const node = run.language !== 'playwright-python';
+  const list = path.join(run.folder, node ? 'package.json' : 'requirements.txt');
+  const mark = path.join(run.folder, node ? 'node_modules' : '.venv', '.testweave-installed');
   const need = sha(fs.readFileSync(list, 'utf8'));
-  const tool = ts ? tsCli(run.folder) : python(run.folder);
+  const tool = node ? nodeCli(run.folder) : python(run.folder);
   if (!fs.existsSync(tool) || !fs.existsSync(mark) || fs.readFileSync(mark, 'utf8') !== need) {
-    if (ts) {
+    if (node) {
       if (await step(run, 'npm', ['install', '--no-audit', '--no-fund']) !== 0) throw new Problem('npm install did not work. See the log.');
     } else {
       if (!fs.existsSync(tool) && await step(run, process.platform === 'win32' ? 'python' : 'python3', ['-m', 'venv', '.venv']) !== 0) throw new Problem('The Python environment could not be created. See the log.');
@@ -261,13 +261,13 @@ async function install(run: Run, browser: string) {
     if (run.status === 'stopped') return;
     fs.writeFileSync(mark, need);
   }
-  const code = await (ts ? step(run, process.execPath, [tool, 'install', browser]) : step(run, tool, ['-m', 'playwright', 'install', browser]));
+  const code = await (node ? step(run, process.execPath, [tool, 'install', browser]) : step(run, tool, ['-m', 'playwright', 'install', browser]));
   if (code !== 0 && run.status !== 'stopped') throw new Problem(`The ${browser} browser could not be installed. See the log.`);
 }
 
 function readReport(run: Run): Run['report'] {
   const reports = path.join(run.folder, 'reports');
-  if (run.language === 'playwright-ts') {
+  if (run.language !== 'playwright-python') {
     const file = path.join(reports, 'results.json');
     if (!fs.existsSync(file)) return undefined;
     const report = parsePlaywrightJsonReport(fs.readFileSync(file, 'utf8'));
@@ -313,8 +313,8 @@ async function execute(run: Run, o: { browser: string; headed: boolean; selfHeal
     for (const name of ['results.json', 'junit.xml', 'healing.jsonl', 'report.html']) fs.rmSync(path.join(run.folder, 'reports', name), { force: true });
     fs.rmSync(path.join(run.folder, 'reports', 'html'), { recursive: true, force: true });
     const env = { ...(o.baseUrl ? { BASE_URL: o.baseUrl } : {}), SELF_HEAL: o.selfHeal ? 'on' : 'off', FORCE_COLOR: '0' };
-    const code = run.language === 'playwright-ts'
-      ? await step(run, process.execPath, [tsCli(run.folder), 'test', ...(o.tests.length ? selection(run.language, o.tests) : o.file ? [o.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')] : []), `--project=${o.browser}`, ...(o.headed ? ['--headed'] : []), ...(o.lastFailed ? ['--last-failed'] : [])], env)
+    const code = run.language !== 'playwright-python'
+      ? await step(run, process.execPath, [nodeCli(run.folder), 'test', ...(o.tests.length ? selection(run.language, o.tests) : o.file ? [o.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')] : []), `--project=${o.browser}`, ...(o.headed ? ['--headed'] : []), ...(o.lastFailed ? ['--last-failed'] : [])], env)
       : await step(run, python(run.folder), ['-m', 'pytest', ...(o.tests.length ? selection(run.language, o.tests) : o.file ? [o.file] : []), '--browser', o.browser, ...(o.headed ? ['--headed'] : []), ...(o.lastFailed ? ['--last-failed'] : [])], env);
     if (!isActive(run)) return;
     run.report = readReport(run);
@@ -343,10 +343,10 @@ function openReport(folder: string) {
     spawn(binary as string, args as string[], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
     return;
   }
-  if (!fs.existsSync(path.join(folder, 'reports', 'html', 'index.html')) || !fs.existsSync(tsCli(folder))) throw new Problem('There is no report yet. Run the tests first.');
+  if (!fs.existsSync(path.join(folder, 'reports', 'html', 'index.html')) || !fs.existsSync(nodeCli(folder))) throw new Problem('There is no report yet. Run the tests first.');
   reportServer?.kill();
   // Playwright serves it on its own port, so the report's scripts stay apart from this app
-  reportServer = spawn(process.execPath, [tsCli(folder), 'show-report', path.join('reports', 'html'), '--port', '0'], { cwd: folder, stdio: 'ignore', env: environmentForTests() });
+  reportServer = spawn(process.execPath, [nodeCli(folder), 'show-report', path.join('reports', 'html'), '--port', '0'], { cwd: folder, stdio: 'ignore', env: environmentForTests() });
   reportServer.on('error', () => {});
 }
 

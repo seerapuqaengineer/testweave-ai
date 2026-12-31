@@ -224,7 +224,7 @@ export function AppDiscoveryView({
     }
   }, [initialOpenSetup, onConsumeInitialSetup]);
 
-  // Active tab state (defaults to Smart Browser)
+  // Active tab state (defaults to AI Tester)
   const [internalTab, setInternalTab] = useState<DiscoveryTab>(controlledTab ?? 'chat');
   const activeTab = controlledTab ?? internalTab;
   const setActiveTab = (next: DiscoveryTab) => {
@@ -1065,7 +1065,7 @@ export function AppDiscoveryView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 max-w-2xl">
             <h1 className="font-display text-lg font-bold tracking-tight text-slate-900">
-              {activeTab === 'chat' ? 'Smart Browser' : 'App Map'}
+              {activeTab === 'chat' ? 'AI Tester' : 'App Map'}
             </h1>
             <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
               {activeTab === 'chat'
@@ -1110,7 +1110,7 @@ export function AppDiscoveryView({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
                 <Bot className="h-3.5 w-3.5" />
-                <span>Open Smart Browser</span>
+                <span>Open AI Tester</span>
               </button>
             )}
           </div>
@@ -1361,7 +1361,7 @@ export function AppDiscoveryView({
             No AI Explore findings yet
           </h2>
           <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
-            Open the <strong>Smart Browser</strong> and tell it what to test. Pages and locators appear here as it works.
+            Open the <strong>AI Tester</strong> and tell it what to test. Pages and locators appear here as it works.
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
             <button
@@ -2260,7 +2260,7 @@ export function AppDiscoveryView({
                                       onClick={() => onOpenFlowInExplore(flow, targetUrl)}
                                       className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                                     >
-                                      Test in Smart Browser
+                                      Test in AI Tester
                                     </button>
                                     {!flow.promotedRequirementId && (
                                       <button
@@ -2572,7 +2572,7 @@ export function AppDiscoveryView({
                   No locators match the current filters
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Adjust the search or gate filter, or run the Smart Browser to discover routes and locators.
+                  Adjust the search or gate filter, or run the AI Tester to discover routes and locators.
                 </p>
               </div>
             ) : (
@@ -2907,7 +2907,7 @@ export function AppDiscoveryView({
           <div className="flex-1 overflow-y-auto p-6 space-y-3">
             {discoveryState.flows.length === 0 ? (
               <p className="py-10 text-center text-xs text-slate-500">
-                No user flows detected yet. Run the Smart Browser or answer parked Agent
+                No user flows detected yet. Run the AI Tester or answer parked Agent
                 Questions to unlock gated flows.
               </p>
             ) : (
@@ -3086,7 +3086,7 @@ export function AppDiscoveryView({
                               className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                             >
                               <Play className="h-3 w-3 text-blue-700" />
-                              <span>Test in Smart Browser</span>
+                              <span>Test in AI Tester</span>
                             </button>
                             {!flow.promotedRequirementId && (
                               <button

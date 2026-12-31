@@ -64,7 +64,7 @@ function ReviewForm({ review, project, onSave, onBack, onTestNow }: Props & { re
         requirements.push({
           id: reqId, title: (titles[q.id] ?? q.title).trim() || q.title, description: q.description, priority: priorityOf(q.priority), moduleName: q.module,
           acceptanceCriteria: q.acceptanceCriteria.map((x) => `- ${x}`).join('\n'), routePath: q.route || undefined,
-          sourceType: 'discovered', sourceRef: 'Smart Browser', sourceUrl: qa.startUrl, reviewStatus: 'Draft · Observed', createdAt: now, updatedAt: now,
+          sourceType: 'discovered', sourceRef: 'AI Tester', sourceUrl: qa.startUrl, reviewStatus: 'Draft · Observed', createdAt: now, updatedAt: now,
         });
       }
       for (const c of q.cases.filter((x) => on(x.id))) {

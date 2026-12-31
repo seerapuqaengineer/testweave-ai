@@ -63,7 +63,7 @@ interface RequirementsViewProps {
   onGenerateCasesForRequirement: (payload: GenerateFromRequirementPayload) => void;
   onJumpToTestCase: (suiteId: string, testCaseId: string) => void;
   onOpenAppDiscovery: (openSetup?: boolean) => void;
-  /** Opens the Smart Browser with this text ready in the chat */
+  /** Opens the AI Tester with this text ready in the chat */
   onTestInBrowser: (message: string) => void;
 }
 
@@ -528,7 +528,7 @@ export function RequirementsView({
               Test Scenarios
             </h1>
             <p className="mt-1 text-sm leading-relaxed text-slate-600">
-              What your application should do. The Smart Browser writes these, or you add them. Each one
+              What your application should do. The AI Tester writes these, or you add them. Each one
               leads to test cases.
             </p>
           </div>
@@ -571,7 +571,7 @@ export function RequirementsView({
                       <Compass className="mt-0.5 h-4 w-4 text-teal-700 shrink-0" />
                       <div>
                         <div className="text-xs font-semibold text-slate-900">
-                          Find with Smart Browser
+                          Find with AI Tester
                         </div>
                         <div className="mt-0.5 text-[11px] leading-snug text-slate-500">
                           Test by chatting; it writes the scenarios for you to review
@@ -719,7 +719,7 @@ export function RequirementsView({
               No test scenarios yet
             </p>
             <p className="mt-1 max-w-md text-sm text-slate-500">
-              Test your application in the Smart Browser and it writes them for you, or add one yourself.
+              Test your application in the AI Tester and it writes them for you, or add one yourself.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -767,7 +767,7 @@ export function RequirementsView({
                         <Compass className="mt-0.5 h-4 w-4 text-teal-700 shrink-0" />
                         <div>
                           <div className="text-xs font-semibold text-slate-900">
-                            Find with Smart Browser
+                            Find with AI Tester
                           </div>
                           <div className="mt-0.5 text-[11px] text-slate-500">
                             Test by chatting; it writes them for you
@@ -979,7 +979,7 @@ export function RequirementsView({
                       <div className="inline-flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          title="Test this scenario in the Smart Browser"
+                          title="Test this scenario in the AI Tester"
                           onClick={() => onTestInBrowser(`Test this scenario: ${row.req.title}${row.req.description ? `\n${row.req.description}` : ''}${row.req.acceptanceCriteria ? `\n${row.req.acceptanceCriteria}` : ''}`)}
                           className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                         >
