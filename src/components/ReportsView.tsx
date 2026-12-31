@@ -667,7 +667,7 @@ export function ReportsView({
           </div>
 
           <div className="p-5">
-            <div className="text-xs font-medium text-slate-500">Requirements Verified</div>
+            <div className="text-xs font-medium text-slate-500">Test Scenarios Verified</div>
             <div className="mt-1.5 flex items-baseline gap-2">
               <span className="font-display text-2xl font-bold tabular-nums text-slate-900">
                 {reportData.requirementCoveragePct}%
@@ -677,7 +677,7 @@ export function ReportsView({
               </span>
             </div>
             <div className="mt-2 text-xs text-slate-500">
-              Across {project.suites.length} feature suites · single RTM
+              Across {project.suites.length} feature suites
             </div>
           </div>
 
@@ -983,7 +983,7 @@ export function ReportsView({
 
           {reportData.rtmRows.length === 0 ? (
             <div className="px-5 py-8 text-center text-xs text-slate-500">
-              No requirements found in this scope.
+              No test scenarios found in this scope.
             </div>
           ) : (
             <div className="overflow-x-auto">

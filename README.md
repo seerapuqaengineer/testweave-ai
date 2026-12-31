@@ -9,17 +9,17 @@ Key Capabilities
 • Autonomous Execution with Playwright MCP: Connects AI agents directly to browser environments using the Model Context Protocol (MCP) to interact with UI elements, run tests, and validate flows in real time.
 • Manual-to-Framework Transformation: Bridges the gap for Manual QA teams by converting manual test steps and exploratory sessions into maintainable, production-grade automation frameworks.
 
-QA Chat Browser (AI Explore)
+Smart Browser (AI Explore)
 
 1. npm install, then npx playwright install chromium (once). Put GEMINI_API_KEY in .env.local.
-2. npm run dev, open http://localhost:3000, choose a project, then AI Explore > QA Chat Browser.
+2. npm run dev, open http://localhost:3000, choose a project, then AI Explore > Smart Browser (or press Start AI Tester).
 3. Enter the application address and, if needed, a test login. Say what to test in the chat.
-4. Close the browser (or press Review requirements & tests): the AI writes requirements, tested cases, untested ideas and app rules
-   for you to review. Saved requirements appear in Requirements, cases in AI Test Cases, code in Automation Studio.
+4. Close the browser (or press Review scenarios & tests): the AI writes test scenarios, tested cases, untested ideas and app rules
+   for you to review. Saved scenarios appear in Test Scenarios, cases in Test Cases, code in Automation Studio.
    Untested ideas are saved as Manual Only and get no code. App Rules are used as expected results in the next session.
    The generated tests read the test login from TEST_USERNAME and TEST_PASSWORD.
 
-Run in browser (AI Test Cases): runs one saved case, or all selected ones in turn, in the same browser. Results go to Test Runs.
+Run in browser (Test Cases): runs one saved case, or all selected ones in turn, in the same browser. Results go to Test Runs.
 Each case starts on the first page, logged out when a test login is saved.
 
 Optional settings in .env.local: PLAYWRIGHT_CDP_URL (cloud browser), QA_BROWSER_MODEL (default gemini-3.5-flash-lite),
@@ -32,5 +32,5 @@ Access
 
 AI features need a logged-in user. The server checks the login with Supabase (VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY).
 Set ALLOWED_EMAILS in .env.local (comma-separated) to let only those accounts use them; empty means every account.
-Without Supabase, AI features work only on the computer the server runs on. Local test runs and the QA Chat Browser always do,
+Without Supabase, AI features work only on the computer the server runs on. Local test runs and the Smart Browser always do,
 and test runs do not receive TestWeave's own keys. The code is in server/requestAccess.ts.

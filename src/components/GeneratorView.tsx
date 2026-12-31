@@ -3,44 +3,29 @@ import {
   AlertCircle,
   ArrowRight,
   Check,
-  Compass,
+  ChevronRight,
   FileImage,
   FileText,
   Loader2,
   Map as MapIcon,
   RotateCcw,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
-import { REQUIREMENT_PRESETS, type RequirementPreset } from '../data/presets';
+import { parseRequirementDocument, type ParsedDocumentResponse } from '../services/qaAgentApi';
 import {
-  parseRequirementDocument,
-  type ParsedDocumentResponse,
-} from '../services/qaAgentApi';
-import {
-  ALL_CATEGORIES,
-  CATEGORY_META,
+  BASIC_TEST_TYPES,
+  type BasicTestType,
   type GenerateSuiteRequest,
   type GenerationDepth,
   type OutputStyle,
-  type ProjectAppDiscoveryState,
-  type ProjectRequirement,
   type QAProject,
-  type RememberedDiscoveryRule,
   type TestCategory,
 } from '../types/qa';
-import {
-  ExplorationView,
-  type ExplorationSeed,
-  type SaveExplorationPackagePayload,
-} from './ExplorationView';
-
-export type GeneratorModeTab = 'specs' | 'explore';
 
 interface GeneratorViewProps {
   project: QAProject;
-  activeTab: GeneratorModeTab;
-  onChangeTab: (tab: GeneratorModeTab) => void;
   initialRequirement?: string;
   initialAcceptanceCriteria?: string;
   initialApiContext?: string;
@@ -50,37 +35,36 @@ interface GeneratorViewProps {
   isGenerating: boolean;
   errorMessage: string | null;
   onGenerate: (request: GenerateSuiteRequest) => Promise<void>;
-  explorationSeedKey: number;
-  initialExplorationSeed?: ExplorationSeed | null;
-  onSaveExplorationPackage: (payload: SaveExplorationPackagePayload) => void;
-  onUpdateAppDiscovery?: (nextState: ProjectAppDiscoveryState) => void;
-  onSaveRememberedRuleToTestData?: (rule: RememberedDiscoveryRule) => void;
-  onPromoteRequirements?: (
-    reqs: ProjectRequirement[],
-    options?: { alsoGenerateTestCases?: boolean; sourceLabel?: string },
-  ) => void;
-  onOpenAppDiscovery?: (openSetup?: boolean) => void;
-  onOpenProjectEnvironments?: () => void;
-  onJumpToView: (view: 'cases' | 'testdata' | 'automation') => void;
+  onOpenSmartBrowser: () => void;
+  onOpenAppDiscovery?: (openSetup?: boolean, tab?: 'map') => void;
   onCancel?: () => void;
 }
 
-const DEPTH_OPTIONS: { value: GenerationDepth; label: string; hint: string }[] = [
-  { value: 'standard', label: 'Standard', hint: '1–2 focused scenarios per category' },
-  { value: 'comprehensive', label: 'Comprehensive', hint: '2–3 detailed scenarios per category' },
-  { value: 'deep', label: 'Deep Audit', hint: '3–4 rigorous scenarios per category' },
+const DEPTH_OPTIONS: { value: GenerationDepth; label: string; perCategory: [number, number] }[] = [
+  { value: 'standard', label: 'Quick', perCategory: [1, 2] },
+  { value: 'comprehensive', label: 'Standard', perCategory: [2, 3] },
+  { value: 'deep', label: 'Thorough', perCategory: [3, 4] },
 ];
 
 const STYLE_OPTIONS: { value: OutputStyle; label: string }[] = [
-  { value: 'hybrid', label: 'Manual + API Details' },
-  { value: 'manual', label: 'Standard Manual Steps' },
-  { value: 'checklist', label: 'Exploratory Checklist' },
+  { value: 'hybrid', label: 'Steps with API details' },
+  { value: 'manual', label: 'Steps only' },
+  { value: 'checklist', label: 'Short checklist' },
 ];
+
+/** Error, edge and security cases always come along: the tester only chooses what kind of testing they want. */
+const CATEGORIES_FOR: Record<BasicTestType, TestCategory[]> = {
+  functional: ['positive', 'negative', 'boundary', 'security'],
+  ui: ['positive', 'negative', 'boundary'],
+  api: ['api', 'negative', 'boundary', 'security'],
+};
+
+const INPUT =
+  'mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-50';
+const LABEL = 'block text-sm font-semibold text-slate-900';
 
 export function GeneratorView({
   project,
-  activeTab,
-  onChangeTab,
   initialRequirement = '',
   initialAcceptanceCriteria = '',
   initialApiContext = '',
@@ -90,19 +74,10 @@ export function GeneratorView({
   isGenerating,
   errorMessage,
   onGenerate,
-  explorationSeedKey,
-  initialExplorationSeed,
-  onSaveExplorationPackage,
-  onUpdateAppDiscovery,
-  onSaveRememberedRuleToTestData,
-  onPromoteRequirements,
+  onOpenSmartBrowser,
   onOpenAppDiscovery,
-  onOpenProjectEnvironments,
-  onJumpToView,
   onCancel,
 }: GeneratorViewProps) {
-  const projectName = project.name;
-  const projectKey = project.key;
   const [moduleName, setModuleName] = useState(initialModuleName);
   const [jiraId, setJiraId] = useState(initialJiraId);
   const [prReference, setPrReference] = useState(initialPrReference);
@@ -110,6 +85,10 @@ export function GeneratorView({
   const [requirement, setRequirement] = useState(initialRequirement);
   const [acceptanceCriteria, setAcceptanceCriteria] = useState(initialAcceptanceCriteria);
   const [apiContext, setApiContext] = useState(initialApiContext);
+  const [testTypes, setTestTypes] = useState<BasicTestType[]>(['functional', 'ui', 'api']);
+  const [depth, setDepth] = useState<GenerationDepth>('comprehensive');
+  const [outputStyle, setOutputStyle] = useState<OutputStyle>('hybrid');
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   const discoveredPages = useMemo(
     () =>
@@ -131,12 +110,6 @@ export function GeneratorView({
       ...project.suites.map((s) => s.moduleName).filter((m): m is string => Boolean(m?.trim())),
     ]),
   ).sort((a, b) => a.localeCompare(b));
-  const [categories, setCategories] = useState<TestCategory[]>([...ALL_CATEGORIES]);
-  const [depth, setDepth] = useState<GenerationDepth>('comprehensive');
-  const [outputStyle, setOutputStyle] = useState<OutputStyle>('hybrid');
-  const [activePresetId, setActivePresetId] = useState<string | null>(null);
-  const [validationError, setValidationError] = useState<string | null>(null);
-
   // Document upload & parsing state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
@@ -158,24 +131,13 @@ export function GeneratorView({
     };
   }, [loadedDocument]);
 
-  const toggleCategory = (cat: TestCategory) => {
-    setCategories((prev) =>
-      prev.includes(cat) ? prev.filter((item) => item !== cat) : [...prev, cat],
-    );
+  const toggleType = (type: BasicTestType) => {
+    setTestTypes((prev) => (prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type]));
     setValidationError(null);
   };
 
-  const applyPreset = (preset: RequirementPreset) => {
-    setActivePresetId(preset.id);
-    setModuleName(preset.moduleName || '');
-    setJiraId(preset.jiraId || '');
-    setPrReference(preset.prReference || '');
-    setRequirement(preset.requirement);
-    setAcceptanceCriteria(preset.acceptanceCriteria);
-    setApiContext(preset.apiContext);
-    setValidationError(null);
-    setUploadError(null);
-  };
+  const categories = [...new Set(testTypes.flatMap((t) => CATEGORIES_FOR[t]))];
+  const [low, high] = DEPTH_OPTIONS.find((d) => d.value === depth)!.perCategory;
 
   const handleClearLoadedDocument = () => {
     if (loadedDocument?.imagePreviewUrl) {
@@ -218,7 +180,6 @@ export function GeneratorView({
         sizeBytes: file.size,
         imagePreviewUrl: previewUrl,
       });
-      setActivePresetId(null);
 
       const shouldAppend = uploadMergeMode === 'append' && requirement.trim().length > 0;
       if (shouldAppend) {
@@ -267,7 +228,7 @@ export function GeneratorView({
     }
   };
 
-  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+  const handleDrop = (e: DragEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsDraggingFile(false);
     if (isGenerating || isParsingDoc) return;
@@ -278,7 +239,6 @@ export function GeneratorView({
   };
 
   const handleReset = () => {
-    setActivePresetId(null);
     setModuleName('');
     setJiraId('');
     setPrReference('');
@@ -286,7 +246,7 @@ export function GeneratorView({
     setRequirement('');
     setAcceptanceCriteria('');
     setApiContext('');
-    setCategories([...ALL_CATEGORIES]);
+    setTestTypes(['functional', 'ui', 'api']);
     setDepth('comprehensive');
     setOutputStyle('hybrid');
     setValidationError(null);
@@ -296,11 +256,11 @@ export function GeneratorView({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (requirement.trim().length < 10) {
-      setValidationError('Enter a feature description or user story (at least 10 characters).');
+      setValidationError('Describe the feature first (at least 10 characters).');
       return;
     }
-    if (categories.length === 0) {
-      setValidationError('Select at least one testing category to include in the suite.');
+    if (testTypes.length === 0) {
+      setValidationError('Choose at least one kind of testing.');
       return;
     }
     setValidationError(null);
@@ -326,7 +286,7 @@ export function GeneratorView({
           ].join('\n')
         : '';
 
-    const combinedApiContext = [apiContext.trim(), appMapBlock].filter(Boolean).join('\n\n');
+    const combinedApiContext = [testTypes.includes('api') ? apiContext.trim() : '', appMapBlock].filter(Boolean).join('\n\n');
 
     await onGenerate({
       requirement: requirement.trim(),
@@ -337,230 +297,121 @@ export function GeneratorView({
       prReference: prReference.trim() || undefined,
       includeSyncedTestData,
       categories,
+      testTypes,
       depth,
       outputStyle,
-      projectName,
+      projectName: project.name,
     });
   };
 
   const activeError = validationError || errorMessage;
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-6 py-8 lg:px-10">
-      <div className="flex flex-col gap-1.5 pb-5">
-        <div className="text-xs text-slate-500">
-          <span className="font-mono font-medium text-slate-700">{projectKey}</span>
-          <span aria-hidden="true"> · </span>
-          <span>{projectName}</span>
+    <div className="mx-auto w-full max-w-3xl px-6 py-8">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">Generate Test Cases</h1>
+          <p className="mt-1 text-sm leading-relaxed text-slate-600">
+            Describe a feature or upload its document. The AI writes the test scenarios and test cases.
+          </p>
         </div>
-        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-          AI QA Test Case Generator
-        </h1>
-        <p className="max-w-3xl text-sm leading-relaxed text-slate-600">
-          {activeTab === 'specs'
-            ? 'Generate test cases from a JIRA ticket, Pull Request, uploaded spec, or feature story — with synchronized Test Data and Automation Studio coverage.'
-            : 'Play and explore your live website or interactive demo once to capture real clicks and locators, then review and save synced Test Cases, Test Data, and Automation Specs.'}
+        <button
+          type="button"
+          onClick={handleReset}
+          disabled={isGenerating}
+          className="mt-1.5 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-slate-500 hover:text-slate-900 disabled:opacity-50"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          <span>Clear form</span>
+        </button>
+      </div>
+
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+        <p className="text-slate-700">
+          <span className="font-semibold text-slate-900">Is the feature already running?</span> Test it in the Smart
+          Browser: it writes the cases from what really happened.
         </p>
+        <button
+          type="button"
+          onClick={onOpenSmartBrowser}
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-semibold text-blue-700 hover:underline"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          <span>Open Smart Browser</span>
+        </button>
       </div>
 
-      {/* Two-Tab Generation Mode Switcher */}
-      <div
-        role="tablist"
-        aria-label="Test case generation method"
-        className="flex items-center gap-6 border-b border-slate-200 overflow-x-auto"
+      <form
+        onSubmit={handleSubmit}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes('Files')) return;
+          e.preventDefault();
+          if (!isGenerating && !isParsingDoc) setIsDraggingFile(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsDraggingFile(false);
+        }}
+        onDrop={handleDrop}
+        className={`mt-6 space-y-6 rounded-xl ${isDraggingFile ? 'outline-2 outline-dashed outline-offset-8 outline-blue-600' : ''}`}
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'specs'}
-          onClick={() => onChangeTab('specs')}
-          className={`inline-flex items-center gap-2 border-b-2 pb-3 text-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none ${
-            activeTab === 'specs'
-              ? 'border-blue-700 font-semibold text-blue-700'
-              : 'border-transparent font-medium text-slate-600 hover:border-slate-300 hover:text-slate-900'
-          }`}
-        >
-          <FileText className="h-4 w-4 shrink-0" />
-          <span>Generate from Specs &amp; Docs</span>
-        </button>
+        {activeError && (
+          <p role="alert" className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            <span>{activeError}</span>
+          </p>
+        )}
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'explore'}
-          onClick={() => onChangeTab('explore')}
-          className={`inline-flex items-center gap-2 border-b-2 pb-3 text-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none ${
-            activeTab === 'explore'
-              ? 'border-blue-700 font-semibold text-blue-700'
-              : 'border-transparent font-medium text-slate-600 hover:border-slate-300 hover:text-slate-900'
-          }`}
-        >
-          <Compass className="h-4 w-4 shrink-0" />
-          <span>Play, Explore &amp; Generate</span>
-        </button>
-      </div>
-
-      {activeTab === 'explore' ? (
-        <ExplorationView
-          key={`${project.id}-${explorationSeedKey}`}
-          project={project}
-          initialSeed={initialExplorationSeed}
-          onSaveSynchronizedPackage={onSaveExplorationPackage}
-          onUpdateAppDiscovery={onUpdateAppDiscovery}
-          onSaveRememberedRuleToTestData={onSaveRememberedRuleToTestData}
-          onPromoteRequirements={onPromoteRequirements}
-          onOpenProjectEnvironments={onOpenProjectEnvironments}
-          onJumpToView={onJumpToView}
-          onCancel={onCancel}
-        />
-      ) : (
-        <>
-          {/* Quick-fill Requirement Presets */}
-          <section className="py-6 border-b border-slate-200" aria-label="Sample feature requirements">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Load a sample specification
-          </h2>
-          <button
-            type="button"
-            onClick={handleReset}
+        <div>
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <label htmlFor="feature-requirement" className={LABEL}>
+              What should be tested?
+            </label>
+            <div className="flex items-center gap-3 text-xs">
+              {requirement.trim().length > 0 && (
+                <label className="flex items-center gap-1.5 text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={uploadMergeMode === 'append'}
+                    onChange={(e) => setUploadMergeMode(e.target.checked ? 'append' : 'replace')}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700"
+                  />
+                  <span>Keep my text when I upload</span>
+                </label>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                aria-label="Upload a document"
+                accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,.gif,.txt,.md,.csv,.json"
+                onChange={handleFileInputChange}
+                className="sr-only"
+                tabIndex={-1}
+                disabled={isGenerating || isParsingDoc}
+              />
+              <button
+                type="button"
+                disabled={isGenerating || isParsingDoc}
+                onClick={() => fileInputRef.current?.click()}
+                title="PDF, Word, image or text, up to 10 MB. You can also drop a file on this form."
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {isParsingDoc ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                <span>{isParsingDoc ? `Reading ${parsingFileName}…` : 'Upload document'}</span>
+              </button>
+            </div>
+          </div>
+          <textarea
+            id="feature-requirement"
+            rows={6}
+            value={requirement}
+            onChange={(e) => {
+              setRequirement(e.target.value);
+              if (validationError) setValidationError(null);
+            }}
             disabled={isGenerating}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Clear form</span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          {REQUIREMENT_PRESETS.map((preset) => {
-            const isActive = activePresetId === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                disabled={isGenerating}
-                onClick={() => applyPreset(preset)}
-                className={`flex flex-col items-start rounded-lg border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                  isActive
-                    ? 'border-blue-600 bg-blue-50/40'
-                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
-                }`}
-              >
-                <span className="text-xs text-slate-500">{preset.domain}</span>
-                <span className="mt-1 text-sm font-semibold leading-snug text-slate-900">
-                  {preset.name}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Upload Requirement Document (PDF, DOC/DOCX, Images, Text) */}
-      <section className="py-6 border-b border-slate-200" aria-label="Upload requirement document">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">
-              Upload Requirement Document or UI Screenshot
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Upload a PDF, Word (.doc / .docx), Image (PNG, JPG, WebP, GIF), or Text spec. Parsed content automatically populates the Feature section below.
-            </p>
-          </div>
-
-          {requirement.trim().length > 0 && (
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setUploadMergeMode('replace')}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
-                  uploadMergeMode === 'replace'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Replace fields
-              </button>
-              <button
-                type="button"
-                onClick={() => setUploadMergeMode('append')}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
-                  uploadMergeMode === 'append'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Append to fields
-              </button>
-            </div>
-          )}
-        </div>
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,.gif,.txt,.md,.csv,.json"
-          onChange={handleFileInputChange}
-          className="sr-only"
-          disabled={isGenerating || isParsingDoc}
-        />
-
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            if (!isGenerating && !isParsingDoc) setIsDraggingFile(true);
-          }}
-          onDragLeave={() => setIsDraggingFile(false)}
-          onDrop={handleDrop}
-          className={`flex flex-col items-center justify-between gap-4 rounded-xl border border-dashed px-5 py-4 transition-colors sm:flex-row ${
-            isDraggingFile
-              ? 'border-blue-600 bg-blue-50/50'
-              : 'border-slate-300 bg-white hover:border-slate-400'
-          }`}
-        >
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-blue-700">
-              {isParsingDoc ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
-              ) : (
-                <Upload className="h-5 w-5" />
-              )}
-            </div>
-            <div className="min-w-0">
-              {isParsingDoc ? (
-                <>
-                  <p className="text-sm font-semibold text-slate-900 truncate">
-                    Parsing {parsingFileName}...
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Extracting feature workflows, acceptance criteria, and API context into the form below.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="text-sm font-semibold text-slate-900">
-                    Drop a file here, or choose a document to parse
-                  </p>
-                  <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                    PDF · DOC / DOCX · PNG / JPG / WebP / GIF · TXT / MD · Max 10 MB
-                  </p>
-                </>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={isGenerating || isParsingDoc}
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span>{loadedDocument ? 'Upload Another File' : 'Select Document'}</span>
-          </button>
-        </div>
-
+            placeholder="Describe the feature or paste the user story: who uses it, what they do, and what should happen."
+            className={INPUT}
+          />
         {uploadError && (
           <div
             role="alert"
@@ -634,155 +485,76 @@ export function GeneratorView({
             </div>
           </div>
         )}
-      </section>
-
-      <form onSubmit={handleSubmit} className="pt-6 space-y-6">
-        {activeError && (
-          <div
-            role="alert"
-            className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-            <div>
-              <p className="font-medium">Unable to generate test suite</p>
-              <p className="mt-0.5 text-red-700">{activeError}</p>
-            </div>
-          </div>
-        )}
-
-        {/* Module Folder, JIRA Ticket & Pull Request Traceability */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div>
-            <label
-              htmlFor="module-folder-name"
-              className="block text-sm font-semibold text-slate-900"
-            >
-              Module Folder{' '}
-              <span className="font-normal text-slate-400">(optional)</span>
-            </label>
-            <input
-              id="module-folder-name"
-              type="text"
-              list="project-module-folders"
-              value={moduleName}
-              onChange={(e) => setModuleName(e.target.value)}
-              disabled={isGenerating}
-              placeholder="e.g. Authentication & Access"
-              className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-50"
-            />
-            <datalist id="project-module-folders">
-              {existingModules.map((mod) => (
-                <option key={mod} value={mod} />
-              ))}
-            </datalist>
-          </div>
-          <div>
-            <label
-              htmlFor="jira-ticket-id"
-              className="block text-sm font-semibold text-slate-900"
-            >
-              JIRA Ticket ID{' '}
-              <span className="font-normal text-slate-400">(optional)</span>
-            </label>
-            <input
-              id="jira-ticket-id"
-              type="text"
-              value={jiraId}
-              onChange={(e) => setJiraId(e.target.value)}
-              disabled={isGenerating}
-              placeholder="e.g. EVT-418"
-              className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-50"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="pr-reference"
-              className="block text-sm font-semibold text-slate-900"
-            >
-              Pull Request / Spec Link{' '}
-              <span className="font-normal text-slate-400">(optional)</span>
-            </label>
-            <input
-              id="pr-reference"
-              type="text"
-              value={prReference}
-              onChange={(e) => setPrReference(e.target.value)}
-              disabled={isGenerating}
-              placeholder="e.g. PR #214 — feat(reactions)"
-              className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-50"
-            />
-          </div>
         </div>
 
         <div>
-          <label
-            htmlFor="feature-requirement"
-            className="block text-sm font-semibold text-slate-900"
-          >
-            Feature Description or User Story
+          <label htmlFor="acceptance-criteria" className={LABEL}>
+            Rules and acceptance criteria <span className="font-normal text-slate-400">(optional)</span>
           </label>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Include actors, core workflow, business limits, and expected error handling.
-          </p>
           <textarea
-            id="feature-requirement"
-            rows={5}
-            value={requirement}
-            onChange={(e) => {
-              setRequirement(e.target.value);
-              setActivePresetId(null);
-              if (validationError) setValidationError(null);
-            }}
+            id="acceptance-criteria"
+            rows={3}
+            value={acceptanceCriteria}
+            onChange={(e) => setAcceptanceCriteria(e.target.value)}
             disabled={isGenerating}
-            placeholder="Example: As a workspace admin, I can invite team members by email with a selected role (Admin, Member, Viewer). Invitations expire after 72 hours and cannot be redeemed twice..."
-            className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-50"
+            placeholder="One rule per line"
+            className={INPUT}
           />
         </div>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          <div>
-            <label
-              htmlFor="acceptance-criteria"
-              className="block text-sm font-semibold text-slate-900"
-            >
-              Acceptance Criteria & Business Rules{' '}
-              <span className="font-normal text-slate-400">(optional)</span>
-            </label>
-            <textarea
-              id="acceptance-criteria"
-              rows={4}
-              value={acceptanceCriteria}
-              onChange={(e) => setAcceptanceCriteria(e.target.value)}
-              disabled={isGenerating}
-              placeholder="- Duplicate pending invites refresh expiry rather than creating duplicate records&#10;- Non-admin users receive 403 Forbidden"
-              className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-50"
-            />
+        <fieldset>
+          <legend className={LABEL}>Kind of testing</legend>
+          <div className="mt-2 grid gap-2.5 sm:grid-cols-3">
+            {BASIC_TEST_TYPES.map((type) => {
+              const selected = testTypes.includes(type.id);
+              return (
+                <button
+                  key={type.id}
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={() => toggleType(type.id)}
+                  aria-pressed={selected}
+                  className={`flex flex-col items-start rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    selected ? 'border-blue-600 bg-blue-50/40' : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <span className="flex w-full items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-slate-900">{type.label}</span>
+                    <span
+                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                        selected ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white'
+                      }`}
+                    >
+                      {selected && <Check className="h-3 w-3" />}
+                    </span>
+                  </span>
+                  <span className="mt-1 text-xs leading-snug text-slate-500">{type.description}</span>
+                </button>
+              );
+            })}
           </div>
+          <p className="mt-2 text-xs text-slate-500">Error cases and limits are always included.</p>
+        </fieldset>
 
+        {testTypes.includes('api') && (
           <div>
-            <label
-              htmlFor="api-context"
-              className="block text-sm font-semibold text-slate-900"
-            >
-              API Endpoints & Technical Context{' '}
-              <span className="font-normal text-slate-400">(optional)</span>
+            <label htmlFor="api-context" className={LABEL}>
+              API details <span className="font-normal text-slate-400">(optional)</span>
             </label>
             <textarea
               id="api-context"
-              rows={4}
+              rows={3}
               value={apiContext}
               onChange={(e) => setApiContext(e.target.value)}
               disabled={isGenerating}
-              placeholder="POST /api/v1/workspaces/:id/invites { email, role }&#10;Auth: Bearer JWT · Rate limit: 30 req/min"
-              className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 disabled:bg-slate-50"
+              placeholder="POST /api/v1/invites { email, role }"
+              className={`${INPUT} font-mono text-xs`}
             />
           </div>
-        </div>
+        )}
 
-        {/* App Discovery Routes & Resilient Locators Context */}
-        <div className="pt-2 border-t border-slate-200">
-          {discoveredPages.length > 0 ? (
-            <div className="rounded-lg border border-slate-200 bg-white p-4">
+        {discoveredPages.length > 0 && (
+          <div className="rounded-lg border border-slate-200 bg-white p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <label className="flex items-start gap-2.5 cursor-pointer">
                   <input
@@ -795,11 +567,10 @@ export function GeneratorView({
                   <div>
                     <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
                       <MapIcon className="h-3.5 w-3.5 text-teal-700" />
-                      <span>Use App Discovery routes &amp; resilient Playwright locators</span>
+                      <span>Use pages and locators from App Map</span>
                     </span>
                     <span className="mt-0.5 block text-xs text-slate-500">
-                      Inject selected routes and verified locators from App Discovery so generated
-                      test cases align directly with your live application.
+                      So the cases match your real application.
                     </span>
                   </div>
                 </label>
@@ -829,7 +600,7 @@ export function GeneratorView({
                       onClick={() => onOpenAppDiscovery(false)}
                       className="font-medium text-teal-700 hover:underline whitespace-nowrap"
                     >
-                      Open App Discovery
+                      Open App Map
                     </button>
                   )}
                 </div>
@@ -872,213 +643,90 @@ export function GeneratorView({
                   })}
                 </div>
               )}
-            </div>
-          ) : (
-            onOpenAppDiscovery && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-slate-300 bg-slate-50/60 px-4 py-3 text-xs">
-                <div className="flex items-center gap-2 text-slate-600">
-                  <MapIcon className="h-4 w-4 text-slate-400 shrink-0" />
-                  <span>
-                    No App Discovery routes captured yet. Run Autonomous App Discovery to inject
-                    verified routes and Playwright locators into test case generation.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenAppDiscovery(true)}
-                  className="font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0"
-                >
-                  Run App Discovery →
-                </button>
-              </div>
-            )
-          )}
-        </div>
-
-        {/* Testing Scope Categories */}
-        <div className="pt-2 border-t border-slate-200">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">Testing Scenario Categories</h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Choose which QA testing dimensions to generate for this feature.
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={isGenerating}
-              onClick={() =>
-                setCategories(
-                  categories.length === ALL_CATEGORIES.length ? ['positive'] : [...ALL_CATEGORIES],
-                )
-              }
-              className="text-xs font-medium text-blue-700 hover:text-blue-800 whitespace-nowrap shrink-0"
-            >
-              {categories.length === ALL_CATEGORIES.length ? 'Select minimal' : 'Select all 5'}
-            </button>
           </div>
+        )}
 
-          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-            {ALL_CATEGORIES.map((cat) => {
-              const selected = categories.includes(cat);
-              const meta = CATEGORY_META[cat];
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  disabled={isGenerating}
-                  onClick={() => toggleCategory(cat)}
-                  aria-pressed={selected}
-                  className={`flex flex-col items-start rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                    selected
-                      ? 'border-blue-600 bg-blue-50/40'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
-                      {meta.label}
-                    </span>
-                    <span
-                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                        selected
-                          ? 'border-blue-600 bg-blue-600 text-white'
-                          : 'border-slate-300 bg-white'
-                      }`}
-                    >
-                      {selected && <Check className="h-3 w-3" />}
-                    </span>
-                  </div>
-                  <span className="mt-1.5 text-xs leading-snug text-slate-500">
-                    {meta.description}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Depth and Format Controls */}
-        <div className="grid grid-cols-1 gap-6 pt-2 border-t border-slate-200 md:grid-cols-2">
-          <div>
-            <span className="block text-sm font-semibold text-slate-900">Coverage Depth</span>
-            <div className="mt-2 inline-flex rounded-lg bg-slate-100 p-1">
-              {DEPTH_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  disabled={isGenerating}
-                  onClick={() => setDepth(option.value)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    depth === option.value
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {option.label}
-                </button>
-              ))}
+        <details className="group rounded-lg border border-slate-200 bg-white" open={Boolean(initialJiraId || initialPrReference)}>
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-semibold text-slate-900 [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="h-4 w-4 text-slate-400 transition-transform group-open:rotate-90" />
+            <span>More options</span>
+            <span className="text-xs font-normal text-slate-500">folder, ticket, amount, test data</span>
+          </summary>
+          <div className="space-y-5 border-t border-slate-200 p-4">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="text-xs font-semibold text-slate-700">
+                <span>Folder</span>
+                <input list="project-module-folders" value={moduleName} onChange={(e) => setModuleName(e.target.value)} disabled={isGenerating} placeholder="Chosen by the AI" className={`${INPUT} py-2 text-xs font-normal`} />
+                <datalist id="project-module-folders">
+                  {existingModules.map((mod) => (
+                    <option key={mod} value={mod} />
+                  ))}
+                </datalist>
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                <span>Jira ticket</span>
+                <input value={jiraId} onChange={(e) => setJiraId(e.target.value)} disabled={isGenerating} placeholder="ABC-123" className={`${INPUT} py-2 text-xs font-normal`} />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                <span>Pull request or link</span>
+                <input value={prReference} onChange={(e) => setPrReference(e.target.value)} disabled={isGenerating} className={`${INPUT} py-2 text-xs font-normal`} />
+              </label>
             </div>
-            <p className="mt-1.5 text-xs text-slate-500">
-              {DEPTH_OPTIONS.find((d) => d.value === depth)?.hint}
-            </p>
-          </div>
-
-          <div>
-            <span className="block text-sm font-semibold text-slate-900">Manual Step Format</span>
-            <div className="mt-2 inline-flex rounded-lg bg-slate-100 p-1">
-              {STYLE_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  disabled={isGenerating}
-                  onClick={() => setOutputStyle(option.value)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    outputStyle === option.value
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {option.label}
-                </button>
-              ))}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="text-xs font-semibold text-slate-700">
+                <span>How many cases</span>
+                <select value={depth} onChange={(e) => setDepth(e.target.value as GenerationDepth)} disabled={isGenerating} className={`${INPUT} py-2 text-xs font-normal`}>
+                  {DEPTH_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                <span>How to write the steps</span>
+                <select value={outputStyle} onChange={(e) => setOutputStyle(e.target.value as OutputStyle)} disabled={isGenerating} className={`${INPUT} py-2 text-xs font-normal`}>
+                  {STYLE_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+              </label>
             </div>
-            <p className="mt-1.5 text-xs text-slate-500">
-              Every generated test case includes explicit, verifiable expected results and requirement links.
-            </p>
+            <label className="flex items-start gap-2.5 text-xs text-slate-700">
+              <input type="checkbox" checked={includeSyncedTestData} onChange={(e) => setIncludeSyncedTestData(e.target.checked)} disabled={isGenerating} className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-blue-700" />
+              <span>Also create test data and update the Automation Studio files</span>
+            </label>
           </div>
-        </div>
+        </details>
 
-        {/* Synced Test Data & Automation Option */}
-        <div className="pt-2 border-t border-slate-200">
-          <label className="flex items-start gap-3 rounded-lg border border-slate-200 bg-white p-3.5 cursor-pointer hover:border-slate-300">
-            <input
-              type="checkbox"
-              checked={includeSyncedTestData}
-              onChange={(e) => setIncludeSyncedTestData(e.target.checked)}
-              disabled={isGenerating}
-              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700"
-            />
-            <div>
-              <span className="block text-sm font-semibold text-slate-900">
-                Keep Test Data &amp; Test Automation Studio in sync
-              </span>
-              <span className="block mt-0.5 text-xs text-slate-500">
-                Automatically generates a synchronized mixed Test Dataset (valid, invalid, boundary,
-                security records) in Test Data and refreshes the project&apos;s Automation Studio
-                specs to match this suite.
-              </span>
-            </div>
-          </label>
-        </div>
-
-        {/* Submit Row */}
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-slate-200">
-          <div className="text-xs text-slate-500 tabular-nums">
-            {isGenerating ? (
-              <span className="text-slate-700 font-medium">
-                Extracting traceable requirements, analyzing risks, and generating test cases...
-              </span>
-            ) : (
-              <span>
-                {categories.length} {categories.length === 1 ? 'category' : 'categories'} selected ·
-                Saved under {projectName}
-              </span>
-            )}
-          </div>
-
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-4">
+          <p className="text-xs text-slate-500 tabular-nums" aria-live="polite">
+            {isGenerating
+              ? 'Writing test scenarios and test cases…'
+              : categories.length > 0
+                ? `About ${categories.length * low} to ${categories.length * high} test cases`
+                : ''}
+          </p>
           <div className="flex items-center gap-3">
             {onCancel && !isGenerating && (
               <button
                 type="button"
                 onClick={onCancel}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
               >
                 Back to Test Cases
               </button>
             )}
             <button
               type="submit"
-              disabled={isGenerating}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 whitespace-nowrap shrink-0"
+              disabled={isGenerating || isParsingDoc}
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
             >
-              {isGenerating ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Generating Suite...</span>
-                </>
-              ) : (
-                <>
-                  <span>Generate Test Cases</span>
-                  <ArrowRight className="h-4 w-4" />
-                </>
-              )}
+              {isGenerating ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              <span>{isGenerating ? 'Generating…' : 'Generate Test Cases'}</span>
+              {!isGenerating && <ArrowRight className="h-4 w-4" />}
             </button>
           </div>
         </div>
       </form>
-        </>
-      )}
     </div>
   );
 }

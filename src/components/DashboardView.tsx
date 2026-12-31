@@ -12,14 +12,11 @@ import {
 import type {
   ActivityEvent,
   QAProject,
-  TestCategory,
   TestRun,
   TestRunEntry,
 } from '../types/qa';
 import {
-  ALL_CATEGORIES,
   AUTOMATION_FRAMEWORK_META,
-  CATEGORY_META,
   isBugActive,
 } from '../types/qa';
 import { createInitialAutomationWorkspace } from '../utils/automationWorkspace';
@@ -41,7 +38,6 @@ interface DashboardViewProps {
   onOpenTestDataGenerator: () => void;
   onOpenRequirements?: () => void;
   onOpenTraceability?: () => void;
-  onStartAiTester: () => void;
 }
 
 interface RunStats {
@@ -151,7 +147,6 @@ export function DashboardView({
   onOpenTestDataGenerator,
   onOpenRequirements,
   onOpenTraceability,
-  onStartAiTester,
 }: DashboardViewProps) {
   const [dashboardSection, setDashboardSection] = useState<
     'overview' | 'manual-qa' | 'ai-testing' | 'automation'
@@ -161,13 +156,6 @@ export function DashboardView({
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
 
   const projectSummary = useMemo(() => {
-    const categoryCounts: Record<TestCategory, number> = {
-      positive: 0,
-      negative: 0,
-      boundary: 0,
-      api: 0,
-      security: 0,
-    };
 
     if (!activeProject) {
       return {
@@ -190,7 +178,6 @@ export function DashboardView({
         automationPassRate: 0,
         pendingHealsCount: 0,
         frameworkLabel: 'Playwright',
-        categoryCounts,
         overallExec: computeRunStats([]),
         flattenedRuns: [] as Array<{ project: QAProject; run: TestRun; stats: RunStats }>,
       };
@@ -209,9 +196,6 @@ export function DashboardView({
     for (const suite of activeProject.suites) {
       totalCases += suite.testCases.length;
       totalReqs += suite.requirements.length;
-      for (const tc of suite.testCases) {
-        categoryCounts[tc.category] = (categoryCounts[tc.category] ?? 0) + 1;
-      }
     }
 
     const linkedAutoIds = new Set<string>();
@@ -278,7 +262,6 @@ export function DashboardView({
       automationPassRate,
       pendingHealsCount,
       frameworkLabel: AUTOMATION_FRAMEWORK_META[ws.framework].label,
-      categoryCounts,
       overallExec,
       flattenedRuns,
     };
@@ -328,14 +311,6 @@ export function DashboardView({
               Overview across Manual QA, AI Testing, and Automation Studio for{' '}
               <span className="font-medium text-slate-800">{activeProject.name}</span>.
             </p>
-            <button
-              type="button"
-              onClick={onStartAiTester}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
-            >
-              <Sparkles className="h-4 w-4 shrink-0" />
-              <span>Start AI Tester</span>
-            </button>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <div
@@ -443,7 +418,7 @@ export function DashboardView({
                     </span>
                   ) : null}
                   {projectSummary.totalSuites} {projectSummary.totalSuites === 1 ? 'suite' : 'suites'} ·{' '}
-                  {projectSummary.totalReqs} reqs
+                  {projectSummary.totalReqs} test scenarios
                 </div>
               </div>
 
@@ -769,13 +744,13 @@ export function DashboardView({
               </span>
             </div>
             <div className="mt-2 text-xs text-slate-500 tabular-nums">
-              {projectSummary.totalDatasets} saved test datasets · {projectSummary.totalReqs} reqs
+              {projectSummary.totalDatasets} saved test datasets · {projectSummary.totalReqs} test scenarios
             </div>
           </div>
 
           <div className="p-5">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>AI Test Cases</span>
+              <span>Test Cases</span>
               <button
                 type="button"
                 onClick={() => onOpenProject(activeProject.id)}
@@ -790,14 +765,7 @@ export function DashboardView({
               </span>
               <span className="text-xs text-slate-500">generated test cases</span>
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums text-slate-600">
-              {ALL_CATEGORIES.map((cat, idx) => (
-                <span key={cat}>
-                  {CATEGORY_META[cat].shortLabel.slice(0, 3)} {projectSummary.categoryCounts[cat]}
-                  {idx < ALL_CATEGORIES.length - 1 ? ' ·' : ''}
-                </span>
-              ))}
-            </div>
+            <div className="mt-2 text-xs text-slate-500">Functional, UI and API</div>
           </div>
 
           <div className="p-5">
@@ -882,7 +850,7 @@ export function DashboardView({
                   <td className="px-4 py-3.5 align-top font-mono tabular-nums text-slate-700">
                     <div>{projectSummary.totalCases} cases</div>
                     <div className="mt-0.5 text-[11px] text-slate-500">
-                      {projectSummary.totalSuites} suites · {projectSummary.totalReqs} reqs
+                      {projectSummary.totalSuites} suites · {projectSummary.totalReqs} test scenarios
                     </div>
                   </td>
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AlertCircle, Check, CheckCircle2, ExternalLink, FileText, Globe, KeyRound, Loader2, Save, Send, Sparkles, Square, X, XCircle } from 'lucide-react';
 import {
-  checkQaBrowserOpen, clearQaCaseNotice, clearQaCaseQueue, closeQaBrowser, hasWorkToReview, resetQaBrowser, reviewQaBrowser, fetchQaBrowserOptions, openQaBrowser, restoreQaBrowser, sendToQaBrowser, stopQaBrowser, useQaBrowser,
+  checkQaBrowserOpen, clearQaCaseNotice, clearQaCaseQueue, closeQaBrowser, hasWorkToReview, resetQaBrowser, setQaDraft, reviewQaBrowser, fetchQaBrowserOptions, openQaBrowser, restoreQaBrowser, sendToQaBrowser, stopQaBrowser, useQaBrowser,
   type QaBrowserPage, type QaBrowserStep, type QaFinishedTask,
 } from '../services/qaBrowserStore';
 import type { BugReport, DiscoveredApiEndpoint, ProjectAppDiscoveryState, ProjectEnvironmentConfig, QAProject } from '../types/qa';
@@ -70,7 +70,7 @@ export function QaChatBrowserPanel({ project, activeEnv, onUpdateAppDiscovery, o
   if (qa.sessionId && !mine) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-white p-8 text-center text-xs text-slate-600">
-        <p>A QA browser is open for another project.</p>
+        <p>The Smart Browser is open for another project.</p>
         <button type="button" className={PRIMARY} onClick={() => void closeQaBrowser()}>Close it and start here</button>
       </div>
     );
@@ -89,7 +89,7 @@ export function QaChatBrowserPanel({ project, activeEnv, onUpdateAppDiscovery, o
           onSave={(drafts, selection) => {
             const ids = onSaveQaCase(drafts, qa.pages, qa.apis, qa.startUrl, selection);
             const n = selection.requirements.length;
-            setNotice(`Saved ${n} requirement${n === 1 ? '' : 's'} and ${ids.length} test case${ids.length === 1 ? '' : 's'}.`);
+            setNotice(`Saved ${n} test scenario${n === 1 ? '' : 's'} and ${ids.length} test case${ids.length === 1 ? '' : 's'}.`);
             setShowReview(false);
           }}
         />
@@ -127,7 +127,7 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
     <div className="min-h-0 flex-1 overflow-y-auto bg-white px-6 py-8">
       <form onSubmit={submit} className="mx-auto max-w-lg space-y-5">
         <div>
-          <h2 className="font-display text-base font-semibold text-slate-900">Test by chatting with an AI tester</h2>
+          <h2 className="font-display text-base font-semibold text-slate-900">Tell the AI tester what to check</h2>
           <p className="mt-1 text-xs leading-relaxed text-slate-600">Say what to test, the way you would tell a colleague. The AI does it in a real browser and shows you what passed and failed.</p>
         </div>
 
@@ -136,6 +136,14 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
             <p className="font-medium">{queue.length === 1 ? 'This test case runs' : `These ${queue.length} test cases run`} when the AI tester starts:</p>
             <ul className="mt-1 max-h-32 overflow-y-auto">{queue.map((c) => <li key={`${c.suiteId}${c.caseId}`}>{c.caseId}: {c.title}</li>)}</ul>
             <button type="button" className="mt-1.5 font-semibold hover:underline" onClick={clearQaCaseQueue}>Don't run</button>
+          </div>
+        )}
+
+        {qa.draft && (
+          <div role="status" className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+            <p className="font-medium">This will be waiting in the chat box:</p>
+            <p className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap">{qa.draft}</p>
+            <button type="button" className="mt-1.5 font-semibold hover:underline" onClick={() => setQaDraft('')}>Remove</button>
           </div>
         )}
 
@@ -193,6 +201,12 @@ function Chat({ rules }: { rules: string }) {
   const last = qa.chat[qa.chat.length - 1];
   const lastStep = qa.steps[qa.steps.length - 1];
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [qa.chat.length, qa.busy]);
+  // Another screen asked to test something: put it in the box, the tester decides when to send it
+  useEffect(() => {
+    if (!qa.draft || !qa.sessionId) return;
+    setText(qa.draft);
+    setQaDraft('');
+  }, [qa.draft, qa.sessionId]);
 
   const send = (value: string) => {
     if (!value.trim() || qa.busy) return;
@@ -268,7 +282,7 @@ function Results({ project, activeEnv, notice, setNotice, onReview, onSaveQaCase
         <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
         <span className="min-w-0 flex-1 truncate font-mono text-slate-700" title={qa.view?.url}>{qa.view?.url ?? qa.startUrl}</span>
         {latest && !qa.busy && <button type="button" className={SECONDARY} onClick={() => setSaving(latest)}><Save className="h-3.5 w-3.5" />Save last test</button>}
-        {!qa.busy && qa.steps.some((s) => s.task > 0) && <button type="button" className={PRIMARY} onClick={onReview}><FileText className="h-3.5 w-3.5" />Review requirements &amp; tests</button>}
+        {!qa.busy && qa.steps.some((s) => s.task > 0) && <button type="button" className={PRIMARY} onClick={onReview}><FileText className="h-3.5 w-3.5" />Review scenarios &amp; tests</button>}
         <button type="button" className={SECONDARY} onClick={() => (qa.sessionId ? void closeQaBrowser() : resetQaBrowser())}><X className="h-3.5 w-3.5" />{qa.sessionId ? 'Close browser' : 'Start again'}</button>
       </div>
 
@@ -288,7 +302,7 @@ function Results({ project, activeEnv, notice, setNotice, onReview, onSaveQaCase
       {notice && (
         <div role="status" className="flex flex-wrap items-center gap-3 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-900">
           <Check className="h-3.5 w-3.5" /><span className="flex-1">{notice}</span>
-          <button type="button" className="font-semibold hover:underline" onClick={onJumpToRequirements}>Open requirements</button>
+          <button type="button" className="font-semibold hover:underline" onClick={onJumpToRequirements}>Open test scenarios</button>
           <button type="button" className="font-semibold hover:underline" onClick={onJumpToCases}>Open test cases</button>
           {onOpenAutomationStudio && <button type="button" className="font-semibold hover:underline" onClick={onOpenAutomationStudio}>Open Automation Studio</button>}
           <button type="button" aria-label="Dismiss" onClick={() => setNotice('')}><X className="h-3.5 w-3.5" /></button>
@@ -412,7 +426,7 @@ export function ApiCallsTable({ apis, onSave }: { apis: DiscoveredApiEndpoint[];
   const [saved, setSaved] = useState('');
   const shown = apis.filter((a) => others || !a.thirdParty);
   const hidden = apis.filter((a) => a.thirdParty).length;
-  if (!apis.length) return <Empty text="No API calls yet. They appear while the QA Chat Browser uses your application." />;
+  if (!apis.length) return <Empty text="No API calls yet. They appear while the Smart Browser uses your application." />;
   return (
     <div className="space-y-3 text-xs">
       <div className="flex flex-wrap items-center gap-3">

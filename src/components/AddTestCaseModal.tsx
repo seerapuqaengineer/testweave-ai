@@ -1,13 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { Check, X } from 'lucide-react';
 import {
-  ALL_CATEGORIES,
-  CATEGORY_META,
+  BASIC_TEST_TYPES,
+  CASE_ANGLES,
+  categoryFor,
+  type BasicTestType,
   type RequirementItem,
   type TestCase,
-  type TestCategory,
   type TestPriority,
-  type TestSeverity,
+  type TestTechnique,
 } from '../types/qa';
 
 interface AddTestCaseModalProps {
@@ -24,11 +25,11 @@ export function AddTestCaseModal({
   onClose,
 }: AddTestCaseModalProps) {
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<TestCategory>('positive');
+  const [type, setType] = useState<BasicTestType>('functional');
+  const [technique, setTechnique] = useState<TestTechnique>('positive');
   const [priority, setPriority] = useState<TestPriority>('P1');
-  const [severity, setSeverity] = useState<TestSeverity>('Medium');
   const [selectedReqIds, setSelectedReqIds] = useState<string[]>(
-    requirements[0] ? [requirements[0].id] : [],
+    [],
   );
   const [preconditions, setPreconditions] = useState('');
   const [testData, setTestData] = useState('');
@@ -70,9 +71,11 @@ export function AddTestCaseModal({
     const newCase: TestCase = {
       id: nextId,
       title: title.trim(),
-      category,
+      category: categoryFor(type, technique),
+      testType: type,
+      technique,
       priority,
-      severity,
+      severity: ({ P0: 'Critical', P1: 'High', P2: 'Medium', P3: 'Low' } as const)[priority],
       requirementIds: selectedReqIds,
       preconditions: preconditions
         .split('\n')
@@ -82,7 +85,7 @@ export function AddTestCaseModal({
       steps: parsedSteps,
       expectedResults: parsedExpected,
       apiDetails:
-        apiEndpoint.trim() || apiMethod.trim()
+        type === 'api' && (apiEndpoint.trim() || apiMethod.trim())
           ? {
               method: apiMethod.trim().toUpperCase() || 'GET',
               endpoint: apiEndpoint.trim(),
@@ -110,7 +113,7 @@ export function AddTestCaseModal({
               id="add-test-case-title"
               className="font-display text-base font-bold text-slate-900"
             >
-              Add Design Test Case
+              Add Test Case
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 font-mono">{nextId}</p>
           </div>
@@ -140,25 +143,25 @@ export function AddTestCaseModal({
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Verify rate limiting triggers after 30 requests in 60 seconds"
+              placeholder="Login with a wrong password shows an error"
               className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
             />
           </div>
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label htmlFor="manual-cat" className="block text-xs font-semibold text-slate-700">
-                Category
+              <label htmlFor="manual-type" className="block text-xs font-semibold text-slate-700">
+                Type
               </label>
               <select
-                id="manual-cat"
-                value={category}
-                onChange={(e) => setCategory(e.target.value as TestCategory)}
+                id="manual-type"
+                value={type}
+                onChange={(e) => setType(e.target.value as BasicTestType)}
                 className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
-                {ALL_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {CATEGORY_META[cat].label}
+                {BASIC_TEST_TYPES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
                   </option>
                 ))}
               </select>
@@ -182,19 +185,20 @@ export function AddTestCaseModal({
             </div>
 
             <div>
-              <label htmlFor="manual-sev" className="block text-xs font-semibold text-slate-700">
-                Severity
+              <label htmlFor="manual-checks" className="block text-xs font-semibold text-slate-700">
+                Checks
               </label>
               <select
-                id="manual-sev"
-                value={severity}
-                onChange={(e) => setSeverity(e.target.value as TestSeverity)}
+                id="manual-checks"
+                value={technique}
+                onChange={(e) => setTechnique(e.target.value as TestTechnique)}
                 className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
-                <option value="Critical">Critical</option>
-                <option value="High">High</option>
-                <option value="Medium">Medium</option>
-                <option value="Low">Low</option>
+                {CASE_ANGLES.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -202,9 +206,9 @@ export function AddTestCaseModal({
           {requirements.length > 0 && (
             <div>
               <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Link Requirements for Traceability
+                Test scenarios this case proves
               </span>
-              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              <div className="grid max-h-40 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
                 {requirements.map((req) => {
                   const checked = selectedReqIds.includes(req.id);
                   return (
@@ -274,28 +278,29 @@ export function AddTestCaseModal({
               rows={3}
               value={steps}
               onChange={(e) => setSteps(e.target.value)}
-              placeholder="Navigate to endpoint or form&#10;Submit boundary value&#10;Inspect response headers and UI state"
+              placeholder="Open the login page&#10;Enter a valid email and a wrong password&#10;Press Log in"
               className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             />
           </div>
 
           <div>
             <label htmlFor="manual-expected" className="block text-xs font-semibold text-slate-700">
-              Expected Results (one assertion per line)
+              Expected Results (one per line)
             </label>
             <textarea
               id="manual-expected"
               rows={3}
               value={expectedResults}
               onChange={(e) => setExpectedResults(e.target.value)}
-              placeholder="Request returns HTTP 429 Too Many Requests&#10;Retry-After header is populated in seconds"
+              placeholder="The message &quot;Wrong email or password&quot; appears&#10;The user stays on the login page"
               className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             />
           </div>
 
+          {type === 'api' && (
           <div className="pt-2 border-t border-slate-200">
             <span className="block text-xs font-semibold text-slate-700 mb-2">
-              Optional API Contract Details
+              API request (optional)
             </span>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
               <input
@@ -324,6 +329,7 @@ export function AddTestCaseModal({
               />
             </div>
           </div>
+          )}
 
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200">
             <button

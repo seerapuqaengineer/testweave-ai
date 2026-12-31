@@ -922,7 +922,7 @@ export function AutomationStudioView({
         ? `${registrySync.updatedLocators} Explore System Locator Registry entry`
         : 'Explore System Locator Registry updated',
       registrySync.updatedCases > 0
-        ? `${registrySync.updatedCases} linked AI Test Case${registrySync.updatedCases === 1 ? '' : 's'}`
+        ? `${registrySync.updatedCases} linked Test Case${registrySync.updatedCases === 1 ? '' : 's'}`
         : null,
     ].filter(Boolean);
 
@@ -1090,7 +1090,7 @@ export function AutomationStudioView({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
                 <Compass className="h-3.5 w-3.5" />
-                <span>Run &amp; Generate Test Cases</span>
+                <span>Open Smart Browser</span>
               </button>
             )}
           </div>

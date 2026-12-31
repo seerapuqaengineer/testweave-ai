@@ -11,13 +11,10 @@ import type {
   BugReport,
   QAProject,
   SelfHealEvent,
-  TestCategory,
   TestRun,
   TestRunEntry,
 } from '../types/qa';
 import {
-  ALL_CATEGORIES,
-  CATEGORY_META,
   formatExecutionMode,
   isBugActive,
 } from '../types/qa';
@@ -130,13 +127,6 @@ export function AiTestingDashboardSection({
     let totalAiFail = 0;
     let totalAiHealedOrBlocked = 0;
 
-    const categoryCounts: Record<TestCategory, number> = {
-      positive: 0,
-      negative: 0,
-      boundary: 0,
-      api: 0,
-      security: 0,
-    };
 
     const aiRuns: AiRunRow[] = [];
     const aiWatchItems: Array<{
@@ -175,7 +165,6 @@ export function AiTestingDashboardSection({
         projReqs += suite.requirements.length;
         const coveredIds = new Set<string>();
         for (const tc of suite.testCases) {
-          categoryCounts[tc.category] = (categoryCounts[tc.category] ?? 0) + 1;
           caseLookup.set(`${suite.id}::${tc.id}`, tc.title);
           for (const reqId of tc.requirementIds) coveredIds.add(reqId);
         }
@@ -405,7 +394,6 @@ export function AiTestingDashboardSection({
       totalAiHealedOrBlocked,
       aiExecRate,
       pendingHealsTotal,
-      categoryCounts,
       projectSummaries,
       aiRuns,
       aiWatchItems,
@@ -478,14 +466,6 @@ export function AiTestingDashboardSection({
               {portfolio.automatedCases} linked to specs
             </span>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums text-slate-600">
-            {ALL_CATEGORIES.map((cat, idx) => (
-              <span key={cat}>
-                {CATEGORY_META[cat].shortLabel.slice(0, 3)} {portfolio.categoryCounts[cat]}
-                {idx < ALL_CATEGORIES.length - 1 ? ' ·' : ''}
-              </span>
-            ))}
-          </div>
         </div>
 
         <div className="p-5">
@@ -539,7 +519,7 @@ export function AiTestingDashboardSection({
               onClick={() => onOpenDesignTestCases(activeProjectId)}
               className="text-xs font-medium text-blue-700 hover:text-blue-800 whitespace-nowrap"
             >
-              Open AI Test Cases
+              Open Test Cases
             </button>
             <span aria-hidden="true" className="text-slate-300">
               ·
@@ -559,7 +539,7 @@ export function AiTestingDashboardSection({
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
                 <th className="px-5 py-2.5">Project &amp; Target Release</th>
-                <th className="px-4 py-2.5">AI Test Cases</th>
+                <th className="px-4 py-2.5">Test Cases</th>
                 <th className="px-4 py-2.5">AI Plans &amp; Cycles</th>
                 <th className="px-4 py-2.5 w-52">Latest AI Execution</th>
                 <th className="px-4 py-2.5">AI Release Readiness</th>

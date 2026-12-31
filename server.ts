@@ -264,6 +264,7 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
 }
 
 const VALID_CATEGORIES = new Set(['positive', 'negative', 'boundary', 'api', 'security']);
+const VALID_TEST_TYPES = new Set(['functional', 'ui', 'api']);
 const VALID_PRIORITIES = new Set(['P0', 'P1', 'P2', 'P3']);
 const VALID_SEVERITIES = new Set(['Critical', 'High', 'Medium', 'Low']);
 
@@ -335,6 +336,10 @@ const TEST_CASE_ITEM_SCHEMA = {
     category: {
       type: Type.STRING,
       description: 'Exactly one of: positive, negative, boundary, api, security.',
+    },
+    testType: {
+      type: Type.STRING,
+      description: 'Exactly one of: functional, ui, api. Use ui for layout, messages and form behaviour, api when the case only calls an API, otherwise functional.',
     },
     priority: {
       type: Type.STRING,
@@ -455,6 +460,7 @@ function sanitizeTestCase(
         : `TC-${String(fallbackIndex).padStart(3, '0')}`,
     title: typeof raw.title === 'string' ? raw.title.trim() : `Test Scenario ${fallbackIndex}`,
     category,
+    testType: typeof raw.testType === 'string' && VALID_TEST_TYPES.has(raw.testType.toLowerCase()) ? raw.testType.toLowerCase() : undefined,
     priority,
     severity,
     requirementIds:
@@ -805,6 +811,7 @@ If the file is a UI screenshot, wireframe, or diagram, carefully transcribe all 
         prReference = '',
         includeSyncedTestData = true,
         categories = ['positive', 'negative', 'boundary', 'api', 'security'],
+        testTypes = [],
         depth = 'comprehensive',
         outputStyle = 'hybrid',
         projectName = '',
@@ -832,6 +839,10 @@ If the file is a UI screenshot, wireframe, or diagram, carefully transcribe all 
         });
         return;
       }
+
+      const selectedTypes: string[] = Array.isArray(testTypes)
+        ? testTypes.filter((t) => typeof t === 'string' && VALID_TEST_TYPES.has(t))
+        : [];
 
       const casesPerCategory =
         depth === 'deep' ? '3 to 4' : depth === 'comprehensive' ? '2 to 3' : '1 to 2';
@@ -869,7 +880,7 @@ ${typeof apiContext === 'string' && apiContext.trim() ? `API / Technical Context
 ${typeof knowledgeBaseContext === 'string' && knowledgeBaseContext.trim() ? `Project Knowledge Base Rules (MUST respect):\n${knowledgeBaseContext.trim().slice(0, 3500)}\n` : ''}
 
 Requested Test Categories: ${selectedCategories.join(', ')}
-Target Coverage: Generate ${casesPerCategory} high-value, non-overlapping test cases per requested category.
+${selectedTypes.length ? `Requested Test Types: ${selectedTypes.join(', ')}. Every test case must have one of these as testType, and each of them needs test cases.\n` : ''}Target Coverage: Generate ${casesPerCategory} high-value, non-overlapping test cases per requested category.
 Number requirements sequentially starting at REQ-001 and test cases sequentially starting at TC-001.
 Ensure every requirement REQ-001..N is covered by at least one test case.
 Also include 3-5 realistic assumptions and 3-5 critical riskAreas with clarifying questions.`;
@@ -1066,442 +1077,6 @@ Also include 3-5 realistic assumptions and 3-5 critical riskAreas with clarifyin
                   : [],
               }
             : undefined,
-      });
-    } catch (err) {
-      const formatted = formatGeminiError(err);
-      res.status(formatted.status).json({ error: formatted.message });
-    }
-  });
-
-  // Best-effort SSRF-safe page metadata & form-control inspector for URL-only exploration
-  async function inspectPublicPageControls(rawUrl: string): Promise<string> {
-    try {
-      const parsed = new URL(rawUrl);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
-      const host = parsed.hostname.toLowerCase();
-      if (
-        host === 'localhost' ||
-        host === '127.0.0.1' ||
-        host === '0.0.0.0' ||
-        host === '::1' ||
-        host.endsWith('.local') ||
-        host.endsWith('.internal') ||
-        /^10\./.test(host) ||
-        /^192\.168\./.test(host) ||
-        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
-        /^169\.254\./.test(host)
-      ) {
-        return '';
-      }
-
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 4500);
-      const res = await fetch(parsed.toString(), {
-        method: 'GET',
-        redirect: 'follow',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'IntelligentTesting-QA-Inspector/1.0',
-          Accept: 'text/html,application/xhtml+xml',
-        },
-      });
-      clearTimeout(timeout);
-      if (!res.ok) return '';
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('text/html')) return '';
-
-      const html = (await res.text()).slice(0, 60000);
-      const titleMatch = html.match(/<title[^>]*>([^<]{1,160})<\/title>/i);
-      const pageTitle = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
-
-      const inputs: string[] = [];
-      const inputRe = /<(input|select|textarea)\b([^>]{1,400})>/gi;
-      let m: RegExpExecArray | null;
-      while ((m = inputRe.exec(html)) && inputs.length < 20) {
-        const tag = m[1].toLowerCase();
-        const attrs = m[2];
-        const type = attrs.match(/\btype=["']([^"']+)["']/i)?.[1] || '';
-        if (type.toLowerCase() === 'hidden') continue;
-        const name = attrs.match(/\bname=["']([^"']+)["']/i)?.[1] || '';
-        const id = attrs.match(/\bid=["']([^"']+)["']/i)?.[1] || '';
-        const placeholder = attrs.match(/\bplaceholder=["']([^"']+)["']/i)?.[1] || '';
-        const aria = attrs.match(/\baria-label=["']([^"']+)["']/i)?.[1] || '';
-        const testId = attrs.match(/\bdata-testid=["']([^"']+)["']/i)?.[1] || '';
-        const summary = [
-          tag,
-          type ? `type="${type}"` : '',
-          name ? `name="${name}"` : '',
-          id ? `id="${id}"` : '',
-          testId ? `data-testid="${testId}"` : '',
-          placeholder ? `placeholder="${placeholder}"` : '',
-          aria ? `aria-label="${aria}"` : '',
-        ]
-          .filter(Boolean)
-          .join(' ');
-        if (summary) inputs.push(summary);
-      }
-
-      const buttons: string[] = [];
-      const buttonRe = /<button\b([^>]*)>([\s\S]{0,120}?)<\/button>/gi;
-      while ((m = buttonRe.exec(html)) && buttons.length < 15) {
-        const text = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-        const aria = m[1].match(/\baria-label=["']([^"']+)["']/i)?.[1] || '';
-        const label = text || aria;
-        if (label) buttons.push(label.slice(0, 80));
-      }
-
-      const headings: string[] = [];
-      const headingRe = /<h[1-3]\b[^>]*>([\s\S]{0,140}?)<\/h[1-3]>/gi;
-      while ((m = headingRe.exec(html)) && headings.length < 8) {
-        const text = m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-        if (text) headings.push(text);
-      }
-
-      const lines = [
-        `Resolved URL: ${res.url}`,
-        pageTitle ? `Page Title: ${pageTitle}` : '',
-        headings.length > 0 ? `Visible Headings: ${headings.join(' | ')}` : '',
-        inputs.length > 0 ? `Detected Inputs/Controls:\n- ${inputs.join('\n- ')}` : '',
-        buttons.length > 0 ? `Detected Buttons: ${buttons.join(', ')}` : '',
-      ].filter(Boolean);
-
-      return lines.join('\n');
-    } catch {
-      return '';
-    }
-  }
-
-  app.post('/api/agent/synthesize-exploration', async (req: Request, res: Response) => {
-    try {
-      const {
-        flowName = 'User Exploration Session',
-        startUrl = '',
-        featureGoal = '',
-        jiraId = '',
-        prReference = '',
-        explorationNotes = '',
-        framework = 'playwright-ts',
-        projectName = '',
-        dataFormat = 'json',
-        steps = [],
-      } = req.body ?? {};
-
-      const safeFlowName = String(flowName).trim().slice(0, 140) || 'Exploration Session';
-      const safeStartUrl = String(startUrl).trim().slice(0, 300);
-      const safeGoal = String(featureGoal).trim().slice(0, 1500);
-      const safeJiraId = String(jiraId).trim().slice(0, 64);
-      const safePrRef = String(prReference).trim().slice(0, 240);
-      const safeNotes = String(explorationNotes).trim().slice(0, 2000);
-      const safeFramework = String(framework).trim().slice(0, 40) || 'playwright-ts';
-      const safeProject = String(projectName).trim().slice(0, 100);
-      const allowedFormats = new Set(['json', 'csv', 'yaml', 'sql', 'xml', 'form']);
-      const safeFormat = allowedFormats.has(String(dataFormat)) ? String(dataFormat) : 'json';
-
-      const rawSteps = Array.isArray(steps) ? steps : [];
-      if (
-        rawSteps.length === 0 &&
-        safeStartUrl.length < 4 &&
-        safeGoal.length < 3 &&
-        safeNotes.length < 3
-      ) {
-        res.status(400).json({
-          error:
-            'Provide a Target Website URL, Exploration Goal/Notes, or at least one captured step before generating.',
-        });
-        return;
-      }
-
-      const cleanSteps = rawSteps.slice(0, 80).map((s: Record<string, unknown>, idx: number) => {
-        const label = String(s.targetLabel || `Step ${idx + 1}`).slice(0, 120);
-        const isPasswordField = /password|passcode|secret|token/i.test(label);
-        const rawVal = typeof s.value === 'string' ? s.value.slice(0, 240) : '';
-        return {
-          index: idx + 1,
-          action: String(s.action || 'click').slice(0, 30),
-          targetLabel: label,
-          selector: String(s.selector || '').slice(0, 200),
-          fallbackSelectors: Array.isArray(s.fallbackSelectors)
-            ? s.fallbackSelectors
-                .filter((x): x is string => typeof x === 'string')
-                .slice(0, 4)
-                .map((x) => x.slice(0, 200))
-            : [],
-          value: isPasswordField && rawVal ? '********' : rawVal,
-          expectedOutcome: String(s.expectedOutcome || '').slice(0, 240),
-        };
-      });
-
-      const inspectedPageSummary =
-        cleanSteps.length === 0 && safeStartUrl
-          ? await inspectPublicPageControls(safeStartUrl)
-          : '';
-
-      const formatGuidance =
-        safeFormat === 'csv'
-          ? 'RFC 4180 CSV with header row on line 1 and properly quoted fields'
-          : 'Valid pretty-printed JSON array of objects (strict RFC 8259 JSON, no markdown fences)';
-
-      const ai = getGeminiClient();
-
-      const explorationContextSection =
-        cleanSteps.length > 0
-          ? `Captured Exploration Steps & Locators:\n${JSON.stringify(cleanSteps, null, 2)}`
-          : `No live browser recorder steps were attached (cross-origin capture was skipped or blocked by CSP). Synthesize the full realistic user journey directly from the Target URL, inspected page controls (if available), Flow Name, Exploration Goal, and Tester Observations below.${inspectedPageSummary ? `\n\nServer-Inspected Live Page Snapshot:\n${inspectedPageSummary}` : ''}`;
-
-      const response = await generateWithFallback(ai, {
-        contents: `A QA engineer is exploring an application flow and wants a complete, synchronized QA package generated from this session:
-1. Traceable Manual QA Test Suite (Positive cases covering the explored flow PLUS Negative, Boundary & Edge, API, and Security scenarios derived from the target screen, controls, inputs, roles, and states).
-2. Synchronized QA Test Data Package (8 mixed valid, invalid, boundary, and security records matching the inputs/fields of this flow, formatted as ${formatGuidance}).
-3. Production-ready Automation Page Object AND Spec file in "${safeFramework}" using the captured selectors (or clean, resilient semantic Playwright locators like getByLabel / getByRole / [name=...] when no recorder steps were captured) so the suite can run automatically.
-4. Captured Locator Summary mapping observed or recommended semantic UI selectors to generated test case IDs.
-
-Project: ${safeProject || 'QA Project'}
-Exploration Flow Name: ${safeFlowName}
-Start URL: ${safeStartUrl || '(interactive exploration)'}
-${safeJiraId ? `JIRA Ticket: ${safeJiraId}\n` : ''}${safePrRef ? `Pull Request: ${safePrRef}\n` : ''}${safeGoal ? `Feature Goal / Story:\n${safeGoal}\n` : ''}${safeNotes ? `Tester Exploration Observations:\n${safeNotes}\n` : ''}
-${explorationContextSection}
-
-Requirements:
-- Keep suiteTitle strictly to 2–4 concise words in "<Module> – <Flow>" format (e.g. "Login & Entry"). Do NOT repeat the project name, environment name, or words like "QA Suite" or "Exploration Suite" in suiteTitle. Put the longer objective and scope in featureSummary (1–2 concise sentences).
-- Extract 3-5 traceable requirements (REQ-001..N).
-- Generate 7 to 10 high-value test cases (TC-001..N) across positive, negative, boundary, api, and security categories, each linked to requirementIds and containing concrete testData, steps, and expectedResults.
-- Keep pageObjectFilePath and specFilePath strictly relative (e.g., "pages/login-entry.page.ts", "specs/login-entry.spec.ts") with no leading slash and no "..".
-- In syncedTestData.formattedOutput, return raw ${safeFormat.toUpperCase()} without markdown code fences.`,
-        config: {
-          systemInstruction:
-            'You are a Principal SQA Architect & SDET. Turn an exploration session (captured actions/DOM selectors OR target URL + inspected page controls + goal/notes) into a completely synchronized package of manual test cases, concrete test data, and resilient automation code ready for human review and one-click saving.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              suiteTitle: {
-                type: Type.STRING,
-                description:
-                  'Short 2-4 word title in "<Module> – <Flow>" format without project name, environment name, or "QA Suite".',
-              },
-              featureSummary: {
-                type: Type.STRING,
-                description:
-                  'Concise 1-2 sentence suite goal / objective explaining what this suite verifies.',
-              },
-              requirements: {
-                type: Type.ARRAY,
-                items: REQUIREMENT_ITEM_SCHEMA,
-              },
-              assumptions: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-              riskAreas: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    area: { type: Type.STRING },
-                    severity: { type: Type.STRING },
-                    rationale: { type: Type.STRING },
-                    clarifyingQuestion: { type: Type.STRING },
-                  },
-                  required: ['area', 'severity', 'rationale', 'clarifyingQuestion'],
-                },
-              },
-              testCases: {
-                type: Type.ARRAY,
-                items: TEST_CASE_ITEM_SCHEMA,
-              },
-              syncedTestData: {
-                type: Type.OBJECT,
-                properties: {
-                  title: { type: Type.STRING },
-                  summary: { type: Type.STRING },
-                  structure: { type: Type.STRING },
-                  formattedOutput: { type: Type.STRING },
-                  qaNotes: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                },
-                required: ['title', 'summary', 'structure', 'formattedOutput', 'qaNotes'],
-              },
-              pageObjectFilePath: { type: Type.STRING },
-              pageObjectCode: { type: Type.STRING },
-              specFilePath: { type: Type.STRING },
-              specCode: { type: Type.STRING },
-              capturedLocatorSummary: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    label: { type: Type.STRING },
-                    selector: { type: Type.STRING },
-                    fallbackSelectors: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                    usedInCaseIds: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                  },
-                  required: ['label', 'selector', 'fallbackSelectors', 'usedInCaseIds'],
-                },
-              },
-            },
-            required: [
-              'suiteTitle',
-              'featureSummary',
-              'requirements',
-              'assumptions',
-              'riskAreas',
-              'testCases',
-              'syncedTestData',
-              'pageObjectFilePath',
-              'pageObjectCode',
-              'specFilePath',
-              'specCode',
-              'capturedLocatorSummary',
-            ],
-          },
-        },
-      });
-
-      const rawText = (response.text ?? '').trim();
-      if (!rawText) {
-        throw new Error('The Exploration Synthesis agent returned an empty response. Please retry.');
-      }
-
-      const parsed = JSON.parse(rawText) as {
-        suiteTitle?: string;
-        featureSummary?: string;
-        requirements?: Array<Record<string, unknown>>;
-        assumptions?: unknown[];
-        riskAreas?: Array<Record<string, unknown>>;
-        testCases?: Array<Record<string, unknown>>;
-        syncedTestData?: {
-          title?: string;
-          summary?: string;
-          structure?: string;
-          formattedOutput?: string;
-          qaNotes?: unknown[];
-        };
-        pageObjectFilePath?: string;
-        pageObjectCode?: string;
-        specFilePath?: string;
-        specCode?: string;
-        capturedLocatorSummary?: Array<Record<string, unknown>>;
-      };
-
-      const sanitizedReqs = Array.isArray(parsed.requirements)
-        ? parsed.requirements.map((r, idx) => sanitizeRequirement(r, idx + 1))
-        : [];
-      const reqIds = sanitizedReqs.map((r) => r.id);
-
-      const sanitizedCases = Array.isArray(parsed.testCases)
-        ? parsed.testCases.map((tc, idx) => sanitizeTestCase(tc, idx + 1, reqIds))
-        : [];
-
-      const sanitizedRisks = Array.isArray(parsed.riskAreas)
-        ? parsed.riskAreas.map((r) => ({
-            area: typeof r.area === 'string' ? r.area.trim() : 'Exploration Risk',
-            severity:
-              typeof r.severity === 'string' && VALID_SEVERITIES.has(r.severity)
-                ? r.severity
-                : 'Medium',
-            rationale: typeof r.rationale === 'string' ? r.rationale.trim() : '',
-            clarifyingQuestion:
-              typeof r.clarifyingQuestion === 'string' ? r.clarifyingQuestion.trim() : '',
-          }))
-        : [];
-
-      const sanitizeRelPath = (raw: string | undefined, fallback: string) => {
-        const cleaned = String(raw || '')
-          .replace(/\\/g, '/')
-          .trim()
-          .replace(/^\/+/, '');
-        if (!cleaned || cleaned.includes('..') || cleaned.includes('\0')) return fallback;
-        return cleaned;
-      };
-
-      const slug =
-        safeFlowName
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '') || 'exploration';
-      const ext =
-        safeFramework === 'selenium-python'
-          ? 'py'
-          : safeFramework === 'selenium-java'
-            ? 'java'
-            : 'ts';
-
-      const cleanDataOutput = String(parsed.syncedTestData?.formattedOutput || '')
-        .trim()
-        .replace(/^```[a-zA-Z]*\n?/, '')
-        .replace(/\n?```$/, '')
-        .trim();
-
-      let inferredRecordCount = 8;
-      if (safeFormat === 'json' && cleanDataOutput) {
-        try {
-          const arr = JSON.parse(cleanDataOutput);
-          if (Array.isArray(arr) && arr.length > 0) inferredRecordCount = arr.length;
-        } catch {
-          // Ignore parse fallback
-        }
-      } else if (safeFormat === 'csv' && cleanDataOutput) {
-        const lines = cleanDataOutput.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        if (lines.length > 1) inferredRecordCount = lines.length - 1;
-      }
-
-      const cleanExplorationTitle = sanitizeConciseSuiteTitle(
-        parsed.suiteTitle,
-        safeProject,
-        sanitizeConciseSuiteTitle(safeFlowName, safeProject, 'Explored Flow'),
-      );
-
-      res.json({
-        suiteTitle: cleanExplorationTitle,
-        featureSummary:
-          parsed.featureSummary?.trim() ||
-          `Verify core user interactions, validations, and edge cases captured during live exploration of ${cleanExplorationTitle}.`,
-        requirements: sanitizedReqs,
-        assumptions: Array.isArray(parsed.assumptions)
-          ? parsed.assumptions.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-          : [],
-        riskAreas: sanitizedRisks,
-        testCases: sanitizedCases,
-        syncedTestData: {
-          title: parsed.syncedTestData?.title?.trim() || `${cleanExplorationTitle} — Synced Test Data`,
-          summary:
-            parsed.syncedTestData?.summary?.trim() ||
-            'Valid, invalid, boundary, and security test data aligned with captured exploration inputs.',
-          structure: parsed.syncedTestData?.structure?.trim() || safeFlowName,
-          format: safeFormat,
-          constraint: 'mixed',
-          recordCount: inferredRecordCount,
-          formattedOutput: cleanDataOutput || '[]',
-          qaNotes: Array.isArray(parsed.syncedTestData?.qaNotes)
-            ? parsed.syncedTestData.qaNotes.filter(
-                (n): n is string => typeof n === 'string' && n.trim().length > 0,
-              )
-            : [],
-        },
-        pageObjectFilePath: sanitizeRelPath(parsed.pageObjectFilePath, `pages/${slug}.page.${ext}`),
-        pageObjectCode: String(parsed.pageObjectCode || '').trim(),
-        specFilePath: sanitizeRelPath(parsed.specFilePath, `specs/${slug}.spec.${ext}`),
-        specCode: String(parsed.specCode || '').trim(),
-        capturedLocatorSummary: Array.isArray(parsed.capturedLocatorSummary)
-          ? parsed.capturedLocatorSummary.map((item) => ({
-              label: String(item.label || 'UI Control'),
-              selector: String(item.selector || ''),
-              fallbackSelectors: Array.isArray(item.fallbackSelectors)
-                ? item.fallbackSelectors.filter((x): x is string => typeof x === 'string')
-                : [],
-              usedInCaseIds: Array.isArray(item.usedInCaseIds)
-                ? item.usedInCaseIds.filter((x): x is string => typeof x === 'string')
-                : [],
-            }))
-          : [],
       });
     } catch (err) {
       const formatted = formatGeminiError(err);

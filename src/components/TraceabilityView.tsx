@@ -85,6 +85,18 @@ function getVerdictColor(verdict: MatrixRow['verdict']): string {
   }
 }
 
+/** Plain words for what the linked cases check, and what nobody checks yet. */
+const checksOf = (categories: TestCategory[]) => {
+  const has = (c: TestCategory) => categories.includes(c);
+  const parts = [(has('positive') || has('api')) && 'Normal use', has('negative') && 'Error cases', has('boundary') && 'Edge cases', has('security') && 'Security'].filter(Boolean);
+  return (
+    <>
+      {parts.join(', ')}
+      {!has('negative') && !has('boundary') && <span className="mt-0.5 block text-amber-700">No error or edge cases yet</span>}
+    </>
+  );
+};
+
 export function TraceabilityView({
   project,
   onJumpToTestCase,
@@ -340,11 +352,10 @@ export function TraceabilityView({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl">
             <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
-              Requirements Traceability Matrix
+              Coverage &amp; Traceability
             </h1>
             <p className="mt-1 text-sm leading-relaxed text-slate-600">
-              End-to-end mapping between requirements, generated test cases, coverage gaps, and
-              latest run status.
+              Which test scenarios have test cases, which are missing, and how they did in the latest run.
             </p>
           </div>
 
@@ -366,7 +377,7 @@ export function TraceabilityView({
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Export RTM CSV</span>
+              <span>Export CSV</span>
             </button>
           </div>
         </div>
@@ -374,7 +385,7 @@ export function TraceabilityView({
         {/* Hairline Traceability Summary */}
         <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-100 pt-3.5 text-xs tabular-nums">
           <div className="flex items-baseline gap-1.5">
-            <span className="text-slate-500">Tracked Requirements</span>
+            <span className="text-slate-500">Test Scenarios</span>
             <span className="font-mono font-semibold text-slate-900">{summary.totalReqs}</span>
           </div>
           <div className="flex items-baseline gap-1.5">
@@ -458,7 +469,7 @@ export function TraceabilityView({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search REQ, TC, source..."
+              placeholder="Search ID, title, source..."
               className="w-48 rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
             />
           </div>
@@ -487,11 +498,11 @@ export function TraceabilityView({
         {rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-20 text-center">
             <p className="font-display text-base font-bold text-slate-900">
-              No traceable requirements yet
+              No test scenarios yet
             </p>
             <p className="mt-1 max-w-md text-sm text-slate-500">
-              Add requirements in Requirements &amp; Specs or generate a feature suite using the AI
-              Test Generator to map requirements to generated test cases.
+              Test your application in the Smart Browser, add test scenarios yourself, or generate test
+              cases from a description.
             </p>
             <button
               type="button"
@@ -505,7 +516,7 @@ export function TraceabilityView({
         ) : filteredRows.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
             <p className="text-sm font-semibold text-slate-900">
-              No requirements match these filters
+              No test scenarios match these filters
             </p>
             <button
               type="button"
@@ -523,12 +534,12 @@ export function TraceabilityView({
           <table className="w-full border-collapse text-left">
             <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
               <tr>
-                <th className="w-24 py-2.5 pl-6 pr-3 font-medium">Req ID</th>
-                <th className="py-2.5 px-3 font-medium">Requirement &amp; Source</th>
+                <th className="w-24 py-2.5 pl-6 pr-3 font-medium">ID</th>
+                <th className="py-2.5 px-3 font-medium">Test Scenario &amp; Source</th>
                 <th className="w-36 py-2.5 px-3 font-medium">Coverage</th>
                 <th className="w-56 py-2.5 px-3 font-medium">Linked Test Cases</th>
                 <th className="hidden lg:table-cell w-44 py-2.5 px-3 font-medium">
-                  Coverage Dimensions
+                  Checks
                 </th>
                 <th className="hidden md:table-cell w-28 py-2.5 px-3 font-medium">Test Plans</th>
                 <th className="w-36 py-2.5 pl-3 pr-6 font-medium text-right">Latest Run</th>
@@ -613,7 +624,7 @@ export function TraceabilityView({
                       {row.categories.length === 0 ? (
                         <span className="text-slate-400">—</span>
                       ) : (
-                        row.categories.map((c) => CATEGORY_META[c].shortLabel).join(' · ')
+                        checksOf(row.categories)
                       )}
                     </td>
 

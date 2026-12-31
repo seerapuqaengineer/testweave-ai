@@ -68,6 +68,41 @@ export function resolveTestType(
   return 'functional';
 }
 
+/** The three kinds of testing shown to people. Every finer type belongs to one of them. */
+export type BasicTestType = 'functional' | 'ui' | 'api';
+
+export const BASIC_TEST_TYPES: Array<{ id: BasicTestType; label: string; description: string }> = [
+  { id: 'functional', label: 'Functional', description: 'Does it do what it should, also with wrong input and at its limits' },
+  { id: 'ui', label: 'UI', description: 'Layout, messages, buttons and forms, on desktop and phone' },
+  { id: 'api', label: 'API', description: 'Requests, status codes, response data and access rights' },
+];
+
+export function basicTestType(tc: Pick<TestCase, 'testType' | 'category' | 'apiDetails'>): BasicTestType {
+  switch (resolveTestType(tc)) {
+    case 'api': case 'network-mock': return 'api';
+    case 'ui': case 'visual': case 'accessibility': case 'component': return 'ui';
+    default: return 'functional';
+  }
+}
+
+export const basicTestTypeLabel = (tc: Pick<TestCase, 'testType' | 'category' | 'apiDetails'>) =>
+  BASIC_TEST_TYPES.find((t) => t.id === basicTestType(tc))!.label;
+
+/** Says when a case is not the normal path. Empty for the normal path. */
+export const caseAngle = (tc: Pick<TestCase, 'category'>) =>
+  ({ positive: '', api: '', negative: 'Error case', boundary: 'Edge case', security: 'Security' })[tc.category];
+
+export const CASE_ANGLES: Array<{ id: TestTechnique; label: string }> = [
+  { id: 'positive', label: 'Normal use' },
+  { id: 'negative', label: 'Error case' },
+  { id: 'boundary', label: 'Edge case' },
+  { id: 'security', label: 'Security' },
+];
+
+/** The stored category behind a type and an angle. */
+export const categoryFor = (type: BasicTestType, angle: TestTechnique): TestCategory =>
+  type === 'api' && angle === 'positive' ? 'api' : angle;
+
 export function resolveTestTechnique(
   tc: Pick<TestCase, 'technique' | 'category'>,
 ): TestTechnique {
@@ -1105,7 +1140,7 @@ export interface AgentTraceStep {
   timestamp: string;
 }
 
-/** One API call the application made while it was used in the QA Chat browser. Samples have secrets removed. */
+/** One API call the application made while it was used in the Smart Browser. Samples have secrets removed. */
 export interface DiscoveredApiEndpoint {
   id: string;
   method: string;
@@ -1174,6 +1209,8 @@ export interface GenerateSuiteRequest {
   prReference?: string;
   includeSyncedTestData?: boolean;
   categories: TestCategory[];
+  /** What to test: the cases are only written for these. */
+  testTypes?: BasicTestType[];
   depth: GenerationDepth;
   outputStyle: OutputStyle;
   projectName?: string;

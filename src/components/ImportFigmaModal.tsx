@@ -156,7 +156,7 @@ export function ImportFigmaModal({
               </h2>
             </div>
             <p className="mt-0.5 text-xs text-slate-500">
-              Convert Figma frames and prototype flows into traceable Draft · Figma requirements
+              Convert Figma frames and prototype flows into draft test scenarios
               with screen states (default, error, empty, success) ready for QA review.
             </p>
           </div>
@@ -311,7 +311,7 @@ export function ImportFigmaModal({
               />
               <span>
                 <span className="font-semibold">
-                  Also generate test cases after saving requirements
+                  Also generate test cases after saving the scenarios
                 </span>
                 <span className="block mt-0.5 text-[11px] text-slate-500">
                   Creates canonical requirement IDs first so every generated test case stays linked
@@ -479,7 +479,7 @@ export function ImportFigmaModal({
               ) : (
                 <>
                   <Check className="h-3.5 w-3.5" />
-                  <span>Save {selectedCount > 0 ? `${selectedCount} ` : ''}Draft Requirements</span>
+                  <span>Save {selectedCount > 0 ? `${selectedCount} ` : ''}Draft Scenarios</span>
                 </>
               )}
             </button>

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { executePlaywrightWithAI } from '../services/qaAgentApi';
 import {
-  CATEGORY_META,
+  basicTestTypeLabel,
   STEP_EXECUTION_STATUSES,
   formatExecutionMode,
   formatExecutionSource,
@@ -1201,7 +1201,7 @@ export function TestRunsView({
                             {item.tc.id}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span>{CATEGORY_META[item.tc.category].shortLabel}</span>
+                          <span>{basicTestTypeLabel(item.tc)}</span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono">{item.tc.priority}</span>
                           {stepSummary.executed > 0 && (
@@ -1261,7 +1261,7 @@ export function TestRunsView({
                 <div className="border-b border-slate-200 px-6 py-4">
                   <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                     <span className="font-mono font-semibold text-slate-900">
-                      {selectedItem.tc.id} · {CATEGORY_META[selectedItem.tc.category].label} ·{' '}
+                      {selectedItem.tc.id} · {basicTestTypeLabel(selectedItem.tc)} ·{' '}
                       {selectedItem.tc.priority}
                     </span>
                     <button

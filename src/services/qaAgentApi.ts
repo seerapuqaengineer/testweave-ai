@@ -323,56 +323,6 @@ export async function closeLiveRecorderSession(sessionId: string): Promise<void>
   });
 }
 
-export interface SynthesizeExplorationRequest {
-  flowName: string;
-  startUrl: string;
-  featureGoal?: string;
-  jiraId?: string;
-  prReference?: string;
-  explorationNotes?: string;
-  framework: string;
-  projectName?: string;
-  dataFormat?: TestDataFormat;
-  steps: Array<{
-    action: string;
-    targetLabel: string;
-    selector: string;
-    fallbackSelectors?: string[];
-    value?: string;
-    expectedOutcome: string;
-  }>;
-}
-
-export interface SynthesizeExplorationResponse {
-  suiteTitle: string;
-  featureSummary: string;
-  requirements: RequirementItem[];
-  assumptions: string[];
-  riskAreas: RiskArea[];
-  testCases: TestCase[];
-  syncedTestData: SyncedTestDataPayload;
-  pageObjectFilePath: string;
-  pageObjectCode: string;
-  specFilePath: string;
-  specCode: string;
-  capturedLocatorSummary: Array<{
-    label: string;
-    selector: string;
-    fallbackSelectors: string[];
-    usedInCaseIds: string[];
-  }>;
-}
-
-export async function synthesizeExplorationSuite(
-  request: SynthesizeExplorationRequest,
-): Promise<SynthesizeExplorationResponse> {
-  return fetchAgentJson<SynthesizeExplorationResponse>('/api/agent/synthesize-exploration', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-}
-
 // --- AI Sprint & Milestone Planning ---
 
 export interface PlanSprintRequest {

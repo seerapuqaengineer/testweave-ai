@@ -1,4 +1,4 @@
-/** Turns what happened in the QA Chat browser into the project's own pages, test cases and bug reports. */
+/** Turns what happened in the Smart Browser into the project's own pages, test cases and bug reports. */
 import type { QaBrowserBug, QaBrowserPage, QaBrowserStep, QaCaseResult, QaCaseRun, QaReview } from '../services/qaBrowserStore';
 import type {
   BugReport, DiscoveredApiEndpoint, DiscoveredAppPage, FeatureSuite, ProjectAppDiscoveryState, ProjectRequirement, QAProject, StructuredStep, TestCase, TestPriority, TestRun, TestRunEntry,
@@ -155,12 +155,14 @@ export function addCaseToProject(project: QAProject, draft: QaCaseDraft, pages: 
     isCustom: true,
   };
 
-  const title = `${draft.moduleName}${draft.kind === 'api' ? ' API' : ''} · QA Chat`;
-  const existing = project.suites.find((s) => s.suiteTitle === title && s.sourceType === 'exploration');
+  const name = `${draft.moduleName}${draft.kind === 'api' ? ' API' : ''}`;
+  const title = `${name} · Smart Browser`;
+  // "QA Chat" is the name these suites were saved with before
+  const existing = project.suites.find((s) => (s.suiteTitle === title || s.suiteTitle === `${name} · QA Chat`) && s.sourceType === 'exploration');
   const suite: FeatureSuite = existing
     ? { ...existing, updatedAt: now, testCases: [...existing.testCases, testCase] }
     : {
-        id: id('suite'), suiteTitle: title, moduleName: draft.moduleName, featureSummary: `Recorded in the QA Chat browser on ${startUrl}`, requirement: draft.title,
+        id: id('suite'), suiteTitle: title, moduleName: draft.moduleName, featureSummary: `Recorded in the Smart Browser on ${startUrl}`, requirement: draft.title,
         depth: 'standard', outputStyle: 'hybrid', createdAt: now, updatedAt: now, requirements: [], assumptions: [], riskAreas: [], testCases: [testCase], sourceType: 'exploration',
       };
   return {
@@ -208,7 +210,7 @@ export function addCaseResults(project: QAProject, results: QaCaseResult[], runI
     const problems = r.steps.filter((x) => x.status === 'fail').map((x) => `${x.text}${x.detail ? `: ${x.detail}` : ''}`);
     const entry: TestRunEntry = {
       suiteId: r.suiteId, testCaseId: r.caseId, status, executionSource: 'AI Playwright',
-      actualResult: [r.summary, ...problems].filter(Boolean).join('\n'), defectId: '', notes: `Run in the QA Chat Browser on ${r.startUrl}`,
+      actualResult: [r.summary, ...problems].filter(Boolean).join('\n'), defectId: '', notes: `Run in the Smart Browser on ${r.startUrl}`,
       completedSteps: status === 'Pass' ? tc.steps.map((_, i) => i) : [],
       durationMs: r.steps.reduce((n, x) => n + x.ms, 0),
       automationLogs: r.steps.map((x) => `${x.status === 'pass' ? 'PASS' : x.status === 'fail' ? 'FAIL' : 'DONE'} ${x.text}${x.detail && x.status === 'fail' ? ` (${x.detail})` : ''}`),
@@ -219,9 +221,9 @@ export function addCaseResults(project: QAProject, results: QaCaseResult[], runI
     const run: TestRun = known
       ? { ...known, updatedAt: r.finishedAt, entries: [...known.entries.filter((e) => e.suiteId !== r.suiteId || e.testCaseId !== r.caseId), entry] }
       : {
-          id, name: `QA Chat Browser, ${new Date(r.finishedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`,
+          id, name: `Smart Browser, ${new Date(r.finishedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`,
           executionMode: 'AI Playwright', executionEngine: 'playwright-local', environment: environmentOf(project, r.startUrl), browser: 'Chromium',
-          buildVersion: project.releaseVersion, assignee: 'QA Chat Browser', status: 'Completed', createdAt: r.finishedAt, updatedAt: r.finishedAt, entries: [entry],
+          buildVersion: project.releaseVersion, assignee: 'Smart Browser', status: 'Completed', createdAt: r.finishedAt, updatedAt: r.finishedAt, entries: [entry],
         };
     runIds.set(r.sessionId, id);
     runs = [run, ...runs.filter((x) => x.id !== id)];
@@ -299,7 +301,7 @@ export function bugReportFrom(project: QAProject, bug: QaBrowserBug, steps: QaBr
     stepsToReproduce: steps.map((s) => s.text),
     expectedResult: bug.expected,
     actualResult: bug.actual,
-    suspectedRootCause: `Seen on ${bug.url} in the QA Chat browser.`,
+    suspectedRootCause: `Seen on ${bug.url} in the Smart Browser.`,
     requirementIds: [],
     assignee: 'Unassigned',
     createdAt: now,

@@ -46,7 +46,7 @@ export function RiskAnalysisView({ suite, onRefineRequirement }: RiskAnalysisVie
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-5">
         <div className="max-w-2xl">
           <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">
-            Extracted Requirements, QA Risks & Assumptions
+            Test Scenarios, Risks & Assumptions
           </h2>
           <p className="mt-1 text-sm leading-relaxed text-slate-600">
             Traceable requirements and shift-left review questions for{' '}
@@ -85,11 +85,11 @@ export function RiskAnalysisView({ suite, onRefineRequirement }: RiskAnalysisVie
         </div>
       </div>
 
-      {/* Tracked Requirements */}
+      {/* Test Scenarios */}
       <section>
         <div className="flex items-baseline justify-between mb-3">
           <h3 className="font-display text-sm font-bold text-slate-900">
-            Tracked Requirements
+            Test Scenarios
           </h3>
           <span className="font-mono text-xs tabular-nums text-slate-500">
             {suite.requirements.length} requirements
@@ -98,7 +98,7 @@ export function RiskAnalysisView({ suite, onRefineRequirement }: RiskAnalysisVie
 
         {suite.requirements.length === 0 ? (
           <div className="rounded-lg border border-slate-200 bg-white px-5 py-6 text-sm text-slate-500">
-            No discrete requirements extracted for this suite.
+            No test scenarios in this suite.
           </div>
         ) : (
           <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">

@@ -16,6 +16,7 @@ import {
   Menu,
   Pencil,
   Plus,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { AccessDeniedView, EmptyWorkspaceView } from './components/AccessDeniedView';
@@ -34,11 +35,7 @@ import {
 } from './components/AutomationStudioView';
 import { BugTrackerView } from './components/BugTrackerView';
 import { DashboardView } from './components/DashboardView';
-import type {
-  ExplorationSeed,
-  SaveExplorationPackagePayload,
-} from './components/ExplorationView';
-import { GeneratorView, type GeneratorModeTab } from './components/GeneratorView';
+import { GeneratorView } from './components/GeneratorView';
 import { InviteAcceptPage } from './components/InviteAcceptPage';
 import { KnowledgeBaseView } from './components/KnowledgeBaseView';
 import { ProjectModal, type ProjectSavePayload } from './components/ProjectModal';
@@ -97,12 +94,11 @@ import {
 import { upsertRememberedRuleIntoTestData } from './utils/appDiscovery';
 import { compilePlaywrightProject } from './utils/playwrightCompiler';
 import { addCaseToProject, type QaCaseDraft, addCaseResults, addReviewSelection, caseRun, type QaReviewSelection } from './utils/qaBrowserCase';
-import { queueQaCases, takeQaCaseResults, useQaCaseResults, type QaBrowserPage } from './services/qaBrowserStore';
+import { queueQaCases, setQaDraft, takeQaCaseResults, useQaCaseResults, type QaBrowserPage } from './services/qaBrowserStore';
 import {
   applyProjectEnvironmentSeed,
   buildSyncedSuiteFrameworkFiles,
   createDefaultDemoEnvironment,
-  createExplorationAutomationRun,
   createInitialAutomationWorkspace,
   deriveEnvironmentUrlsFromWorkspace,
   mergeAutomationFiles,
@@ -444,7 +440,6 @@ function WorkspaceShell({
   const [activeRunId, setActiveRunId] = useState<string | null>(
     () => activeProject?.testRuns[0]?.id ?? null,
   );
-  const [activeGeneratorTab, setActiveGeneratorTab] = useState<GeneratorModeTab>('specs');
   const [activeAutomationTab, setActiveAutomationTab] = useState<AutomationSubTab>('framework');
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
   const [selectedBugId, setSelectedBugId] = useState<string | null>(null);
@@ -529,12 +524,6 @@ function WorkspaceShell({
     jiraId: '',
     prReference: '',
   });
-
-  // Play, Run & Exploration prefill state
-  const [explorationSeed, setExplorationSeed] = useState<{
-    key: number;
-    seed: ExplorationSeed | null;
-  }>({ key: 0, seed: null });
 
   // Async agent states
   const [isGenerating, setIsGenerating] = useState(false);
@@ -1006,92 +995,6 @@ function WorkspaceShell({
       );
     } finally {
       setIsGenerating(false);
-    }
-  };
-
-  // Save reviewed package from Play, Run & Exploration (Manual Suite + Synced Test Data + Automation Flow/Specs + Optional Run)
-  const handleSaveExplorationPackage = (payload: SaveExplorationPackagePayload) => {
-    const currentProject = activeProject;
-    if (!currentProject) return;
-    const now = new Date().toISOString();
-    const resolvedModuleName =
-      payload.suite.moduleName?.trim() ||
-      inferModuleName(payload.suite.suiteTitle, payload.suite.jiraId);
-    const suiteWithModule: FeatureSuite = {
-      ...payload.suite,
-      moduleName: resolvedModuleName,
-    };
-
-    updateActiveProject((proj) => {
-      const currentWs = proj.automationWorkspace ?? createInitialAutomationWorkspace(proj, false);
-      const specPath =
-        payload.frameworkFiles.find((f) => f.kind === 'spec')?.path ??
-        `specs/exploration-${Date.now()}.spec.ts`;
-
-      const fixtureFile = {
-        path: `fixtures/${suiteWithModule.suiteTitle
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '') || 'exploration'}.data.${payload.dataset.format === 'csv' ? 'csv' : 'json'}`,
-        moduleName: suiteWithModule.suiteTitle,
-        kind: 'fixture' as const,
-        language: (payload.dataset.format === 'csv' ? 'markdown' : 'json') as 'markdown' | 'json',
-        content: payload.dataset.formattedOutput,
-        linkedTestCaseIds: suiteWithModule.testCases.map((tc) => tc.id),
-        updatedAt: now,
-      };
-
-      const mergedFiles = mergeAutomationFiles(currentWs.files, [
-        ...payload.frameworkFiles,
-        fixtureFile,
-      ]);
-
-      const nextRuns = payload.runAutomationImmediately
-        ? [
-            createExplorationAutomationRun(
-              suiteWithModule,
-              specPath,
-              currentWs,
-              proj.releaseVersion,
-            ),
-            ...currentWs.runs,
-          ]
-        : currentWs.runs;
-
-      const nextFolders = Array.from(
-        new Set([...(proj.moduleFolders ?? []), resolvedModuleName]),
-      );
-
-      return {
-        ...proj,
-        updatedAt: now,
-        moduleFolders: nextFolders,
-        suites: [suiteWithModule, ...proj.suites],
-        testDataSets: [payload.dataset, ...(proj.testDataSets ?? [])],
-        automationWorkspace: {
-          ...currentWs,
-          files: mergedFiles,
-          recordedFlows: [payload.recordedFlow, ...currentWs.recordedFlows],
-          runs: nextRuns,
-          lastManualSyncAt: now,
-          updatedAt: now,
-        },
-      };
-    });
-
-    setActiveSuiteId(suiteWithModule.id);
-    setSelectedCaseId(suiteWithModule.testCases[0]?.id ?? null);
-
-    recordActivity(
-      currentProject,
-      'automation',
-      `Saved exploration suite "${suiteWithModule.suiteTitle}"`,
-      `Module: ${resolvedModuleName} · ${suiteWithModule.testCases.length} manual cases · ${payload.dataset.recordCount} synced data records · ${payload.frameworkFiles.length} automation specs${payload.runAutomationImmediately ? ' · executed automated run.' : '.'}`,
-    );
-
-    if (payload.runAutomationImmediately) {
-      setActiveAutomationTab('runs');
-      setActiveView('automation');
     }
   };
 
@@ -1932,12 +1835,12 @@ function WorkspaceShell({
     }));
   };
 
-  /** A test done in the QA Chat browser becomes a test case, and its Playwright code appears in Automation Studio. */
+  /** A test done in the Smart Browser becomes a test case, and its Playwright code appears in Automation Studio. */
   const handleSaveQaBrowserCase = (drafts: QaCaseDraft[], pages: QaBrowserPage[], apis: DiscoveredApiEndpoint[], startUrl: string, review?: QaReviewSelection): string[] => {
     if (!activeProject || (!drafts.length && !review)) return [];
     let next = review ? addReviewSelection(activeProject, review) : activeProject;
     if (review) {
-      recordActivity(activeProject, 'suite', `Saved ${review.requirements.length} requirement${review.requirements.length === 1 ? '' : 's'} from the QA Chat browser`, review.requirements.map((q) => q.title).join(' · '));
+      recordActivity(activeProject, 'suite', `Saved ${review.requirements.length} test scenario${review.requirements.length === 1 ? '' : 's'} from the Smart Browser`, review.requirements.map((q) => q.title).join(' · '));
     }
     const saved = drafts.map((draft) => {
       const added = addCaseToProject(next, draft, pages, apis, startUrl);
@@ -1958,7 +1861,7 @@ function WorkspaceShell({
     if (!saved.length) return [];
     setActiveSuiteId(saved[0].suiteId);
     setSelectedCaseId(saved[0].caseId);
-    recordActivity(activeProject, 'case', `Saved ${saved.map((s) => s.caseId).join(', ')} from the QA Chat browser`, drafts.map((d) => d.title).join(' · '));
+    recordActivity(activeProject, 'case', `Saved ${saved.map((s) => s.caseId).join(', ')} from the Smart Browser`, drafts.map((d) => d.title).join(' · '));
     return saved.map((s) => s.caseId);
   };
 
@@ -1984,7 +1887,7 @@ function WorkspaceShell({
     takeQaCaseResults(mine.map((r) => r.id), `${last.caseId}: ${verdict}. The result is saved in Test Runs.`);
     updateActiveProject((proj) => addCaseResults(proj, mine, qaRunIds.current));
     setActiveRunId(null); // Test Runs then opens on the newest run
-    for (const r of mine) recordActivity(activeProject, 'run', `Ran ${r.caseId} in the QA Chat browser`, r.summary);
+    for (const r of mine) recordActivity(activeProject, 'run', `Ran ${r.caseId} in the Smart Browser`, r.summary);
   }, [qaCaseResults, activeProject?.id]);
 
   const handleSaveRememberedRuleToTestData = (rule: RememberedDiscoveryRule) => {
@@ -2036,7 +1939,6 @@ function WorkspaceShell({
       prReference: suite.prReference || '',
     });
     setGenerateError(null);
-    setActiveGeneratorTab('specs');
     setActiveView('generator');
   };
 
@@ -2051,7 +1953,6 @@ function WorkspaceShell({
       prReference: '',
     });
     setGenerateError(null);
-    setActiveGeneratorTab('specs');
     setActiveView('generator');
   };
 
@@ -2069,7 +1970,7 @@ function WorkspaceShell({
     recordActivity(
       activeProject,
       'suite',
-      `Added requirement ${req.id}: ${req.title}`,
+      `Added test scenario ${req.id}: ${req.title}`,
       `${resolvedModule} · ${req.priority}${req.sourceRef ? ` · ${req.sourceRef}` : ''}.`,
     );
   };
@@ -2099,8 +2000,8 @@ function WorkspaceShell({
     recordActivity(
       activeProject,
       'suite',
-      `${options?.sourceLabel || 'Imported'} ${reqs.length} draft requirement${reqs.length === 1 ? '' : 's'}`,
-      `${reqs.map((r) => r.id).join(', ')} saved to Requirements & Specs.`,
+      `${options?.sourceLabel || 'Imported'} ${reqs.length} draft test scenario${reqs.length === 1 ? '' : 's'}`,
+      `${reqs.map((r) => r.id).join(', ')} saved to Test Scenarios.`,
     );
 
     if (options?.alsoGenerateTestCases) {
@@ -2127,8 +2028,7 @@ function WorkspaceShell({
         prReference: firstUrl,
       });
       setGenerateError(null);
-      setActiveGeneratorTab('specs');
-      setActiveView('generator');
+        setActiveView('generator');
 
       void handleGenerateSuite(
         {
@@ -2219,14 +2119,15 @@ function WorkspaceShell({
       prReference: payload.prReference || '',
     });
     setGenerateError(null);
-    setActiveGeneratorTab('specs');
     setActiveView('generator');
   };
 
-  const handleOpenExplorationWithSeed = (seed?: ExplorationSeed | null) => {
-    setExplorationSeed({ key: Date.now(), seed: seed ?? null });
-    setActiveGeneratorTab('explore');
-    setActiveView('generator');
+  /** Opens the Smart Browser. The text waits in the chat box; nothing runs until the tester presses Send. */
+  const handleStartAiTester = (message = '') => {
+    if (!activeProject) return;
+    if (message) setQaDraft(message);
+    setActiveDiscoveryTab('chat');
+    navigate(`/projects/${activeProject.id}/explore?tab=chat`);
   };
 
   const handleOpenAppDiscovery = (openSetup = false, tab: DiscoveryNavTab = 'chat') => {
@@ -2308,7 +2209,7 @@ function WorkspaceShell({
     dashboard: dashboardTitle,
     discovery:
       activeDiscoveryTab === 'chat'
-        ? 'AI Explore / QA Chat Browser'
+        ? 'AI Explore / Smart Browser'
         : activeDiscoveryTab === 'api'
         ? 'AI Explore / App Map / API Calls'
         : activeDiscoveryTab === 'agent'
@@ -2320,22 +2221,19 @@ function WorkspaceShell({
             : activeDiscoveryTab === 'questions'
               ? 'AI Explore / App Map / Questions'
               : 'AI Explore / App Map',
-    generator:
-      activeGeneratorTab === 'explore'
-        ? 'AI Test Generator / Play, Explore & Generate'
-        : 'AI Test Generator',
+    generator: 'Agentic QA Workspace / Test Cases / Generate',
     knowledge: 'AI Explore / App Rules',
-    requirements: 'AI Explore / Requirements',
+    requirements: 'AI Explore / Test Scenarios',
     cases: activeSuite
-      ? `Agentic QA Workspace / AI Test Cases / ${activeSuite.suiteTitle}`
-      : 'Agentic QA Workspace / AI Test Cases',
+      ? `Agentic QA Workspace / Test Cases / ${activeSuite.suiteTitle}`
+      : 'Agentic QA Workspace / Test Cases',
     sprints: 'Agentic QA Workspace / Sprint & Milestone Planning',
     plans: 'Agentic QA Workspace / Test Plans',
     cycles: 'Agentic QA Workspace / Test Cycles',
     runs: 'Agentic QA Workspace / Test Runs',
     bugs: 'Bug Reporting',
     reports: 'Agentic QA Workspace / QA Reports',
-    traceability: 'Agentic QA Workspace / Traceability (RTM)',
+    traceability: 'Agentic QA Workspace / Coverage & Traceability',
     testdata: 'Agentic QA Workspace / Test Data',
     automation: `Automation Studio / ${AUTOMATION_TAB_LABELS[activeAutomationTab]}`,
   };
@@ -2420,7 +2318,7 @@ function WorkspaceShell({
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Bar: Project Switcher & Contextual Path left, Primary Actions right */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 bg-white px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5 text-sm">
             <button
               type="button"
@@ -2432,14 +2330,14 @@ function WorkspaceShell({
             </button>
 
             {/* Header Project Switcher */}
-            <div className="relative shrink-0">
+            <div className="relative min-w-0 sm:shrink-0">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   aria-haspopup="menu"
                   aria-expanded={projectMenuOpen}
                   onClick={() => setProjectMenuOpen((prev) => !prev)}
-                  className="inline-flex h-9 max-w-[240px] sm:max-w-[300px] items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-100/80"
+                  className="inline-flex h-9 min-w-0 max-w-[240px] sm:max-w-[300px] items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-100/80"
                 >
                   <FolderKanban
                     className={`h-3.5 w-3.5 shrink-0 ${
@@ -2702,6 +2600,17 @@ function WorkspaceShell({
               </div>
             )}
 
+            {activeProject && !activeSettingsTab && !(activeView === 'discovery' && activeDiscoveryTab === 'chat') && (
+              <button
+                type="button"
+                onClick={() => handleStartAiTester()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 text-xs sm:text-sm font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+              >
+                <Sparkles className="h-4 w-4 shrink-0" />
+                <span>Start AI Tester</span>
+              </button>
+            )}
+
             {!activeProject && (
               <button
                 type="button"
@@ -2764,10 +2673,6 @@ function WorkspaceShell({
               onOpenTestDataGenerator={() => setActiveView('testdata')}
               onOpenRequirements={() => setActiveView('requirements')}
               onOpenTraceability={() => setActiveView('traceability')}
-              onStartAiTester={() => {
-                setActiveDiscoveryTab('chat');
-                navigate(`/projects/${activeProject.id}/explore?tab=chat`);
-              }}
             />
           )}
 
@@ -2806,14 +2711,8 @@ function WorkspaceShell({
                 setActiveAutomationTab('framework');
                 setActiveView('automation');
               }}
-              onOpenFlowInExplore={(flow: DiscoveredAppFlow, baseUrl: string) =>
-                handleOpenExplorationWithSeed({
-                  featureName: flow.title,
-                  goal: flow.description,
-                  prReference: baseUrl
-                    ? `${baseUrl.replace(/\/$/, '')}${flow.startRoute === '/' ? '' : flow.startRoute}`
-                    : flow.startRoute,
-                })
+              onOpenFlowInExplore={(flow: DiscoveredAppFlow) =>
+                handleStartAiTester(`Test "${flow.title}" starting at ${flow.startRoute}. ${flow.description}`.trim())
               }
               onLogBug={handleSaveBug}
               onSaveQaCase={handleSaveQaBrowserCase}
@@ -2826,8 +2725,6 @@ function WorkspaceShell({
               <GeneratorView
                 key={`${activeProject.id}-${generatorSeed.key}`}
                 project={activeProject}
-                activeTab={activeGeneratorTab}
-                onChangeTab={setActiveGeneratorTab}
                 initialRequirement={generatorSeed.requirement}
                 initialAcceptanceCriteria={generatorSeed.acceptanceCriteria}
                 initialApiContext={generatorSeed.apiContext}
@@ -2837,26 +2734,8 @@ function WorkspaceShell({
                 isGenerating={isGenerating}
                 errorMessage={generateError}
                 onGenerate={handleGenerateSuite}
-                explorationSeedKey={explorationSeed.key}
-                initialExplorationSeed={explorationSeed.seed}
-                onSaveExplorationPackage={handleSaveExplorationPackage}
-                onUpdateAppDiscovery={handleUpdateAppDiscovery}
-                onSaveRememberedRuleToTestData={handleSaveRememberedRuleToTestData}
-                onPromoteRequirements={handleAddRequirementsBatch}
+                onOpenSmartBrowser={() => handleStartAiTester()}
                 onOpenAppDiscovery={handleOpenAppDiscovery}
-                onOpenProjectEnvironments={() =>
-                  setProjectModalState({
-                    open: true,
-                    editing: activeProject,
-                    expandEnvironments: true,
-                  })
-                }
-                onJumpToView={(view) => {
-                  if (view === 'automation') {
-                    setActiveAutomationTab('framework');
-                  }
-                  setActiveView(view);
-                }}
                 onCancel={
                   activeProject.suites.length > 0 ? () => setActiveView('cases') : undefined
                 }
@@ -2895,6 +2774,7 @@ function WorkspaceShell({
                 setActiveView('cases');
               }}
               onOpenAppDiscovery={handleOpenAppDiscovery}
+              onTestInBrowser={handleStartAiTester}
             />
           )}
 
@@ -2928,25 +2808,9 @@ function WorkspaceShell({
               onClearExpandError={() => setExpandError(null)}
               onRefineRequirement={handleRefineRequirement}
               onOpenGenerator={handleOpenGeneratorForModule}
-              onOpenExploration={(suiteToExplore) =>
-                handleOpenExplorationWithSeed(
-                  suiteToExplore
-                    ? {
-                        featureName: suiteToExplore.suiteTitle,
-                        jiraId: suiteToExplore.jiraId,
-                        prReference: suiteToExplore.prReference,
-                        goal: suiteToExplore.requirement,
-                      }
-                    : null,
-                )
-              }
-              onOpenSyncedData={() => setActiveView('testdata')}
-              onOpenAppDiscovery={() => handleOpenAppDiscovery(false)}
+              onOpenSmartBrowser={() => handleStartAiTester()}
+              onOpenScenarios={() => setActiveView('requirements')}
               onOpenRuns={() => setActiveView('runs')}
-              onOpenAutomation={() => {
-                setActiveAutomationTab('framework');
-                setActiveView('automation');
-              }}
               onCreatePlanFromSuite={(suite) => {
                 setPlanDraftSeed({
                   key: Date.now(),
@@ -3229,7 +3093,7 @@ function WorkspaceShell({
               }
               onSyncSelfHealToRegistry={handleSyncSelfHealToRegistry}
               onOpenDiscoveryLocators={() => handleOpenAppDiscovery(false, 'locators')}
-              onOpenExploration={() => handleOpenExplorationWithSeed(null)}
+              onOpenExploration={() => handleStartAiTester()}
             />
           )}
             </>

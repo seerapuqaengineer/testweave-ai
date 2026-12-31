@@ -55,7 +55,7 @@ const ROLE_DESCRIPTIONS: { role: ProjectRole; label: string; summary: string }[]
   {
     role: 'viewer',
     label: 'Viewer',
-    summary: 'Read-only access to dashboards, test cases, RTM, and QA reports.',
+    summary: 'Read-only access to dashboards, test cases, coverage, and QA reports.',
   },
 ];
 

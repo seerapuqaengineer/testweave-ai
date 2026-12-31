@@ -224,7 +224,7 @@ export function AppDiscoveryView({
     }
   }, [initialOpenSetup, onConsumeInitialSetup]);
 
-  // Active tab state (defaults to AI QA Browser)
+  // Active tab state (defaults to Smart Browser)
   const [internalTab, setInternalTab] = useState<DiscoveryTab>(controlledTab ?? 'chat');
   const activeTab = controlledTab ?? internalTab;
   const setActiveTab = (next: DiscoveryTab) => {
@@ -579,7 +579,7 @@ export function AppDiscoveryView({
     setSelectedFlowIds((prev) => prev.filter((id) => !reqIdByFlowId.has(id)));
     if (!alsoGenerateTestCases) {
       setStatusBanner({
-        text: `Promoted ${createdReqs.length} flow${createdReqs.length === 1 ? '' : 's'} (${createdReqs.map((r) => r.id).join(', ')}) to AI App Discovery / Requirements as Source: Discovered (Draft · Observed).`,
+        text: `Promoted ${createdReqs.length} flow${createdReqs.length === 1 ? '' : 's'} (${createdReqs.map((r) => r.id).join(', ')}) to Test Scenarios as Source: Discovered (Draft · Observed).`,
         promotedToReqs: true,
       });
     }
@@ -1065,11 +1065,11 @@ export function AppDiscoveryView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 max-w-2xl">
             <h1 className="font-display text-lg font-bold tracking-tight text-slate-900">
-              {activeTab === 'chat' ? 'QA Chat Browser' : 'App Map'}
+              {activeTab === 'chat' ? 'Smart Browser' : 'App Map'}
             </h1>
             <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
               {activeTab === 'chat'
-                ? 'Tell the browser what to test. When you finish, it writes the requirements and test cases for you to review.'
+                ? 'Tell the browser what to test. When you finish, it writes the test scenarios and test cases for you to review.'
                 : activeTab === 'agent'
                   ? 'Reads page HTML without clicking anything: a quick check for broken links, accessibility and security headers.'
                   : 'Everything the browser learned about your application: pages, locators, API calls and flows. Your tests are built from it.'}
@@ -1083,7 +1083,7 @@ export function AppDiscoveryView({
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <FileText className="h-3.5 w-3.5 text-slate-500" />
-              <span>Requirements</span>
+              <span>Test Scenarios</span>
             </button>
             <button
               type="button"
@@ -1110,7 +1110,7 @@ export function AppDiscoveryView({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
                 <Bot className="h-3.5 w-3.5" />
-                <span>Open QA Chat Browser</span>
+                <span>Open Smart Browser</span>
               </button>
             )}
           </div>
@@ -1300,7 +1300,7 @@ export function AppDiscoveryView({
                     onClick={onJumpToRequirements}
                     className="inline-flex items-center gap-1 font-semibold text-emerald-900 hover:underline whitespace-nowrap"
                   >
-                    <span>Open Requirements</span>
+                    <span>Open Test Scenarios</span>
                     <ArrowRight className="h-3 w-3" />
                   </button>
                 )}
@@ -1361,7 +1361,7 @@ export function AppDiscoveryView({
             No AI Explore findings yet
           </h2>
           <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
-            Open the <strong>QA Chat Browser</strong> and tell it what to test. Pages and locators appear here as it works.
+            Open the <strong>Smart Browser</strong> and tell it what to test. Pages and locators appear here as it works.
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
             <button
@@ -2260,7 +2260,7 @@ export function AppDiscoveryView({
                                       onClick={() => onOpenFlowInExplore(flow, targetUrl)}
                                       className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                                     >
-                                      Explore Flow
+                                      Test in Smart Browser
                                     </button>
                                     {!flow.promotedRequirementId && (
                                       <button
@@ -2268,7 +2268,7 @@ export function AppDiscoveryView({
                                         onClick={() => handlePromoteFlows([flow], false)}
                                         className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                                       >
-                                        Promote to Requirements
+                                        Save as Test Scenario
                                       </button>
                                     )}
                                     <button
@@ -2572,7 +2572,7 @@ export function AppDiscoveryView({
                   No locators match the current filters
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Adjust the search or gate filter, or run the AI QA Browser to discover routes and locators.
+                  Adjust the search or gate filter, or run the Smart Browser to discover routes and locators.
                 </p>
               </div>
             ) : (
@@ -2837,7 +2837,7 @@ export function AppDiscoveryView({
                 onClick={onJumpToRequirements}
                 className="font-semibold text-blue-700 hover:underline"
               >
-                AI App Discovery / Requirements
+                Test Scenarios
               </button>{' '}
               tagged <strong>Source: Discovered</strong> (<strong>Draft · Observed</strong>).
             </div>
@@ -2884,7 +2884,7 @@ export function AppDiscoveryView({
                 <Check className="h-3.5 w-3.5 text-blue-700" />
                 <span>
                   Promote {selectedFlowIds.length > 0 ? `${selectedFlowIds.length} ` : ''}to
-                  Requirements
+                  Test Scenarios
                 </span>
               </button>
               <button
@@ -2907,7 +2907,7 @@ export function AppDiscoveryView({
           <div className="flex-1 overflow-y-auto p-6 space-y-3">
             {discoveryState.flows.length === 0 ? (
               <p className="py-10 text-center text-xs text-slate-500">
-                No user flows detected yet. Run the AI QA Browser or answer parked Agent
+                No user flows detected yet. Run the Smart Browser or answer parked Agent
                 Questions to unlock gated flows.
               </p>
             ) : (
@@ -3086,7 +3086,7 @@ export function AppDiscoveryView({
                               className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                             >
                               <Play className="h-3 w-3 text-blue-700" />
-                              <span>Load in Explore</span>
+                              <span>Test in Smart Browser</span>
                             </button>
                             {!flow.promotedRequirementId && (
                               <button
@@ -3094,7 +3094,7 @@ export function AppDiscoveryView({
                                 onClick={() => handlePromoteFlows([flow], false)}
                                 className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                               >
-                                Promote to Requirements
+                                Save as Test Scenario
                               </button>
                             )}
                             {isConfirmingDelete ? (

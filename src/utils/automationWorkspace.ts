@@ -880,56 +880,6 @@ ${tc.expectedResults.map((er) => `    // Expected: ${er}`).join('\n')}
   return files;
 }
 
-export function createExplorationAutomationRun(
-  suite: FeatureSuite,
-  specFilePath: string,
-  workspace: ProjectAutomationWorkspace,
-  releaseVersion: string,
-): AutomationRunRecord {
-  const now = new Date();
-  const activeEnv =
-    workspace.environments.find((e) => e.id === workspace.activeEnvironmentId) ??
-    workspace.environments[0];
-  const results = suite.testCases.map((tc, idx) => {
-    const durationMs = 740 + ((idx * 215) % 980);
-    return {
-      testCaseId: tc.id,
-      title: tc.title,
-      moduleName: suite.suiteTitle,
-      filePath: specFilePath,
-      status: 'Pass' as const,
-      durationMs,
-      logs: [
-        `[${activeEnv?.name ?? 'Demo'}] Loaded ${activeEnv?.baseUrl ?? 'https://eventhub.rahulshettyacademy.com/login'} (${activeEnv?.browser ?? 'Chromium'})`,
-        `Executed ${tc.steps.length} captured exploration steps with synced test data`,
-        `Verified expected result: ${tc.expectedResults[0] ?? 'Scenario passed cleanly.'}`,
-      ],
-    };
-  });
-  const totalDurationMs = results.reduce((sum, r) => sum + r.durationMs, 0);
-  return {
-    id: `AR-${String(workspace.runs.length + 1).padStart(3, '0')}`,
-    name: `${suite.suiteTitle} — Exploration Run`,
-    framework: workspace.framework,
-    environmentName: activeEnv?.name ?? 'Demo',
-    baseUrl: activeEnv?.baseUrl ?? 'https://eventhub.rahulshettyacademy.com/login',
-    browser: activeEnv?.browser ?? 'Chromium',
-    viewport: activeEnv?.viewport ?? '1440x900',
-    headless: activeEnv?.headless ?? false,
-    buildVersion: releaseVersion || 'v1.0.0',
-    triggeredBy: 'Play, Run & Exploration',
-    selfHealingEnabled: workspace.autoSelfHeal,
-    startedAt: new Date(now.getTime() - totalDurationMs).toISOString(),
-    completedAt: now.toISOString(),
-    totalDurationMs,
-    passed: results.length,
-    failed: 0,
-    healed: 0,
-    skipped: 0,
-    results,
-  };
-}
-
 export function applyProjectEnvironmentSeed(
   workspace: ProjectAutomationWorkspace,
   seed?: {

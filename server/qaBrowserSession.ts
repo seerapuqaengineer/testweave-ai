@@ -1,5 +1,5 @@
 /**
- * QA Chat Browser: a real browser the tester drives by chatting.
+ * Smart Browser: a real browser the tester drives by chatting.
  *
  *   POST   /api/qa-browser/sessions               open a browser (local window, local hidden, or cloud over CDP)
  *   GET    /api/qa-browser/sessions/:id           everything so far, to restore the screen after a reload
@@ -1171,7 +1171,7 @@ const publicState = (s: Session) => ({
 function onlyThisComputer(req: Request, res: Response, next: NextFunction) {
   if (process.env.QA_BROWSER_ALLOW_REMOTE === 'true') return next();
   if (isFromThisComputer(req)) return next();
-  res.status(403).json({ error: 'The QA browser can only be used from the computer it runs on (open the app at http://localhost).' });
+  res.status(403).json({ error: 'The Smart Browser can only be used from the computer it runs on (open the app at http://localhost).' });
 }
 
 export function registerQaBrowserRoutes(app: Express, getGeminiClient: () => GoogleGenAI) {

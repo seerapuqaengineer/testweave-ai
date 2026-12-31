@@ -134,7 +134,7 @@ export function Sidebar({
   const qaWorkspaceNavItems: NavEntry[] = [
     {
       id: 'cases',
-      label: 'AI Test Cases',
+      label: 'Test Cases',
       count: totalCases,
       icon: Layers,
     },
@@ -170,7 +170,7 @@ export function Sidebar({
     },
     {
       id: 'traceability',
-      label: 'Traceability (RTM)',
+      label: 'Coverage & Traceability',
       count: totalRequirements,
       icon: GitBranch,
     },
@@ -300,7 +300,7 @@ export function Sidebar({
               </button>
             </div>
 
-            {/* 1. AI Explore (QA Chat Browser, App Map, Requirements, App Rules) */}
+            {/* 1. AI Explore (Smart Browser, App Map, Test Scenarios, App Rules) */}
             <nav aria-label="AI Explore" className="border-t border-slate-200 px-3 py-2.5">
               <button
                 type="button"
@@ -349,7 +349,7 @@ export function Sidebar({
                             : 'text-slate-400'
                         }`}
                       />
-                      <span className="truncate">QA Chat Browser</span>
+                      <span className="truncate">Smart Browser</span>
                     </span>
                     {openAgentFindingsCount > 0 && (
                       <span className="font-mono text-[11px] font-semibold text-red-700 shrink-0 tabular-nums">
@@ -425,7 +425,7 @@ export function Sidebar({
                       activeView === 'requirements' ? 'text-blue-700' : 'text-slate-400'
                     }`}
                   />
-                  <span className="truncate">Requirements</span>
+                  <span className="truncate">Test Scenarios</span>
                 </span>
                 {totalRequirements > 0 && (
                   <span

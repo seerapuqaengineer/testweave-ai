@@ -1,4 +1,4 @@
-/** State of the QA Chat browser. Lives outside React, so a run keeps going when the tester switches tabs. */
+/** State of the Smart Browser. Lives outside React, so a run keeps going when the tester switches tabs. */
 import { useSyncExternalStore } from 'react';
 import type { DiscoveredApiEndpoint, DiscoveryLocatorTier, DiscoveryRegionKind } from '../types/qa';
 import { authorizedFetch } from './authorizedFetch';
@@ -138,13 +138,15 @@ export interface QaBrowserState {
   running: (QaCaseRun & { hadWork: boolean }) | null;
   caseResults: QaCaseResult[];
   caseNotice: string;
+  /** Text another screen prepared for the chat box. Not sent until the tester presses Send. */
+  draft: string;
 }
 
 const EMPTY: QaBrowserState = {
   sessionId: null, projectId: null, mode: 'local', startUrl: '', opening: false, busy: false, waiting: false, error: null, note: null,
   chat: [], steps: [], pages: [], apis: [], bugs: [], finished: [], view: null, revision: 0,
   review: null, reviewing: false, reviewError: null, reviewedSteps: 0,
-  queue: [], running: null, caseResults: [], caseNotice: '',
+  queue: [], running: null, caseResults: [], caseNotice: '', draft: '',
 };
 const BASE = '/api/qa-browser';
 const KEY = 'testweave.qaBrowser';
@@ -288,6 +290,7 @@ export const clearQaReview = () => set({ review: null, reviewError: null });
 
 export const useQaCaseResults = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => state.caseResults);
 export const takeQaCaseResults = (ids: string[], notice: string) => set({ caseResults: state.caseResults.filter((r) => !ids.includes(r.id)), caseNotice: notice });
+export const setQaDraft = (draft: string) => set({ draft });
 export const clearQaCaseNotice = () => set({ caseNotice: '' });
 export const clearQaCaseQueue = () => set({ queue: [] });
 

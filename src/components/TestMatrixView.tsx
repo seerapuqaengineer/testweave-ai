@@ -4,10 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ClipboardList,
-  Compass,
   Copy,
-  Database,
   FileText,
   Folder,
   FolderInput,
@@ -15,33 +12,30 @@ import {
   FolderPlus,
   GripVertical,
   Layers,
-  Link2,
-  ListPlus,
   Loader2,
-  Map as MapIcon,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
   PlayCircle,
   Plus,
-  Radio,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import {
+  BASIC_TEST_TYPES,
+  basicTestType,
+  basicTestTypeLabel,
+  caseAngle,
+  type BasicTestType,
   ALL_AUTOMATION_READINESS,
-  ALL_CATEGORIES,
   ALL_REVIEW_STATUSES,
-  ALL_TEST_TYPES,
-  CATEGORY_META,
   CORE_SUITE_TAGS,
-  TEST_TYPE_META,
   inferModuleName,
   resolveAutomationReadiness,
   resolveSuiteTags,
-  resolveTestType,
   type AutomationReadiness,
   type ExecutionStatus,
   type FeatureSuite,
@@ -52,9 +46,7 @@ import {
   type TestCaseReviewStatus,
   type TestCategory,
   type TestPriority,
-  type TestType,
 } from '../types/qa';
-import { buildDefaultSavedGroups, filterTestCasesByGroup } from '../utils/migrateProject';
 import { AddTestCaseModal } from './AddTestCaseModal';
 import { RiskAnalysisView } from './RiskAnalysisView';
 import { TestCaseInspector } from './TestCaseInspector';
@@ -92,11 +84,9 @@ interface TestMatrixViewProps {
   onClearExpandError: () => void;
   onRefineRequirement: (suite: FeatureSuite) => void;
   onOpenGenerator: (moduleName?: string) => void;
-  onOpenExploration?: (suite?: FeatureSuite) => void;
-  onOpenSyncedData?: () => void;
-  onOpenAppDiscovery?: () => void;
+  onOpenSmartBrowser: () => void;
+  onOpenScenarios: () => void;
   onOpenRuns?: () => void;
-  onOpenAutomation?: () => void;
   onCreatePlanFromSuite: (suite: FeatureSuite) => void;
   onStartRunFromSuite: (suite: FeatureSuite) => void;
   onCreatePlanFromRefs: (refs: TestCaseRef[], defaultName: string) => void;
@@ -105,7 +95,6 @@ interface TestMatrixViewProps {
 
 type FolderScope =
   | { kind: 'all' }
-  | { kind: 'group'; groupId: string }
   | { kind: 'module'; moduleName: string }
   | { kind: 'suite'; suiteId: string };
 
@@ -144,6 +133,10 @@ function getSuiteModule(suite: FeatureSuite): string {
   return suite.moduleName?.trim() || inferModuleName(suite.suiteTitle, suite.jiraId);
 }
 
+const SECONDARY =
+  'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-700 hover:bg-slate-50';
+const BULK_SELECT = 'rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50';
+
 export function TestMatrixView({
   project,
   suite,
@@ -170,11 +163,9 @@ export function TestMatrixView({
   onClearExpandError,
   onRefineRequirement,
   onOpenGenerator,
-  onOpenExploration,
-  onOpenSyncedData,
-  onOpenAppDiscovery,
+  onOpenSmartBrowser,
+  onOpenScenarios,
   onOpenRuns,
-  onOpenAutomation,
   onCreatePlanFromSuite,
   onStartRunFromSuite,
   onCreatePlanFromRefs,
@@ -184,14 +175,14 @@ export function TestMatrixView({
     suite ? { kind: 'suite', suiteId: suite.id } : { kind: 'all' },
   );
   const [subTab, setSubTab] = useState<'cases' | 'risks'>('cases');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | TestCategory>('all');
-  const [testTypeFilter, setTestTypeFilter] = useState<'all' | TestType>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | BasicTestType>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [suiteTagFilter, setSuiteTagFilter] = useState<'all' | SuiteTag>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | TestPriority>('all');
   const [reviewFilter, setReviewFilter] = useState<'all' | TestCaseReviewStatus>('all');
   const [automationFilter, setAutomationFilter] = useState<'all' | AutomationReadiness>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [expandMenuOpen, setExpandMenuOpen] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
 
   // Module Folder Tree UI state
@@ -248,9 +239,7 @@ export function TestMatrixView({
       ? scope.suiteId
       : scope.kind === 'module'
         ? scope.moduleName
-        : scope.kind === 'group'
-          ? scope.groupId
-          : '',
+        : '',
     project.id,
   ]);
 
@@ -289,41 +278,6 @@ export function TestMatrixView({
   const totalProjectCases = useMemo(
     () => project.suites.reduce((sum, s) => sum + s.testCases.length, 0),
     [project.suites],
-  );
-
-  // Dynamic saved groups (Smoke, Sanity, Regression, Functional & UI, API & Network, Quality Checks)
-  const savedGroups = useMemo(
-    () =>
-      project.savedGroups && project.savedGroups.length > 0
-        ? project.savedGroups
-        : buildDefaultSavedGroups(),
-    [project.savedGroups],
-  );
-
-  const savedGroupStats = useMemo(() => {
-    const map = new Map<string, { count: number; keySet: Set<string> }>();
-    for (const group of savedGroups) {
-      const matches = filterTestCasesByGroup(project, group);
-      map.set(group.id, {
-        count: matches.length,
-        keySet: new Set(matches.map((m) => `${m.suiteId}::${m.testCaseId}`)),
-      });
-    }
-    return map;
-  }, [project, savedGroups]);
-
-  const activeGroup = useMemo(() => {
-    if (scope.kind !== 'group') return null;
-    return savedGroups.find((g) => g.id === scope.groupId) ?? null;
-  }, [scope, savedGroups]);
-
-  const suiteGroups = useMemo(
-    () => savedGroups.filter((g) => Boolean(g.filter.suiteTags?.length)),
-    [savedGroups],
-  );
-  const typeGroups = useMemo(
-    () => savedGroups.filter((g) => Boolean(g.filter.testTypes?.length)),
-    [savedGroups],
   );
 
   // Active suite (only when scope is a specific suite)
@@ -371,10 +325,6 @@ export function TestMatrixView({
   // Active suite inline metadata summary (linked requirements + last run stats)
   const activeSuiteMeta = useMemo(() => {
     if (!activeSuite) return null;
-    const reqSet = new Set<string>(activeSuite.requirements.map((r) => r.id));
-    for (const tc of activeSuite.testCases) {
-      for (const id of tc.requirementIds) reqSet.add(id);
-    }
     let pass = 0;
     let fail = 0;
     let blocked = 0;
@@ -388,30 +338,15 @@ export function TestMatrixView({
       else blocked += 1;
     }
     return {
-      linkedReqCount: reqSet.size,
       pass,
       fail,
       blocked,
       executed,
-      total: activeSuite.testCases.length,
     };
   }, [activeSuite, latestStatusByKey]);
 
   // Flattened case rows for current scope
   const scopedCaseRows = useMemo(() => {
-    if (scope.kind === 'group' && activeGroup) {
-      const keySet = savedGroupStats.get(activeGroup.id)?.keySet ?? new Set<string>();
-      const rows: Array<{ suite: FeatureSuite; moduleName: string; tc: TestCase }> = [];
-      for (const s of project.suites) {
-        const mod = getSuiteModule(s);
-        for (const tc of s.testCases) {
-          if (keySet.has(`${s.id}::${tc.id}`)) {
-            rows.push({ suite: s, moduleName: mod, tc });
-          }
-        }
-      }
-      return rows;
-    }
     const rows: Array<{ suite: FeatureSuite; moduleName: string; tc: TestCase }> = [];
     for (const s of scopedSuites) {
       const mod = getSuiteModule(s);
@@ -420,27 +355,12 @@ export function TestMatrixView({
       }
     }
     return rows;
-  }, [scope.kind, activeGroup, savedGroupStats, project.suites, scopedSuites]);
-
-  const categoryCounts = useMemo(() => {
-    const counts: Record<TestCategory, number> = {
-      positive: 0,
-      negative: 0,
-      boundary: 0,
-      api: 0,
-      security: 0,
-    };
-    for (const row of scopedCaseRows) {
-      counts[row.tc.category] = (counts[row.tc.category] || 0) + 1;
-    }
-    return counts;
-  }, [scopedCaseRows]);
+  }, [scopedSuites]);
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return scopedCaseRows.filter(({ suite: s, moduleName, tc }) => {
-      if (categoryFilter !== 'all' && tc.category !== categoryFilter) return false;
-      if (testTypeFilter !== 'all' && resolveTestType(tc) !== testTypeFilter) return false;
+      if (typeFilter !== 'all' && basicTestType(tc) !== typeFilter) return false;
       if (suiteTagFilter !== 'all' && !resolveSuiteTags(tc).includes(suiteTagFilter)) return false;
       if (priorityFilter !== 'all' && tc.priority !== priorityFilter) return false;
       const reviewStatus: TestCaseReviewStatus = tc.reviewStatus ?? 'Draft';
@@ -454,7 +374,8 @@ export function TestMatrixView({
         tc.testData.toLowerCase().includes(q) ||
         s.suiteTitle.toLowerCase().includes(q) ||
         moduleName.toLowerCase().includes(q) ||
-        resolveTestType(tc).toLowerCase().includes(q) ||
+        basicTestTypeLabel(tc).toLowerCase().includes(q) ||
+        caseAngle(tc).toLowerCase().includes(q) ||
         resolveSuiteTags(tc).some((t) => t.toLowerCase().includes(q)) ||
         tc.requirementIds.some((r) => r.toLowerCase().includes(q)) ||
         tc.steps.some((st) => st.toLowerCase().includes(q)) ||
@@ -463,8 +384,7 @@ export function TestMatrixView({
     });
   }, [
     scopedCaseRows,
-    categoryFilter,
-    testTypeFilter,
+    typeFilter,
     suiteTagFilter,
     priorityFilter,
     reviewFilter,
@@ -560,6 +480,20 @@ export function TestMatrixView({
     }
     return null;
   }, [selectedCaseId, activeSuite, scopedCaseRows]);
+
+  /** A suite's own scenarios plus the project's: the Smart Browser stores its scenarios on the project. */
+  const scenariosFor = (s: FeatureSuite) => {
+    const own = new Set(s.requirements.map((r) => r.id));
+    return [...s.requirements, ...(project.customRequirements ?? []).filter((r) => !own.has(r.id))];
+  };
+
+  /** What the suite checks least. The AI is asked for that, so nobody has to count categories. */
+  const weakestCategory = (s: FeatureSuite): TestCategory => {
+    const count = (c: TestCategory) => s.testCases.filter((tc) => tc.category === c).length;
+    const usesApi = Boolean(s.apiContext?.trim()) || s.testCases.some((tc) => basicTestType(tc) === 'api');
+    const order: TestCategory[] = ['positive', 'negative', 'boundary', 'security', ...(usesApi ? ['api' as const] : [])];
+    return order.reduce((least, c) => (count(c) < count(least) ? c : least));
+  };
 
   const nextCaseId = useMemo(() => {
     if (!activeSuite) return 'TC-001';
@@ -731,18 +665,14 @@ export function TestMatrixView({
     }
   };
 
+  const extraFilterCount = [suiteTagFilter, priorityFilter, reviewFilter, automationFilter].filter((f) => f !== 'all').length;
   const hasActiveFilters =
-    categoryFilter !== 'all' ||
-    testTypeFilter !== 'all' ||
-    suiteTagFilter !== 'all' ||
-    priorityFilter !== 'all' ||
-    reviewFilter !== 'all' ||
-    automationFilter !== 'all' ||
+    typeFilter !== 'all' ||
+    extraFilterCount > 0 ||
     searchQuery.trim().length > 0;
 
   const clearFilters = () => {
-    setCategoryFilter('all');
-    setTestTypeFilter('all');
+    setTypeFilter('all');
     setSuiteTagFilter('all');
     setPriorityFilter('all');
     setReviewFilter('all');
@@ -755,7 +685,7 @@ export function TestMatrixView({
       <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-3">
         <div className="flex items-center gap-1.5 min-w-0">
           <Folder className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-          <span className="text-xs font-semibold text-slate-800 truncate">Module Folders</span>
+          <span className="text-xs font-semibold text-slate-800 truncate">Folders</span>
           <span className="font-mono text-[11px] tabular-nums text-slate-400">
             {moduleGroups.length}
           </span>
@@ -875,89 +805,8 @@ export function TestMatrixView({
           </span>
         </button>
 
-        {/* Dynamic Suites (no duplicated tests) */}
-        {suiteGroups.length > 0 && (
-          <div className="pt-2.5 pb-1">
-            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              Dynamic Suites
-            </div>
-            <div className="space-y-0.5">
-              {suiteGroups.map((group) => {
-                const isSelected = scope.kind === 'group' && scope.groupId === group.id;
-                const count = savedGroupStats.get(group.id)?.count ?? 0;
-                return (
-                  <button
-                    key={group.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectSuite(null);
-                      setScope({ kind: 'group', groupId: group.id });
-                      setSubTab('cases');
-                      onSelectCase(null);
-                      setMobileFoldersOpen(false);
-                    }}
-                    title={group.description}
-                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                      isSelected
-                        ? 'bg-white text-blue-900 font-semibold shadow-xs border border-slate-200'
-                        : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900'
-                    }`}
-                  >
-                    <span className="truncate">{group.name}</span>
-                    <span className="font-mono text-[11px] tabular-nums text-slate-500">
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Testing Type Views */}
-        {typeGroups.length > 0 && (
-          <div className="pt-2 pb-1.5 border-b border-slate-200/80">
-            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              By Testing Type
-            </div>
-            <div className="space-y-0.5">
-              {typeGroups.map((group) => {
-                const isSelected = scope.kind === 'group' && scope.groupId === group.id;
-                const count = savedGroupStats.get(group.id)?.count ?? 0;
-                return (
-                  <button
-                    key={group.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectSuite(null);
-                      setScope({ kind: 'group', groupId: group.id });
-                      setSubTab('cases');
-                      onSelectCase(null);
-                      setMobileFoldersOpen(false);
-                    }}
-                    title={group.description}
-                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                      isSelected
-                        ? 'bg-white text-blue-900 font-semibold shadow-xs border border-slate-200'
-                        : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900'
-                    }`}
-                  >
-                    <span className="truncate">{group.name}</span>
-                    <span className="font-mono text-[11px] tabular-nums text-slate-500">
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
         {/* Module Folders */}
         <div className="pt-2 space-y-1">
-          <div className="px-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-            Modules
-          </div>
           {moduleGroups.length === 0 ? (
             <div className="px-2.5 py-4 text-center text-xs text-slate-500">
               No module folders yet. Create a folder or generate a test suite.
@@ -1385,23 +1234,6 @@ export function TestMatrixView({
         </div>
       </div>
 
-      {/* Footer Quick Generate Action */}
-      <div className="border-t border-slate-200 bg-white px-3 py-2.5">
-        <button
-          type="button"
-          onClick={() =>
-            onOpenGenerator(scope.kind === 'module' ? scope.moduleName : undefined)
-          }
-          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
-        >
-          <Plus className="h-3.5 w-3.5 text-blue-700" />
-          <span>
-            {scope.kind === 'module'
-              ? `New Suite in ${scope.moduleName}`
-              : 'Generate New Suite'}
-          </span>
-        </button>
-      </div>
     </div>
   );
 
@@ -1410,32 +1242,28 @@ export function TestMatrixView({
     return (
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-24 text-center">
         <h1 className="font-display text-xl font-bold text-slate-900">
-          No test suites in {project.name} yet
+          No test cases in {project.name} yet
         </h1>
         <p className="mt-2 max-w-md text-sm text-slate-600">
-          Generate a feature suite from a JIRA ticket, spec, or live exploration — suites are
-          automatically organized into Module Folders.
+          Test your application in the Smart Browser and it writes the cases for you. Or generate them from a
+          description or document.
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
           <button
             type="button"
-            onClick={() => onOpenGenerator()}
+            onClick={onOpenSmartBrowser}
             className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
           >
-            <Plus className="h-4 w-4" />
-            <span>Generate First Test Suite</span>
+            <Sparkles className="h-4 w-4" />
+            <span>Open Smart Browser</span>
           </button>
           <button
             type="button"
-            onClick={() => {
-              onCreateModuleFolder('Core Module');
-              onSelectSuite(null);
-              setScope({ kind: 'module', moduleName: 'Core Module' });
-            }}
+            onClick={() => onOpenGenerator()}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
           >
-            <FolderPlus className="h-4 w-4 text-blue-700" />
-            <span>Create Module Folder</span>
+            <FileText className="h-4 w-4 text-blue-700" />
+            <span>Generate from a description</span>
           </button>
         </div>
       </div>
@@ -1451,7 +1279,7 @@ export function TestMatrixView({
     ? getSuiteModule(activeSuite)
     : scope.kind === 'module'
       ? scope.moduleName
-      : 'All Modules';
+      : 'All Test Cases';
 
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
@@ -1475,7 +1303,7 @@ export function TestMatrixView({
         {/* Header: Full-Width Breadcrumb, Inline-Editable Suite Title & Goal, and Action Bar */}
         <div className="border-b border-slate-200 bg-white px-6 py-4">
           {/* Row 1: Interactive Breadcrumb (left) + Inline Suite Metadata (right) */}
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-2.5 border-b border-slate-100 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-slate-500">
             {/* Breadcrumb Navigation */}
             <nav aria-label="Test cases breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1.5">
               {!foldersOpen && (
@@ -1485,7 +1313,7 @@ export function TestMatrixView({
                   className="hidden md:inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap mr-1"
                 >
                   <PanelLeftOpen className="h-3 w-3 text-blue-700" />
-                  <span>Modules</span>
+                  <span>Folders</span>
                 </button>
               )}
               <button
@@ -1494,9 +1322,10 @@ export function TestMatrixView({
                 className="md:hidden inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap mr-1"
               >
                 <Folder className="h-3 w-3 text-blue-700" />
-                <span>Modules</span>
+                <span>Folders</span>
               </button>
 
+              {(activeSuite || scope.kind !== 'all') && (
               <button
                 type="button"
                 onClick={() => {
@@ -1504,14 +1333,11 @@ export function TestMatrixView({
                   setScope({ kind: 'all' });
                   onSelectCase(null);
                 }}
-                className={`whitespace-nowrap transition-colors ${
-                  !activeSuite && scope.kind === 'all'
-                    ? 'font-semibold text-slate-900'
-                    : 'font-medium text-slate-500 hover:text-blue-700 hover:underline'
-                }`}
+                className="whitespace-nowrap font-medium text-slate-500 transition-colors hover:text-blue-700 hover:underline"
               >
                 All Test Cases
               </button>
+              )}
 
               {activeSuite ? (
                 <>
@@ -1532,15 +1358,6 @@ export function TestMatrixView({
                       ))}
                     </select>
                   </label>
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-300" aria-hidden="true" />
-                  <span className="font-semibold text-slate-900 truncate max-w-md">
-                    {activeSuite.suiteTitle}
-                  </span>
-                </>
-              ) : scope.kind === 'group' && activeGroup ? (
-                <>
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-300" aria-hidden="true" />
-                  <span className="font-semibold text-blue-800">{activeGroup.name}</span>
                 </>
               ) : scope.kind === 'module' ? (
                 <>
@@ -1553,154 +1370,22 @@ export function TestMatrixView({
               ) : null}
             </nav>
 
-            {/* Inline Metadata Strip */}
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500">
-              {activeSuite ? (
-                <>
-                  {activeSuiteMeta && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSubTab('risks');
-                        onSelectCase(null);
-                      }}
-                      className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap tabular-nums"
-                    >
-                      <Link2 className="h-3 w-3 text-slate-400" />
-                      <span>
-                        {activeSuiteMeta.linkedReqCount}{' '}
-                        {activeSuiteMeta.linkedReqCount === 1 ? 'req' : 'reqs'}
-                      </span>
-                    </button>
-                  )}
-
-                  {activeSuite.linkedDatasetId && onOpenSyncedData && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <button
-                        type="button"
-                        onClick={onOpenSyncedData}
-                        className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline whitespace-nowrap"
-                      >
-                        <Database className="h-3 w-3" />
-                        <span>Synced Test Data</span>
-                      </button>
-                    </>
-                  )}
-
-                  {activeSuiteMeta && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      {activeSuiteMeta.executed > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenRuns?.()}
-                          className="inline-flex items-center gap-1.5 font-medium hover:underline whitespace-nowrap tabular-nums"
-                        >
-                          <span className="text-slate-500">Last run:</span>
-                          {activeSuiteMeta.pass > 0 && (
-                            <span className="text-emerald-700">{activeSuiteMeta.pass} Pass</span>
-                          )}
-                          {activeSuiteMeta.fail > 0 && (
-                            <span className="text-red-700">{activeSuiteMeta.fail} Fail</span>
-                          )}
-                          {activeSuiteMeta.blocked > 0 && (
-                            <span className="text-amber-700">
-                              {activeSuiteMeta.blocked} Blocked
-                            </span>
-                          )}
-                        </button>
-                      ) : (
-                        <span className="text-slate-400 whitespace-nowrap">Last run: Unrun</span>
-                      )}
-                    </>
-                  )}
-
-                  {activeSuite.jiraId && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono font-semibold text-blue-800">
-                        {activeSuite.jiraId}
-                      </span>
-                    </>
-                  )}
-
-                  {activeSuite.prReference && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono text-slate-600 truncate max-w-xs">
-                        {activeSuite.prReference}
-                      </span>
-                    </>
-                  )}
-
-                  {onOpenAppDiscovery && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <button
-                        type="button"
-                        onClick={onOpenAppDiscovery}
-                        className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap tabular-nums"
-                      >
-                        <MapIcon className="h-3 w-3 text-teal-600" />
-                        <span>
-                          App Map &amp; Locators
-                          {(project.appDiscovery?.pages?.length ?? 0) > 0
-                            ? ` (${project.appDiscovery?.pages?.length ?? 0})`
-                            : ''}
-                        </span>
-                      </button>
-                    </>
-                  )}
-
-                  {onOpenAutomation && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <button
-                        type="button"
-                        onClick={onOpenAutomation}
-                        className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap"
-                      >
-                        <Radio className="h-3 w-3 text-teal-600" />
-                        <span>Playwright MCP Flow</span>
-                      </button>
-                    </>
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="font-mono text-slate-700">{project.key}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">
-                    {scope.kind === 'module'
-                      ? `Module Folder · ${scopedSuites.length} suite${scopedSuites.length === 1 ? '' : 's'}`
-                      : `${moduleGroups.length} module${moduleGroups.length === 1 ? '' : 's'} · ${project.suites.length} suite${project.suites.length === 1 ? '' : 's'}`}
-                  </span>
-                  {onOpenAppDiscovery && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <button
-                        type="button"
-                        onClick={onOpenAppDiscovery}
-                        className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap tabular-nums"
-                      >
-                        <MapIcon className="h-3 w-3 text-teal-600" />
-                        <span>
-                          App Map &amp; Locators
-                          {(project.appDiscovery?.pages?.length ?? 0) > 0
-                            ? ` (${project.appDiscovery?.pages?.length ?? 0})`
-                            : ''}
-                        </span>
-                      </button>
-                    </>
-                  )}
-                </>
-              )}
-            </div>
+            {activeSuiteMeta && activeSuiteMeta.executed > 0 && (
+              <button
+                type="button"
+                onClick={() => onOpenRuns?.()}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium tabular-nums hover:underline"
+              >
+                <span>Last run:</span>
+                {activeSuiteMeta.pass > 0 && <span className="text-emerald-700">{activeSuiteMeta.pass} passed</span>}
+                {activeSuiteMeta.fail > 0 && <span className="text-red-700">{activeSuiteMeta.fail} failed</span>}
+                {activeSuiteMeta.blocked > 0 && <span className="text-amber-700">{activeSuiteMeta.blocked} blocked</span>}
+              </button>
+            )}
           </div>
 
           {/* Row 2: Full-Width Suite Title & Editable Goal / Description */}
-          <div className="mt-3 w-full">
+          <div className="mt-2 w-full">
             {activeSuite ? (
               editingHeaderTitle ? (
                 <div className="w-full">
@@ -1731,7 +1416,7 @@ export function TestMatrixView({
                   <h1
                     onClick={startEditingHeaderTitle}
                     title="Click to rename suite"
-                    className="cursor-text font-display text-2xl font-bold tracking-tight text-slate-900 hover:text-blue-800 transition-colors"
+                    className="cursor-text font-display text-xl font-bold tracking-tight text-slate-900 hover:text-blue-800 transition-colors"
                   >
                     {activeSuite.suiteTitle}
                   </h1>
@@ -1747,12 +1432,8 @@ export function TestMatrixView({
                 </div>
               )
             ) : (
-              <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-                {scope.kind === 'group' && activeGroup
-                  ? activeGroup.name
-                  : scope.kind === 'module'
-                    ? scope.moduleName
-                    : 'AI Test Cases'}
+              <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
+                {scope.kind === 'module' ? scope.moduleName : 'Test Cases'}
               </h1>
             )}
 
@@ -1801,209 +1482,95 @@ export function TestMatrixView({
                 </button>
               )
             ) : (
-              <p className="mt-1 text-sm leading-relaxed text-slate-600">
-                {scope.kind === 'group' && activeGroup
-                  ? `${activeGroup.description} (dynamic view — tests stay stored once under their module).`
-                  : scope.kind === 'module'
-                    ? `AI-generated and curated suites organized in the ${scope.moduleName} module folder.`
-                    : 'AI-generated and curated test cases organized by suites and folders.'}
+              <p className="mt-1 text-sm text-slate-600 tabular-nums">
+                {scopedCaseRows.length} test case{scopedCaseRows.length === 1 ? '' : 's'} in {scopedSuites.length} suite
+                {scopedSuites.length === 1 ? '' : 's'}
               </p>
             )}
           </div>
 
-          {/* Row 3: Action Buttons Toolbar */}
-          <div className="mt-3.5 flex flex-wrap items-center gap-2">
-            {activeSuite ? (
-              <>
-                {onOpenExploration && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenExploration(activeSuite)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-700 bg-white px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-50 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Compass className="h-3.5 w-3.5" />
-                    <span>Run &amp; Generate Cases</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => onCreatePlanFromSuite(activeSuite)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ClipboardList className="h-3.5 w-3.5" />
-                  <span>Create Test Plan</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onStartRunFromSuite(activeSuite)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <PlayCircle className="h-3.5 w-3.5" />
-                  <span>Start Test Run</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setAddModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Add Case</span>
-                </button>
-
-                <div className="relative">
-                  <button
-                    type="button"
-                    disabled={Boolean(expandingCategory)}
-                    onClick={() => setExpandMenuOpen((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    {expandingCategory ? (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        <span>Adding {CATEGORY_META[expandingCategory].shortLabel}...</span>
-                      </>
-                    ) : (
-                      <>
-                        <ListPlus className="h-3.5 w-3.5" />
-                        <span>Expand with AI</span>
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      </>
-                    )}
-                  </button>
-
-                  {expandMenuOpen && !expandingCategory && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-20"
-                        onClick={() => setExpandMenuOpen(false)}
-                        aria-hidden="true"
-                      />
-                      <div className="absolute left-0 z-30 mt-1.5 w-60 rounded-lg border border-slate-200 bg-white py-1.5 shadow-lg">
-                        <div className="px-3 py-1.5 text-[11px] font-medium text-slate-500">
-                          Generate 3 non-duplicate cases
-                        </div>
-                        {ALL_CATEGORIES.map((cat) => (
-                          <button
-                            key={cat}
-                            type="button"
-                            onClick={() => {
-                              setExpandMenuOpen(false);
-                              void onExpandCategory(activeSuite, cat);
-                            }}
-                            className="flex w-full items-center justify-between px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 hover:text-slate-900"
-                          >
-                            <span className="font-medium">{CATEGORY_META[cat].label}</span>
-                            <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                              {categoryCounts[cat]} now
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
-              </>
-            ) : (
-              <>
-                {scopedRefs.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onCreatePlanFromRefs(
-                          scopedRefs,
-                          `${currentModuleName} — Test Plan`,
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <ClipboardList className="h-3.5 w-3.5" />
-                      <span>Plan Module</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onStartRunFromRefs(
-                          scopedRefs,
-                          `${currentModuleName} — Test Cycle`,
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <PlayCircle className="h-3.5 w-3.5" />
-                      <span>Run Module</span>
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenGenerator(scope.kind === 'module' ? scope.moduleName : undefined)
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>
-                    {scope.kind === 'module'
-                      ? `Generate in ${scope.moduleName}`
-                      : 'Generate Test Suite'}
-                  </span>
-                </button>
-              </>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium">
+            {activeSuite && activeSuite.testCases.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onRunInBrowser(scopedRefs)}
+                title="The AI runs every case of this suite in a real browser"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-700 px-3 py-2 text-white hover:bg-blue-800"
+              >
+                <PlayCircle className="h-3.5 w-3.5" />
+                <span>Run all in browser</span>
+              </button>
             )}
-          </div>
-
-          {/* Sub-Tabs + Flat Hairline Coverage Strip */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-3">
-            {activeSuite ? (
-              <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setSubTab('cases')}
-                  className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-                    subTab === 'cases'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Test Cases ({activeSuite.testCases.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSubTab('risks');
-                    onSelectCase(null);
-                  }}
-                  className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-                    subTab === 'risks'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Requirements &amp; QA Risks ({activeSuite.requirements.length} /{' '}
-                  {activeSuite.riskAreas.length})
-                </button>
-              </div>
-            ) : (
-              <div className="text-xs font-medium text-slate-600 tabular-nums">
-                {scopedCaseRows.length} test case{scopedCaseRows.length === 1 ? '' : 's'} across{' '}
-                {scopedSuites.length} suite{scopedSuites.length === 1 ? '' : 's'}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
-              {ALL_CATEGORIES.map((cat) => (
-                <div key={cat} className="flex items-baseline gap-1.5">
-                  <span className="text-slate-500">{CATEGORY_META[cat].shortLabel}</span>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900">
-                    {categoryCounts[cat]}
-                  </span>
-                </div>
-              ))}
+            <div className="relative">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={addMenuOpen}
+                disabled={Boolean(expandingCategory)}
+                onClick={() => setAddMenuOpen((prev) => !prev)}
+                className={`${activeSuite && activeSuite.testCases.length > 0 ? SECONDARY : 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-700 px-3 py-2 text-white hover:bg-blue-800'} disabled:opacity-60`}
+              >
+                {expandingCategory ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                <span>{expandingCategory ? 'Finding missing cases…' : 'Add test cases'}</span>
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+              {addMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-20" onClick={() => setAddMenuOpen(false)} aria-hidden="true" />
+                  <div role="menu" className="absolute left-0 z-30 mt-1.5 w-72 rounded-lg border border-slate-200 bg-white py-1.5 shadow-lg">
+                    {([
+                      ['Test in Smart Browser', 'Writes cases from what really happened', onOpenSmartBrowser],
+                      ['Generate from a description', 'Or from a document or user story', () => onOpenGenerator(activeSuite || scope.kind === 'module' ? currentModuleName : undefined)],
+                      ...(activeSuite
+                        ? ([
+                            ['Find missing cases with AI', 'Adds 3 cases for what is checked least', () => void onExpandCategory(activeSuite, weakestCategory(activeSuite))],
+                            ['Write one yourself', 'Title, steps and expected result', () => setAddModalOpen(true)],
+                          ] as const)
+                        : []),
+                    ] as Array<readonly [string, string, () => void]>).map(([label, help, action]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => { setAddMenuOpen(false); action(); }}
+                        className="block w-full px-3.5 py-2 text-left hover:bg-slate-50"
+                      >
+                        <span className="block text-slate-900">{label}</span>
+                        <span className="block font-normal text-slate-500">{help}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
+            {scopedRefs.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => (activeSuite ? onStartRunFromSuite(activeSuite) : onStartRunFromRefs(scopedRefs, `${currentModuleName} — Test Cycle`))}
+                  title="Run by hand and record the results"
+                  className={SECONDARY}
+                >
+                  <span>Start test run</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (activeSuite ? onCreatePlanFromSuite(activeSuite) : onCreatePlanFromRefs(scopedRefs, `${currentModuleName} — Test Plan`))}
+                  className={SECONDARY}
+                >
+                  <span>Create test plan</span>
+                </button>
+              </>
+            )}
+            {activeSuite && (activeSuite.requirements.length > 0 || activeSuite.riskAreas.length > 0) && (
+              <button
+                type="button"
+                onClick={() => { setSubTab(subTab === 'risks' ? 'cases' : 'risks'); onSelectCase(null); }}
+                className="ml-auto whitespace-nowrap font-semibold text-blue-700 hover:underline"
+              >
+                {subTab === 'risks' ? 'Back to test cases' : 'Scenarios and risks'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -2018,38 +1585,18 @@ export function TestMatrixView({
           <>
             {/* Filter Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-6 py-3">
-              <div
-                role="tablist"
-                aria-label="Filter test cases by category"
-                className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/60 p-0.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={categoryFilter === 'all'}
-                  onClick={() => setCategoryFilter('all')}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-                    categoryFilter === 'all'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  All {scopedCaseRows.length}
-                </button>
-                {ALL_CATEGORIES.map((cat) => (
+              <div role="group" aria-label="Kind of testing" className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/60 p-0.5">
+                {[{ id: 'all' as const, label: 'All' }, ...BASIC_TEST_TYPES].map((t) => (
                   <button
-                    key={cat}
+                    key={t.id}
                     type="button"
-                    role="tab"
-                    aria-selected={categoryFilter === cat}
-                    onClick={() => setCategoryFilter(cat)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-                      categoryFilter === cat
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                    aria-pressed={typeFilter === t.id}
+                    onClick={() => setTypeFilter(t.id)}
+                    className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      typeFilter === t.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {CATEGORY_META[cat].shortLabel} {categoryCounts[cat]}
+                    {t.label}
                   </button>
                 ))}
               </div>
@@ -2061,33 +1608,30 @@ export function TestMatrixView({
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search ID, REQ, title, module..."
+                    placeholder="Search test cases"
                     aria-label="Search test cases"
                     className="w-56 rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
                   />
                 </div>
 
-                <select
-                  value={testTypeFilter}
-                  onChange={(e) => setTestTypeFilter(e.target.value as 'all' | TestType)}
-                  aria-label="Filter by testing type"
-                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
+                <button
+                  type="button"
+                  aria-expanded={filtersOpen}
+                  onClick={() => setFiltersOpen((prev) => !prev)}
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
-                  <option value="all">All Types</option>
-                  {ALL_TEST_TYPES.map((t) => (
-                    <option key={t} value={t}>
-                      {TEST_TYPE_META[t].shortLabel}
-                    </option>
-                  ))}
-                </select>
+                  Filters{extraFilterCount > 0 ? ` (${extraFilterCount})` : ''}
+                </button>
+              </div>
 
+              {filtersOpen && <div className="flex w-full flex-wrap items-center gap-2">
                 <select
                   value={suiteTagFilter}
                   onChange={(e) => setSuiteTagFilter(e.target.value as 'all' | SuiteTag)}
                   aria-label="Filter by suite tag"
                   className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="all">All Suite Tags</option>
+                  <option value="all">Any tag</option>
                   {CORE_SUITE_TAGS.map((tag) => (
                     <option key={tag} value={tag}>
                       {tag}
@@ -2103,7 +1647,7 @@ export function TestMatrixView({
                   aria-label="Filter by review status"
                   className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="all">All Review Statuses</option>
+                  <option value="all">Any review status</option>
                   {ALL_REVIEW_STATUSES.map((st) => (
                     <option key={st} value={st}>
                       {st}
@@ -2119,7 +1663,7 @@ export function TestMatrixView({
                   aria-label="Filter by automation readiness"
                   className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="all">All Automation Modes</option>
+                  <option value="all">Any automation</option>
                   {ALL_AUTOMATION_READINESS.map((mode) => (
                     <option key={mode} value={mode}>
                       {mode}
@@ -2133,13 +1677,16 @@ export function TestMatrixView({
                   aria-label="Filter by priority"
                   className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="all">All Priorities</option>
+                  <option value="all">Any priority</option>
                   <option value="P0">P0</option>
                   <option value="P1">P1</option>
                   <option value="P2">P2</option>
                   <option value="P3">P3</option>
                 </select>
-              </div>
+                {hasActiveFilters && (
+                  <button type="button" onClick={clearFilters} className="text-xs font-medium text-blue-700 hover:underline">Clear all</button>
+                )}
+              </div>}
             </div>
 
             {/* Bulk Selection Action Bar */}
@@ -2162,64 +1709,38 @@ export function TestMatrixView({
                   <button
                     type="button"
                     onClick={() => onRunInBrowser(selectedRefs)}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-800 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap"
                   >
                     <PlayCircle className="h-3.5 w-3.5" />
                     <span>Run in browser</span>
                   </button>
-                  {/* Bulk Review Status Switcher */}
-                  <div className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white p-0.5">
-                    <span className="px-2 text-[11px] font-medium text-slate-500">Review:</span>
-                    {ALL_REVIEW_STATUSES.map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => {
-                          onBulkUpdateTestCasesReview(selectedRefs, st);
-                          setSelectedRowKeys(new Set());
-                        }}
-                        className={`rounded px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                          st === 'Approved'
-                            ? 'text-emerald-700 hover:bg-emerald-50'
-                            : st === 'Needs Update'
-                              ? 'text-amber-700 hover:bg-amber-50'
-                              : 'text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        {st}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Bulk Automation Readiness Switcher */}
-                  <div className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white p-0.5">
-                    <span className="px-2 text-[11px] font-medium text-slate-500">Mode:</span>
-                    {ALL_AUTOMATION_READINESS.map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => {
-                          for (const ref of selectedRefs) {
-                            const s = project.suites.find((item) => item.id === ref.suiteId);
-                            const tc = s?.testCases.find((item) => item.id === ref.testCaseId);
-                            if (s && tc) {
-                              onUpdateTestCase(s.id, { ...tc, automationReadiness: mode });
-                            }
-                          }
-                          setSelectedRowKeys(new Set());
-                        }}
-                        className={`rounded px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                          mode === 'Automate'
-                            ? 'text-blue-700 hover:bg-blue-50'
-                            : mode === 'Hybrid'
-                              ? 'text-indigo-700 hover:bg-indigo-50'
-                              : 'text-slate-600 hover:bg-slate-100'
-                        }`}
-                      >
-                        {mode}
-                      </button>
-                    ))}
-                  </div>
+                  <select
+                    value=""
+                    aria-label="Set review status of the selected test cases"
+                    onChange={(e) => {
+                      onBulkUpdateTestCasesReview(selectedRefs, e.target.value as TestCaseReviewStatus);
+                      setSelectedRowKeys(new Set());
+                    }}
+                    className={BULK_SELECT}
+                  >
+                    <option value="" disabled>Set review…</option>
+                    {ALL_REVIEW_STATUSES.map((st) => <option key={st}>{st}</option>)}
+                  </select>
+                  <select
+                    value=""
+                    aria-label="Set automation of the selected test cases"
+                    onChange={(e) => {
+                      for (const ref of selectedRefs) {
+                        const tc = project.suites.find((item) => item.id === ref.suiteId)?.testCases.find((item) => item.id === ref.testCaseId);
+                        if (tc) onUpdateTestCase(ref.suiteId, { ...tc, automationReadiness: e.target.value as AutomationReadiness });
+                      }
+                      setSelectedRowKeys(new Set());
+                    }}
+                    className={BULK_SELECT}
+                  >
+                    <option value="" disabled>Set automation…</option>
+                    {ALL_AUTOMATION_READINESS.map((mode) => <option key={mode}>{mode}</option>)}
+                  </select>
 
                   {/* Move Selected to Another Suite */}
                   {movableDestinationSuites.length > 0 && (
@@ -2236,7 +1757,7 @@ export function TestMatrixView({
                         aria-label="Move selected test cases to suite"
                         className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
                       >
-                        <option value="">Move to Suite...</option>
+                        <option value="">Move to suite…</option>
                         {moduleGroups.map((group) => {
                           const targets = group.suites.filter((s) =>
                             movableDestinationSuites.some((m) => m.id === s.id),
@@ -2266,10 +1787,9 @@ export function TestMatrixView({
                       onStartRunFromRefs(selectedRefs, label);
                       setSelectedRowKeys(new Set());
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 whitespace-nowrap"
+                    className={BULK_SELECT}
                   >
-                    <PlayCircle className="h-3.5 w-3.5" />
-                    <span>Start Targeted Run</span>
+                    <span>Start test run</span>
                   </button>
                 </div>
               </div>
@@ -2304,8 +1824,8 @@ export function TestMatrixView({
                   </p>
                   <p className="mt-1 max-w-sm text-sm text-slate-500">
                     {hasActiveFilters
-                      ? 'No scenarios match your current filter or search criteria.'
-                      : 'Generate a test suite directly into this module folder or move an existing suite here.'}
+                      ? 'Nothing matches your search or filters.'
+                      : 'Use "Add test cases" above, or drag a suite into this folder.'}
                   </p>
                   {hasActiveFilters ? (
                     <button
@@ -2350,21 +1870,15 @@ export function TestMatrixView({
                         />
                       </th>
                       <th className="w-24 py-2.5 pl-1 pr-3 font-medium">ID</th>
-                      <th className="py-2.5 px-3 font-medium">Scenario</th>
+                      <th className="py-2.5 px-3 font-medium">Test case</th>
                       {!activeSuite && (
                         <th className="hidden lg:table-cell w-48 py-2.5 px-3 font-medium">
-                          Module / Suite
+                          Suite
                         </th>
                       )}
-                      <th className="w-24 py-2.5 px-3 font-medium">Category</th>
-                      <th className="w-16 py-2.5 px-3 font-medium">Prio</th>
-                      <th className="w-28 py-2.5 px-3 font-medium">Automation</th>
-                      <th className="w-32 py-2.5 px-3 font-medium">Review</th>
-                      <th className="hidden xl:table-cell w-28 py-2.5 px-3 font-medium">
-                        Reqs
-                      </th>
+                      <th className="w-20 py-2.5 px-3 font-medium">Priority</th>
                       <th className="w-28 py-2.5 pl-3 pr-6 font-medium text-right">
-                        Latest Run
+                        Last run
                       </th>
                     </tr>
                   </thead>
@@ -2375,9 +1889,9 @@ export function TestMatrixView({
                         selectedRow?.suite.id === rowSuite.id && selectedRow?.tc.id === tc.id;
                       const isChecked = selectedRowKeys.has(rowKey);
                       const latest = latestStatusByKey.get(rowKey);
-                      const statusLabel = latest?.status ?? 'Unrun';
+                      const statusLabel = latest && latest.status !== 'Not Run' ? latest.status : 'Unrun';
                       const reviewStatus: TestCaseReviewStatus = tc.reviewStatus ?? 'Draft';
-                      const automationMode = resolveAutomationReadiness(tc);
+                      const angle = caseAngle(tc);
 
                       return (
                         <tr
@@ -2426,43 +1940,14 @@ export function TestMatrixView({
                             <div className="font-medium leading-snug text-slate-900">
                               {tc.title}
                             </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 tabular-nums">
-                              <span className="rounded bg-slate-100 px-1.5 py-px text-[10px] font-medium text-slate-700">
-                                {TEST_TYPE_META[resolveTestType(tc)].shortLabel}
-                              </span>
-                              {resolveSuiteTags(tc).slice(0, 3).map((tag) => (
-                                <span
-                                  key={tag}
-                                  className={`rounded px-1.5 py-px text-[10px] font-medium ${
-                                    tag === 'smoke'
-                                      ? 'bg-emerald-50 text-emerald-700'
-                                      : tag === 'sanity'
-                                        ? 'bg-amber-50 text-amber-700'
-                                        : 'bg-blue-50 text-blue-700'
-                                  }`}
-                                >
-                                  {tag}
-                                </span>
-                              ))}
-                              <span aria-hidden="true">·</span>
-                              <span>{tc.steps.length} steps</span>
-                              <span aria-hidden="true">·</span>
-                              <span>{tc.expectedResults.length} expected results</span>
-                              {tc.apiDetails?.endpoint && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="font-mono text-slate-600">
-                                    {tc.apiDetails.method || 'GET'} {tc.apiDetails.endpoint}
-                                  </span>
-                                </>
-                              )}
+                            <div className="mt-0.5 text-xs text-slate-500">
+                              {basicTestTypeLabel(tc)}
+                              {angle && ` · ${angle}`}
+                              {reviewStatus === 'Needs Update' && <span className="text-amber-700"> · Needs update</span>}
                             </div>
                           </td>
                           {!activeSuite && (
                             <td className="hidden lg:table-cell py-3 px-3 align-top text-xs">
-                              <div className="font-medium text-slate-700 truncate max-w-[180px]">
-                                {moduleName}
-                              </div>
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -2470,15 +1955,13 @@ export function TestMatrixView({
                                   onSelectSuite(rowSuite.id);
                                   setScope({ kind: 'suite', suiteId: rowSuite.id });
                                 }}
-                                className="mt-0.5 block truncate max-w-[180px] text-[11px] text-blue-700 hover:underline text-left"
+                                title={`${moduleName} / ${rowSuite.suiteTitle}`}
+                                className="block truncate max-w-[180px] text-xs text-blue-700 hover:underline text-left"
                               >
                                 {rowSuite.suiteTitle}
                               </button>
                             </td>
                           )}
-                          <td className="py-3 px-3 align-top text-xs text-slate-700 whitespace-nowrap">
-                            {CATEGORY_META[tc.category].shortLabel}
-                          </td>
                           <td
                             className={`py-3 px-3 align-top font-mono text-xs tabular-nums whitespace-nowrap ${getPriorityTextColor(
                               tc.priority,
@@ -2487,70 +1970,11 @@ export function TestMatrixView({
                             {tc.priority}
                           </td>
                           <td
-                            className="py-2.5 px-3 align-top whitespace-nowrap"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <select
-                              aria-label={`Automation readiness for ${tc.id}`}
-                              value={automationMode}
-                              onChange={(e) =>
-                                onUpdateTestCase(rowSuite.id, {
-                                  ...tc,
-                                  automationReadiness: e.target.value as AutomationReadiness,
-                                })
-                              }
-                              className={`rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium hover:border-slate-300 focus:border-blue-600 focus:outline-none ${
-                                automationMode === 'Automate'
-                                  ? 'text-blue-700'
-                                  : automationMode === 'Hybrid'
-                                    ? 'text-indigo-700'
-                                    : 'text-slate-500'
-                              }`}
-                            >
-                              {ALL_AUTOMATION_READINESS.map((mode) => (
-                                <option key={mode} value={mode}>
-                                  {mode}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td
-                            className="py-2.5 px-3 align-top whitespace-nowrap"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <select
-                              aria-label={`Review status for ${tc.id}`}
-                              value={reviewStatus}
-                              onChange={(e) =>
-                                onUpdateTestCase(rowSuite.id, {
-                                  ...tc,
-                                  reviewStatus: e.target.value as TestCaseReviewStatus,
-                                })
-                              }
-                              className={`rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium hover:border-slate-300 focus:border-blue-600 focus:outline-none ${
-                                reviewStatus === 'Approved'
-                                  ? 'text-emerald-700'
-                                  : reviewStatus === 'Needs Update'
-                                    ? 'text-amber-700'
-                                    : 'text-slate-600'
-                              }`}
-                            >
-                              {ALL_REVIEW_STATUSES.map((st) => (
-                                <option key={st} value={st}>
-                                  {st}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="hidden xl:table-cell py-3 px-3 align-top font-mono text-xs text-slate-500 whitespace-nowrap">
-                            {tc.requirementIds.length > 0 ? tc.requirementIds.join(', ') : '—'}
-                          </td>
-                          <td
                             className={`py-3 pl-3 pr-6 align-top text-right text-xs whitespace-nowrap ${getStatusTextColor(
                               statusLabel,
                             )}`}
                           >
-                            {statusLabel}
+                            {statusLabel === 'Unrun' ? 'Not run' : statusLabel}
                             <button
                               type="button"
                               aria-label={`Run ${tc.id} in browser`}
@@ -2588,16 +2012,7 @@ export function TestMatrixView({
                             </td>
                           )}
                           <td className="py-3.5 px-3">
-                            <div className="h-3.5 w-16 rounded bg-slate-200" />
-                          </td>
-                          <td className="py-3.5 px-3">
                             <div className="h-3.5 w-8 rounded bg-slate-200" />
-                          </td>
-                          <td className="py-3.5 px-3">
-                            <div className="h-3.5 w-20 rounded bg-slate-200" />
-                          </td>
-                          <td className="hidden xl:table-cell py-3.5 px-3">
-                            <div className="h-3.5 w-16 rounded bg-slate-200" />
                           </td>
                           <td className="py-3.5 pl-3 pr-6">
                             <div className="ml-auto h-3.5 w-14 rounded bg-slate-200" />
@@ -2617,7 +2032,8 @@ export function TestMatrixView({
         <div className="hidden xl:block w-[460px] 2xl:w-[520px] shrink-0 h-full overflow-hidden">
           <TestCaseInspector
             testCase={selectedRow.tc}
-            requirements={selectedRow.suite.requirements}
+            onOpenScenarios={onOpenScenarios}
+            requirements={scenariosFor(selectedRow.suite)}
             linkedPlanNames={
               planNamesByKey.get(`${selectedRow.suite.id}::${selectedRow.tc.id}`) ?? []
             }
@@ -2646,7 +2062,8 @@ export function TestMatrixView({
           <div className="relative z-10 h-full w-full max-w-xl shadow-xl">
             <TestCaseInspector
               testCase={selectedRow.tc}
-              requirements={selectedRow.suite.requirements}
+              onOpenScenarios={onOpenScenarios}
+            requirements={scenariosFor(selectedRow.suite)}
               linkedPlanNames={
                 planNamesByKey.get(`${selectedRow.suite.id}::${selectedRow.tc.id}`) ?? []
               }
@@ -2668,7 +2085,7 @@ export function TestMatrixView({
       {addModalOpen && activeSuite && (
         <AddTestCaseModal
           nextId={nextCaseId}
-          requirements={activeSuite.requirements}
+          requirements={scenariosFor(activeSuite)}
           onAdd={(newCase) => {
             onAddTestCase(activeSuite.id, newCase);
             onSelectCase(newCase.id);

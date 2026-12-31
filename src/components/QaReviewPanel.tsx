@@ -26,7 +26,7 @@ export function QaReviewPanel(props: Props) {
   return (
     <section aria-label="Review" className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 bg-white p-8 text-center text-xs text-slate-600">
       {qa.reviewing ? (
-        <p role="status" className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Writing requirements and test cases from this session…</p>
+        <p role="status" className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Writing test scenarios and test cases from this session…</p>
       ) : (
         <>
           <p role={qa.reviewError ? 'alert' : 'status'} className={qa.reviewError ? 'text-red-700' : ''}>{qa.reviewError ?? 'Nothing new to add. Everything tested here is already in the project.'}</p>
@@ -64,7 +64,7 @@ function ReviewForm({ review, project, onSave, onBack, onTestNow }: Props & { re
         requirements.push({
           id: reqId, title: (titles[q.id] ?? q.title).trim() || q.title, description: q.description, priority: priorityOf(q.priority), moduleName: q.module,
           acceptanceCriteria: q.acceptanceCriteria.map((x) => `- ${x}`).join('\n'), routePath: q.route || undefined,
-          sourceType: 'discovered', sourceRef: 'QA Chat Browser', sourceUrl: qa.startUrl, reviewStatus: 'Draft · Observed', createdAt: now, updatedAt: now,
+          sourceType: 'discovered', sourceRef: 'Smart Browser', sourceUrl: qa.startUrl, reviewStatus: 'Draft · Observed', createdAt: now, updatedAt: now,
         });
       }
       for (const c of q.cases.filter((x) => on(x.id))) {
@@ -84,8 +84,8 @@ function ReviewForm({ review, project, onSave, onBack, onTestNow }: Props & { re
   return (
     <form aria-label="Review" onSubmit={submit} className="flex min-h-0 min-w-0 flex-1 flex-col bg-white text-xs">
       <div className="border-b border-slate-200 px-5 py-3">
-        <h2 className="font-display text-sm font-semibold text-slate-900">Requirements and test cases from this session</h2>
-        <p className="mt-0.5 text-slate-600">Untick what you don't want. These describe what the AI saw, so correct any requirement that is not what your application should do.</p>
+        <h2 className="font-display text-sm font-semibold text-slate-900">Test scenarios and test cases from this session</h2>
+        <p className="mt-0.5 text-slate-600">Untick what you don't want. These describe what the AI saw, so correct any scenario that is not what your application should do.</p>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-5">
@@ -93,11 +93,11 @@ function ReviewForm({ review, project, onSave, onBack, onTestNow }: Props & { re
           {review.requirements.map((q) => (
             <li key={q.id} className="py-4">
               <div className="flex items-start gap-2.5">
-                <input type="checkbox" className="mt-2" aria-label={`Keep requirement: ${q.title}`} checked={on(q.id)} onChange={() => toggle(q.id)} />
+                <input type="checkbox" className="mt-2" aria-label={`Keep scenario: ${q.title}`} checked={on(q.id)} onChange={() => toggle(q.id)} />
                 <div className="min-w-0 flex-1">
                   {q.existingId
                     ? <p className="py-1 font-semibold text-slate-900">{q.existingId}: {q.title} <span className="font-normal text-slate-500">(already in the project)</span></p>
-                    : <input aria-label="Requirement" className="w-full rounded-md border border-transparent px-1.5 py-1 -ml-1.5 text-xs font-semibold text-slate-900 hover:border-slate-300 focus:border-blue-700" disabled={!on(q.id)} value={titles[q.id] ?? q.title} onChange={(e) => setTitles({ ...titles, [q.id]: e.target.value })} />}
+                    : <input aria-label="Test scenario" className="w-full rounded-md border border-transparent px-1.5 py-1 -ml-1.5 text-xs font-semibold text-slate-900 hover:border-slate-300 focus:border-blue-700" disabled={!on(q.id)} value={titles[q.id] ?? q.title} onChange={(e) => setTitles({ ...titles, [q.id]: e.target.value })} />}
                   <p className="text-slate-600">{q.description} <span className="text-slate-500">{q.module}, {priorityOf(q.priority)}</span></p>
                   {q.acceptanceCriteria.length > 0 && <ul className="mt-1 list-disc pl-4 text-slate-600">{q.acceptanceCriteria.map((x) => <li key={x}>{x}</li>)}</ul>}
                   <ul className="mt-3 space-y-2">
@@ -125,7 +125,7 @@ function ReviewForm({ review, project, onSave, onBack, onTestNow }: Props & { re
       </div>
 
       <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-5 py-3">
-        <button type="submit" className={PRIMARY} disabled={!cases.length && !newReqs.length && !rules.length}><Save className="h-3.5 w-3.5" />Save {newReqs.length} requirement{newReqs.length === 1 ? '' : 's'} and {cases.length} test case{cases.length === 1 ? '' : 's'}</button>
+        <button type="submit" className={PRIMARY} disabled={!cases.length && !newReqs.length && !rules.length}><Save className="h-3.5 w-3.5" />Save {newReqs.length} scenario{newReqs.length === 1 ? '' : 's'} and {cases.length} test case{cases.length === 1 ? '' : 's'}</button>
         <button type="button" className={SECONDARY} onClick={onBack}>Back to the results</button>
         <p className="text-slate-500">Tested cases also get Playwright code. The others are saved as manual cases.</p>
       </div>

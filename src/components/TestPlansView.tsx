@@ -13,12 +13,10 @@ import {
   X,
 } from 'lucide-react';
 import {
-  ALL_CATEGORIES,
-  CATEGORY_META,
+  basicTestTypeLabel,
   formatExecutionMode,
   type QAProject,
   type TestCaseRef,
-  type TestCategory,
   type TestPlan,
   type TestPlanStatus,
   type TestRun,
@@ -300,20 +298,6 @@ export function TestPlansView({
       .filter((item): item is NonNullable<typeof item> => Boolean(item));
   }, [project.suites, selectedPlan]);
 
-  const planCategoryCounts = useMemo(() => {
-    const counts: Record<TestCategory, number> = {
-      positive: 0,
-      negative: 0,
-      boundary: 0,
-      api: 0,
-      security: 0,
-    };
-    resolvedPlanCases.forEach(({ tc }) => {
-      counts[tc.category] = (counts[tc.category] || 0) + 1;
-    });
-    return counts;
-  }, [resolvedPlanCases]);
-
   const planCoveredReqs = useMemo(() => {
     const set = new Set<string>();
     resolvedPlanCases.forEach(({ suite, tc }) => {
@@ -540,19 +524,11 @@ export function TestPlansView({
                 </span>
               </div>
               <div className="flex items-baseline gap-1.5">
-                <span className="text-slate-500">Requirements Covered</span>
+                <span className="text-slate-500">Scenarios Covered</span>
                 <span className="font-mono font-semibold tabular-nums text-slate-900">
                   {planCoveredReqs}
                 </span>
               </div>
-              {ALL_CATEGORIES.map((cat) => (
-                <div key={cat} className="flex items-baseline gap-1.5">
-                  <span className="text-slate-500">{CATEGORY_META[cat].shortLabel}</span>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900">
-                    {planCategoryCounts[cat]}
-                  </span>
-                </div>
-              ))}
             </div>
 
             {/* Scope, Entry & Exit Criteria */}
@@ -702,7 +678,7 @@ export function TestPlansView({
                           {suite.suiteTitle}
                         </td>
                         <td className="py-2.5 px-3 text-xs text-slate-700 whitespace-nowrap">
-                          {CATEGORY_META[tc.category].shortLabel}
+                          {basicTestTypeLabel(tc)}
                         </td>
                         <td className="py-2.5 px-3 font-mono text-xs text-slate-700 whitespace-nowrap">
                           {tc.priority}
@@ -998,7 +974,7 @@ export function TestPlansView({
                                     <span className="truncate text-slate-800">{tc.title}</span>
                                   </span>
                                   <span className="shrink-0 font-mono text-[11px] text-slate-500">
-                                    {CATEGORY_META[tc.category].shortLabel} · {tc.priority}
+                                    {basicTestTypeLabel(tc)} · {tc.priority}
                                   </span>
                                 </button>
                               );
