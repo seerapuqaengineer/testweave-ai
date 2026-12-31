@@ -392,16 +392,18 @@ export function Sidebar({
                           {pendingDiscoveryQuestions}Q
                         </span>
                       )}
-                      <span
-                        className={
-                          activeView === 'discovery' &&
-                          activeDiscoveryTab !== 'chat'
-                            ? 'text-slate-900 font-semibold'
-                            : 'text-slate-500'
-                        }
-                      >
-                        {discoveredRoutesCount}
-                      </span>
+                      {discoveredRoutesCount > 0 && (
+                        <span
+                          className={
+                            activeView === 'discovery' &&
+                            activeDiscoveryTab !== 'chat'
+                              ? 'text-slate-900 font-semibold'
+                              : 'text-slate-500'
+                          }
+                        >
+                          {discoveredRoutesCount}
+                        </span>
+                      )}
                     </span>
                   </button>
 
@@ -425,15 +427,17 @@ export function Sidebar({
                   />
                   <span className="truncate">Requirements</span>
                 </span>
-                <span
-                  className={`font-mono text-[11px] tabular-nums shrink-0 ${
-                    activeView === 'requirements'
-                      ? 'text-slate-900 font-semibold'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  {totalRequirements}
-                </span>
+                {totalRequirements > 0 && (
+                  <span
+                    className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                      activeView === 'requirements'
+                        ? 'text-slate-900 font-semibold'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {totalRequirements}
+                  </span>
+                )}
               </button>
 
               <button
@@ -456,15 +460,17 @@ export function Sidebar({
                   />
                   <span className="truncate">App Rules</span>
                 </span>
-                <span
-                  className={`font-mono text-[11px] tabular-nums shrink-0 ${
-                    activeView === 'knowledge'
-                      ? 'text-slate-900 font-semibold'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  {activeKnowledgeCount}
-                </span>
+                {activeKnowledgeCount > 0 && (
+                  <span
+                    className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                      activeView === 'knowledge'
+                        ? 'text-slate-900 font-semibold'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {activeKnowledgeCount}
+                  </span>
+                )}
               </button>
             </div>
           )}
@@ -520,7 +526,7 @@ export function Sidebar({
                       />
                       <span className="truncate">{item.label}</span>
                     </span>
-                    {typeof item.count === 'number' && (
+                    {Boolean(item.count) && (
                       <span
                         className={`font-mono text-[11px] tabular-nums ${
                           active ? 'text-slate-900 font-semibold' : 'text-slate-500'
@@ -589,13 +595,15 @@ export function Sidebar({
                       />
                       <span className="truncate">{sub.label}</span>
                     </span>
-                    <span
-                      className={`font-mono text-[11px] tabular-nums ${
-                        active ? 'text-slate-900 font-semibold' : 'text-slate-500'
-                      }`}
-                    >
-                      {sub.count}
-                    </span>
+                    {sub.count > 0 && (
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          active ? 'text-slate-900 font-semibold' : 'text-slate-500'
+                        }`}
+                      >
+                        {sub.count}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -625,13 +633,11 @@ export function Sidebar({
               />
               <span>Bug Reporting</span>
             </span>
-            <span
-              className={`font-mono text-[11px] tabular-nums ${
-                openBugsCount > 0 ? 'font-semibold text-red-700' : 'text-slate-500'
-              }`}
-            >
-              {openBugsCount}
-            </span>
+            {openBugsCount > 0 && (
+              <span className="font-mono text-[11px] tabular-nums font-semibold text-red-700">
+                {openBugsCount}
+              </span>
+            )}
           </button>
         </nav>
           </>

@@ -12,6 +12,7 @@ import type {
   TestDataConstraint,
   TestDataFormat,
 } from '../types/qa';
+import { authorizedFetch } from './authorizedFetch';
 
 export interface SyncedTestDataPayload {
   title: string;
@@ -68,7 +69,7 @@ async function fetchAgentJson<T>(
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetriesOnOverload; attempt++) {
     try {
-      const response = await fetch(url, init);
+      const response = await authorizedFetch(url, init);
       if (
         (response.status === 503 || response.status === 502 || response.status === 504) &&
         attempt < maxRetriesOnOverload
@@ -1023,7 +1024,7 @@ export async function downloadPlaywrightZip(request: {
   files: Array<{ path: string; content: string }>;
   includeCiWorkflow?: boolean;
 }): Promise<string> {
-  const response = await fetch('/api/automation/export-zip', {
+  const response = await authorizedFetch('/api/automation/export-zip', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
@@ -1079,7 +1080,7 @@ export async function runAgenticQaBrowser(
   callbacks: AgenticBrowserCallbacks,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch('/api/agent/qa-browser/run', {
+  const response = await authorizedFetch('/api/agent/qa-browser/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),

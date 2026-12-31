@@ -12,6 +12,7 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { registerAgenticQaRoutes } from './server/agenticQaEngine.ts';
 import { registerQaBrowserRoutes } from './server/qaBrowserSession.ts';
 import { registerLocalWorkspaceRoutes } from './server/localWorkspaceStore.ts';
+import { environmentForTests, onlyFromThisComputer, requireLogin, requireLoginOrThisComputer } from './server/requestAccess.ts';
 import { buildGitHubActionsWorkflow, buildZipArchive } from './server/playwrightBridge.ts';
 import {
   parseJUnitXmlReport,
@@ -646,6 +647,11 @@ async function createApp() {
   app.use(express.json({ limit: '5mb' }));
 
   registerLocalWorkspaceRoutes(app);
+  // These routes spend the Gemini quota or start work on this machine. New ones belong under the same paths.
+  app.use(['/api/agent', '/api/automation', '/api/qa-browser'], requireLogin);
+  app.use('/api/mcp', requireLoginOrThisComputer);
+  app.use('/api/automation/execute-local', onlyFromThisComputer);
+
   registerAgenticQaRoutes(app, getGeminiClient);
   registerQaBrowserRoutes(app, getGeminiClient);
 
@@ -3288,7 +3294,7 @@ ${JSON.stringify(safeSteps, null, 2)}`,
         const child = spawn(binary, args, {
           cwd: resolvedDir,
           shell: false,
-          env: { ...process.env, CI: '1' },
+          env: { ...environmentForTests(), CI: '1' },
         });
         const timer = setTimeout(() => {
           timedOut = true;

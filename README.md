@@ -27,3 +27,10 @@ QA_BROWSER_FALLBACK_MODELS (comma-separated, tried in order while the first is a
 gemini-3.1-flash-lite, gemini-3.6-flash, gemini-3.7-flash, gemini-3.8-flash; "off" to disable).
 The code is in server/qaBrowserSession.ts (browser and AI), src/services/qaBrowserStore.ts, src/components/QaChatBrowserPanel.tsx,
 src/components/QaReviewPanel.tsx and src/utils/qaBrowserCase.ts (saving).
+
+Access
+
+AI features need a logged-in user. The server checks the login with Supabase (VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY).
+Set ALLOWED_EMAILS in .env.local (comma-separated) to let only those accounts use them; empty means every account.
+Without Supabase, AI features work only on the computer the server runs on. Local test runs and the QA Chat Browser always do,
+and test runs do not receive TestWeave's own keys. The code is in server/requestAccess.ts.

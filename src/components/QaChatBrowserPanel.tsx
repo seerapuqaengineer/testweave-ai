@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, Check, CheckCircle2, ExternalLink, FileText, Globe, KeyRound, Loader2, Play, Save, Send, Square, X, XCircle } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, ExternalLink, FileText, Globe, KeyRound, Loader2, Save, Send, Sparkles, Square, X, XCircle } from 'lucide-react';
 import {
   checkQaBrowserOpen, clearQaCaseNotice, clearQaCaseQueue, closeQaBrowser, hasWorkToReview, resetQaBrowser, reviewQaBrowser, fetchQaBrowserOptions, openQaBrowser, restoreQaBrowser, sendToQaBrowser, stopQaBrowser, useQaBrowser,
   type QaBrowserPage, type QaBrowserStep, type QaFinishedTask,
@@ -127,13 +127,13 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
     <div className="min-h-0 flex-1 overflow-y-auto bg-white px-6 py-8">
       <form onSubmit={submit} className="mx-auto max-w-lg space-y-5">
         <div>
-          <h2 className="font-display text-base font-semibold text-slate-900">Open a browser and test by chatting</h2>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600">Say what to test, the way you would tell a colleague. The browser does it and shows you what passed and failed.</p>
+          <h2 className="font-display text-base font-semibold text-slate-900">Test by chatting with an AI tester</h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">Say what to test, the way you would tell a colleague. The AI does it in a real browser and shows you what passed and failed.</p>
         </div>
 
         {queue.length > 0 && (
           <div role="status" className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
-            <p className="font-medium">{queue.length === 1 ? 'This test case runs' : `These ${queue.length} test cases run`} when the browser is open:</p>
+            <p className="font-medium">{queue.length === 1 ? 'This test case runs' : `These ${queue.length} test cases run`} when the AI tester starts:</p>
             <ul className="mt-1 max-h-32 overflow-y-auto">{queue.map((c) => <li key={`${c.suiteId}${c.caseId}`}>{c.caseId}: {c.title}</li>)}</ul>
             <button type="button" className="mt-1.5 font-semibold hover:underline" onClick={clearQaCaseQueue}>Don't run</button>
           </div>
@@ -174,8 +174,8 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
 
         {error && <ErrorNote text={error} />}
         <button type="submit" className={PRIMARY} disabled={qa.opening}>
-          {qa.opening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-          {qa.opening ? 'Opening the browser…' : queue.length ? 'Open browser and run' : 'Open browser'}
+          {qa.opening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+          {qa.opening ? 'Starting the AI tester…' : queue.length ? 'Start AI Tester and run' : 'Start AI Tester'}
         </button>
       </form>
     </div>

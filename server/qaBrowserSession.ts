@@ -19,6 +19,7 @@ import type { Express, NextFunction, Request, Response } from 'express';
 import { Type, type Content, type FunctionCall, type GoogleGenAI, type Part } from '@google/genai';
 import { chromium, request as standaloneRequest, type Browser, type BrowserContext, type Page } from 'playwright';
 import { isValidCdpUrl } from './playwrightBridge.ts';
+import { isFromThisComputer } from './requestAccess.ts';
 
 const MODEL = () => process.env.QA_BROWSER_MODEL?.trim() || 'gemini-3.5-flash-lite';
 /** Tried in this order while the ones before are at their limit or busy: every Gemini model has its own free limits.
@@ -1169,10 +1170,7 @@ const publicState = (s: Session) => ({
 /** A browser on this computer must only obey this computer: the server itself listens on the whole network. */
 function onlyThisComputer(req: Request, res: Response, next: NextFunction) {
   if (process.env.QA_BROWSER_ALLOW_REMOTE === 'true') return next();
-  const from = req.socket.remoteAddress ?? '';
-  const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
-  const local = /^(::1|::ffff:127\.|127\.)/.test(from) && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(host);
-  if (local) return next();
+  if (isFromThisComputer(req)) return next();
   res.status(403).json({ error: 'The QA browser can only be used from the computer it runs on (open the app at http://localhost).' });
 }
 

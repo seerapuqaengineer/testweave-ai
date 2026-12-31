@@ -1,6 +1,7 @@
 /** State of the QA Chat browser. Lives outside React, so a run keeps going when the tester switches tabs. */
 import { useSyncExternalStore } from 'react';
 import type { DiscoveredApiEndpoint, DiscoveryLocatorTier, DiscoveryRegionKind } from '../types/qa';
+import { authorizedFetch } from './authorizedFetch';
 
 export interface QaLocator {
   id: string;
@@ -158,7 +159,7 @@ const set = (patch: Partial<QaBrowserState>) => {
 export const useQaBrowser = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => state);
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { ...init, headers: { 'Content-Type': 'application/json' } }).catch(() => {
+  const res = await authorizedFetch(`${BASE}${path}`, { ...init, headers: { 'Content-Type': 'application/json' } }).catch(() => {
     throw new Error('The TestWeave server is not running. Start it with "npm run dev".');
   });
   const body = await res.json().catch(() => ({}));
@@ -310,7 +311,7 @@ export async function sendToQaBrowser(text: string, rules?: string, fresh = fals
   if (!id || state.busy || !text.trim()) return;
   set({ busy: true, waiting: false, error: null });
   try {
-    const res = await fetch(`${BASE}/sessions/${id}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, rules, fresh }) });
+    const res = await authorizedFetch(`${BASE}/sessions/${id}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, rules, fresh }) });
     if (!res.ok || !res.body) {
       const body = await res.json().catch(() => ({}));
       if (res.status === 404) set({ sessionId: null });

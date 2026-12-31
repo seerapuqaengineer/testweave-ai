@@ -1,16 +1,12 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { createDemoEcommerceProject } from '../data/demoEcommerceProject';
-import {
-  createDemoPortfolioProjects,
-  createDemoProjectByKeyOrId,
-} from '../data/demoPortfolioProjects';
+import { createDemoProjectByKeyOrId } from '../data/demoPortfolioProjects';
 import {
   acceptLocalInvitationByToken,
   completeLocalPasswordReset,
   createLocalAdminAccount,
   createLocalProject,
   createLocalProjectInvitations,
-  DEFAULT_ADMIN_USERNAME,
   deleteLocalAdminAccount,
   deleteLocalProject,
   fetchLocalAdminAccounts,
@@ -44,22 +40,6 @@ import type {
 import type { QAProject } from '../types/qa';
 import { migrateProjectToV2 } from '../utils/migrateProject';
 
-export const DEMO_ADMIN_SUPABASE_EMAIL =
-  (import.meta.env.VITE_DEMO_ADMIN_EMAIL as string | undefined)?.trim().toLowerCase() ||
-  'admin@testweave.ai';
-
-let inFlightDemoSeed: Promise<ProjectWithRole[]> | null = null;
-
-function isDemoAdminSupabaseUser(user: {
-  email?: string | null;
-  user_metadata?: Record<string, unknown>;
-}): boolean {
-  const email = (user.email ?? '').trim().toLowerCase();
-  return (
-    email === DEMO_ADMIN_SUPABASE_EMAIL || user.user_metadata?.is_demo_admin === true
-  );
-}
-
 export function isLocalWorkspaceSessionActive(): boolean {
   return !isSupabaseConfigured || !supabase;
 }
@@ -85,23 +65,20 @@ export async function getActiveSessionUser(): Promise<UserProfile | null> {
       typeof session.user.user_metadata?.full_name === 'string'
         ? session.user.user_metadata.full_name
         : '';
-    const isDemoAdmin = isDemoAdminSupabaseUser(session.user);
     const metaUsername =
       typeof session.user.user_metadata?.username === 'string'
         ? session.user.user_metadata.username
-        : isDemoAdmin
-          ? DEFAULT_ADMIN_USERNAME
-          : undefined;
+        : undefined;
 
     return {
       id: session.user.id,
       fullName:
         profileRow?.full_name ||
         metaName ||
-        (isDemoAdmin ? 'Demo Admin' : (session.user.email ?? '').split('@')[0] || 'User'),
+        (session.user.email ?? '').split('@')[0] ||
+        'User',
       email: profileRow?.email || session.user.email || '',
       ...(metaUsername ? { username: metaUsername } : {}),
-      ...(isDemoAdmin ? { isWorkspaceAdmin: true } : {}),
       createdAt: profileRow?.created_at || session.user.created_at || new Date().toISOString(),
     };
   }
@@ -184,28 +161,15 @@ export async function signInAccount(params: {
   const cleanId = (params.identifier ?? params.email ?? '').trim().toLowerCase();
 
   if (useSupabaseForSession() && supabase) {
-    // Map the "admin" demo username to its real Supabase Auth email.
-    const isDemoAdminLogin =
-      cleanId === DEFAULT_ADMIN_USERNAME || cleanId === DEMO_ADMIN_SUPABASE_EMAIL;
-    const authEmail =
-      cleanId === DEFAULT_ADMIN_USERNAME ? DEMO_ADMIN_SUPABASE_EMAIL : cleanId;
-
-    if (!authEmail.includes('@')) {
-      throw new Error(
-        'Please sign in with your registered email address and password, or use "admin" for demo access.',
-      );
+    if (!cleanId.includes('@')) {
+      throw new Error('Please sign in with your email address and password.');
     }
 
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: authEmail,
+      email: cleanId,
       password: params.password,
     });
     if (error) {
-      if (isDemoAdminLogin && /invalid login credentials/i.test(error.message)) {
-        throw new Error(
-          `Demo admin account (${DEMO_ADMIN_SUPABASE_EMAIL}) is not seeded in Supabase yet or the password does not match. Run supabase/seed_demo_admin.sql in your Supabase SQL Editor, then sign in again.`,
-        );
-      }
       if (/invalid path specified in request url/i.test(error.message)) {
         throw new Error(
           'Your Supabase URL includes an extra path (such as /rest/v1/). Set VITE_SUPABASE_URL to the base project URL only (https://<your-project-ref>.supabase.co) and reload.',
@@ -216,15 +180,14 @@ export async function signInAccount(params: {
 
     const profile = await getActiveSessionUser();
     if (!profile && data.user) {
-      const isDemoAdmin = isDemoAdminSupabaseUser(data.user);
       return {
         id: data.user.id,
         fullName:
           (typeof data.user.user_metadata?.full_name === 'string' &&
             data.user.user_metadata.full_name) ||
-          (isDemoAdmin ? 'Demo Admin' : (data.user.email ?? '').split('@')[0] || 'User'),
-        email: data.user.email ?? authEmail,
-        ...(isDemoAdmin ? { username: DEFAULT_ADMIN_USERNAME, isWorkspaceAdmin: true } : {}),
+          (data.user.email ?? '').split('@')[0] ||
+          'User',
+        email: data.user.email ?? cleanId,
         createdAt: data.user.created_at ?? new Date().toISOString(),
       };
     }
@@ -312,60 +275,17 @@ function formatSupabaseQueryError(message: string): string {
   return message;
 }
 
-async function ensureDemoPortfolioInSupabase(
-  userId: string,
-  existingProjects: ProjectWithRole[],
-): Promise<ProjectWithRole[]> {
-  const existingKeys = new Set(existingProjects.map((item) => item.project.key.toUpperCase()));
-  const missingProjects = createDemoPortfolioProjects().filter(
-    (proj) => !existingKeys.has(proj.key.toUpperCase()),
-  );
-  if (missingProjects.length === 0) return [];
-
-  if (!inFlightDemoSeed) {
-    inFlightDemoSeed = (async () => {
-      const createdList: ProjectWithRole[] = [];
-      for (const proj of missingProjects) {
-        try {
-          const created = await createProjectInStore(proj, userId);
-          createdList.push(created);
-          await syncNormalizedQaTablesInSupabase(created.project, userId).catch((err) => {
-            console.warn(`Background demo QA table sync warning (${proj.key}):`, err);
-          });
-        } catch (err) {
-          console.warn(`Failed to seed demo project ${proj.key} in Supabase:`, err);
-        }
-      }
-      return createdList;
-    })().finally(() => {
-      inFlightDemoSeed = null;
-    });
-  }
-  return inFlightDemoSeed;
-}
-
 export async function fetchAccessibleProjects(userId: string): Promise<ProjectWithRole[]> {
   if (useSupabaseForSession() && supabase) {
-    const [{ data: projectRows, error: projErr }, { data: authData }] = await Promise.all([
-      supabase
-        .from('projects')
-        .select(
-          'id, name, code, description, release_version, environment_urls, owner_id, created_at, updated_at',
-        )
-        .order('created_at', { ascending: false }),
-      supabase.auth.getUser(),
-    ]);
+    const { data: projectRows, error: projErr } = await supabase
+      .from('projects')
+      .select(
+        'id, name, code, description, release_version, environment_urls, owner_id, created_at, updated_at',
+      )
+      .order('created_at', { ascending: false });
 
     if (projErr) throw new Error(formatSupabaseQueryError(projErr.message));
-    const isDemoAdmin = authData.user ? isDemoAdminSupabaseUser(authData.user) : false;
-
-    if (!projectRows || projectRows.length === 0) {
-      if (isDemoAdmin) {
-        const seeded = await ensureDemoPortfolioInSupabase(userId, []);
-        return seeded;
-      }
-      return [];
-    }
+    if (!projectRows || projectRows.length === 0) return [];
 
     const projectIds = projectRows.map((p) => p.id);
 
@@ -416,13 +336,6 @@ export async function fetchAccessibleProjects(userId: string): Promise<ProjectWi
       });
       return { project, role, ownerId: row.owner_id };
     });
-
-    if (isDemoAdmin) {
-      const newlySeeded = await ensureDemoPortfolioInSupabase(userId, mapped);
-      if (newlySeeded.length > 0) {
-        return [...mapped, ...newlySeeded];
-      }
-    }
 
     return mapped;
   }

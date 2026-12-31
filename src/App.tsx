@@ -2702,23 +2702,7 @@ function WorkspaceShell({
               </div>
             )}
 
-            {activeProject ? (
-              <button
-                type="button"
-                disabled={activeProjectRole === 'viewer'}
-                title={
-                  activeProjectRole === 'viewer'
-                    ? 'Viewers have read-only access'
-                    : 'Generate Test Cases'
-                }
-                onClick={() => handleOpenGeneratorForModule()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 text-xs sm:text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">Generate Test Cases</span>
-                <span className="sm:hidden">Generate</span>
-              </button>
-            ) : (
+            {!activeProject && (
               <button
                 type="button"
                 onClick={() => setProjectModalState({ open: true, editing: null })}
@@ -2780,6 +2764,10 @@ function WorkspaceShell({
               onOpenTestDataGenerator={() => setActiveView('testdata')}
               onOpenRequirements={() => setActiveView('requirements')}
               onOpenTraceability={() => setActiveView('traceability')}
+              onStartAiTester={() => {
+                setActiveDiscoveryTab('chat');
+                navigate(`/projects/${activeProject.id}/explore?tab=chat`);
+              }}
             />
           )}
 
