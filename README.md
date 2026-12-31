@@ -22,6 +22,8 @@ QA Chat Browser (AI Explore)
 Run in browser (AI Test Cases): runs one saved case, or all selected ones in turn, in the same browser. Results go to Test Runs.
 Each case starts on the first page, logged out when a test login is saved.
 
-Optional settings in .env.local: PLAYWRIGHT_CDP_URL (cloud browser), QA_BROWSER_MODEL (default gemini-3.5-flash-lite).
+Optional settings in .env.local: PLAYWRIGHT_CDP_URL (cloud browser), QA_BROWSER_MODEL (default gemini-3.5-flash-lite),
+QA_BROWSER_FALLBACK_MODELS (comma-separated, tried in order while the first is at its limit or busy; default
+gemini-3.1-flash-lite, gemini-3.6-flash, gemini-3.7-flash, gemini-3.8-flash; "off" to disable).
 The code is in server/qaBrowserSession.ts (browser and AI), src/services/qaBrowserStore.ts, src/components/QaChatBrowserPanel.tsx,
 src/components/QaReviewPanel.tsx and src/utils/qaBrowserCase.ts (saving).

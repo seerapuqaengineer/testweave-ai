@@ -21,6 +21,13 @@ import { chromium, request as standaloneRequest, type Browser, type BrowserConte
 import { isValidCdpUrl } from './playwrightBridge.ts';
 
 const MODEL = () => process.env.QA_BROWSER_MODEL?.trim() || 'gemini-3.5-flash-lite';
+/** Tried in this order while the ones before are at their limit or busy: every Gemini model has its own free limits.
+ *  Left out on purpose: Helium, Hydrogen and 3.5 Flash took 20 seconds or more for one click. */
+const NEXT_MODELS = 'gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.7-flash,gemini-3.8-flash';
+const MODELS = () => {
+  const next = process.env.QA_BROWSER_FALLBACK_MODELS?.trim() || NEXT_MODELS;
+  return next.toLowerCase() === 'off' ? [MODEL()] : [...new Set([MODEL(), ...next.split(',').map((m) => m.trim()).filter(Boolean)])];
+};
 const MAX_ACTIONS = 40;
 const MAX_SESSIONS = 3;
 const IDLE_MS = 30 * 60_000;
@@ -760,38 +767,60 @@ function forgetOldPages(history: Content[]) {
   }
 }
 
-/** Calls Gemini again after a short wait when it is busy or the per-minute limit is reached. */
-async function withRetry<T>(run: () => Promise<T>, onWait: (seconds: number) => void, stopped: () => boolean): Promise<T> {
-  for (let attempt = 0; ; attempt += 1) {
+/** Models that can't be used right now, and until when. Shared by all sessions, because the limits belong to the key. */
+const resting = new Map<string, { until: number; daily: boolean }>();
+const isResting = (model: string) => (resting.get(model)?.until ?? 0) > Date.now();
+
+/** Asks Gemini. At a limit, or when Google is busy, it moves to the next model at once and only waits when all are resting. */
+async function askGemini<T>(run: (model: string) => Promise<T>, tell: (text: string) => void, stopped: () => boolean): Promise<T> {
+  let before = '';
+  let why = '';
+  for (let attempt = 1; ; attempt += 1) {
+    const models = MODELS();
+    let model = models.find((m) => !isResting(m));
+    if (!model) {
+      model = models.reduce((x, y) => (resting.get(x)!.until <= resting.get(y)!.until ? x : y));
+      const { until, daily } = resting.get(model)!;
+      if (daily) throw new Error('429 RESOURCE_EXHAUSTED per day');
+      if (until - Date.now() > 3_000) tell(`${models.length > 1 ? 'All Gemini models are at their limit or busy' : 'Gemini is at its limit or busy'}. Continuing in ${Math.ceil((until - Date.now()) / 1000)} seconds…`);
+      while (Date.now() < until && !stopped()) await new Promise((r) => setTimeout(r, 250));
+      if (stopped()) throw new Error('Stopped');
+    } else if (before && model !== before) {
+      tell(`${before} ${why}. Continuing with ${model}…`);
+    }
+
+    // No point in waiting long for a slow answer while another model is free
+    const patience = models.some((m) => m !== model && !isResting(m)) ? 15_000 : GEMINI_TIMEOUT;
+    let timer: NodeJS.Timeout | undefined;
     try {
-      let timer: NodeJS.Timeout | undefined;
-      const limit = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('UNAVAILABLE: Gemini did not answer in time')), GEMINI_TIMEOUT); });
-      try {
-        return await Promise.race([run(), limit]);
-      } finally {
-        clearTimeout(timer);
-      }
+      const limit = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('UNAVAILABLE: Gemini did not answer in time')), patience); });
+      return await Promise.race([run(model), limit]);
     } catch (err) {
+      if (stopped()) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       const limited = /429|RESOURCE_EXHAUSTED/.test(msg);
-      // A used-up daily quota will not come back in a minute
-      if (attempt >= 2 || (limited && /per ?day/i.test(msg)) || !(limited || /500|503|UNAVAILABLE|high demand|fetch failed/i.test(msg))) throw err;
+      const busy = /500|503|UNAVAILABLE|high demand|fetch failed/i.test(msg);
+      const gone = /404|NOT_FOUND/.test(msg) && model !== MODEL();
+      if (attempt >= models.length + 4 || !(limited || busy || gone)) throw err;
+      // A used-up daily quota does not come back in a minute, so look again in an hour
+      const daily = limited && /per ?day/i.test(msg);
       const asked = Number(/retry(?:Delay"?:\s*"?| in )(\d+(?:\.\d+)?)/i.exec(msg)?.[1] ?? 0);
-      const wait = limited ? Math.min(65, Math.max(5, Math.ceil(asked) + 1 || 20)) : 1.5 * (attempt + 1);
-      if (limited) onWait(wait);
-      const end = Date.now() + wait * 1000;
-      while (Date.now() < end && !stopped()) await new Promise((r) => setTimeout(r, 250));
-      if (stopped()) throw new Error('Stopped');
+      const seconds = daily || gone ? 3_600 : limited ? Math.min(65, Math.max(5, Math.ceil(asked) + 1 || 20)) : models.indexOf(model) > 1 ? 300 : /in time/.test(msg) ? 30 : 2 * attempt;
+      resting.set(model, { until: Date.now() + seconds * 1000, daily });
+      before = model;
+      why = limited ? 'is at its limit' : gone ? 'is not available' : 'is busy';
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
 
-const think = (s: Session, ai: GoogleGenAI) => withRetry(
-  async () => {
+const think = (s: Session, ai: GoogleGenAI) => askGemini(
+  async (model) => {
     const slow = setTimeout(() => s.send?.('note', { text: 'Gemini is slow right now. Still waiting for its answer…' }), 6_000);
     try {
       return await ai.models.generateContent({
-        model: MODEL(),
+        model,
         contents: s.history,
         config: { systemInstruction: instructions(s), tools: TOOLS as never, temperature: 0.2 },
       });
@@ -799,12 +828,12 @@ const think = (s: Session, ai: GoogleGenAI) => withRetry(
       clearTimeout(slow);
     }
   },
-  (wait) => s.send?.('note', { text: `Gemini's per-minute limit is reached. Continuing in ${wait} seconds…` }),
+  (text) => s.send?.('note', { text }),
   () => s.stop,
 );
 
 function geminiProblem(msg: string): string | null {
-  if (/429|RESOURCE_EXHAUSTED/.test(msg)) return /per ?day/i.test(msg) ? 'Your Gemini key has used up its limit for today. Use a key with billing turned on, or try tomorrow.' : 'The Gemini limit was reached. Wait a minute and try again.';
+  if (/429|RESOURCE_EXHAUSTED/.test(msg)) return /per ?day/i.test(msg) ? 'Your Gemini key has used up its limit for today. Use a key with billing turned on, or try tomorrow.' : `The Gemini limit was reached${MODELS().length > 1 ? ' on all models' : ''}. Wait a minute and try again.`;
   if (/API key|UNAUTHENTICATED|401|403/.test(msg)) return 'Gemini did not accept the API key. Check GEMINI_API_KEY in .env.local.';
   return null;
 }
@@ -894,8 +923,8 @@ async function reviewSession(ai: GoogleGenAI, session: Record<string, unknown>) 
   const known = new Map(steps.map((x) => [Number(x.n), x]));
   const existing = new Set((Array.isArray(session.existingRequirements) ? session.existingRequirements : []).map((x) => String((x as { id?: string })?.id)));
   const haveCases = new Set((Array.isArray(session.existingCases) ? session.existingCases : []).map((x) => String(x).trim().toLowerCase()));
-  const res = await withRetry(() => ai.models.generateContent({
-    model: MODEL(),
+  const res = await askGemini((model) => ai.models.generateContent({
+    model,
     contents: [{ role: 'user', parts: [{ text: `SESSION\n${JSON.stringify(session).slice(0, 120_000)}` }] }],
     config: { systemInstruction: REVIEW_PROMPT, responseMimeType: 'application/json', responseSchema: REVIEW_SCHEMA as never, temperature: 0.2 },
   }), () => {}, () => false);
