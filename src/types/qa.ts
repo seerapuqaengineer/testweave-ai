@@ -337,6 +337,13 @@ export interface StructuredStep {
 export interface TestCaseSyncMeta {
   externalSpecPath?: string;
   externalLine?: number;
+  /** Full title of the team's own test this case belongs to. Set only for tests that live in their code. */
+  externalTitle?: string;
+  /** Fingerprints of the steps in the code, and of the text of the case, when it was last taken over */
+  stepsHash?: string;
+  textHash?: string;
+  /** The code could not be read completely. A run that passes fills in the steps. */
+  partlyRead?: boolean;
   lastSyncedAt?: string;
   lastSyncedHash?: string;
   syncState?: 'in-sync' | 'studio-ahead' | 'repo-ahead' | 'conflict';
@@ -809,6 +816,8 @@ export interface AutomationScenarioResult {
   errorMessage?: string;
   healedEventId?: string;
   logs: string[];
+  /** File and full title, for the team's own tests */
+  key?: string;
 }
 
 export interface AutomationRunRecord {
@@ -839,6 +848,20 @@ export interface ProjectAutomationWorkspace {
   framework: AutomationFrameworkKind;
   architecture: FrameworkArchitecture;
   localProjectPath: string;
+  /** The team's own Playwright project */
+  existing?: {
+    folder: string;
+    version: string;
+    baseUrl: string;
+    /** Names under projects in playwright.config */
+    projects: string[];
+    checkedAt: string;
+    tests: number;
+    /** Their config also picks up the tests TestWeave writes into their folder */
+    seesOwn?: boolean;
+    previousFolder: string;
+    previousFramework: AutomationFrameworkKind;
+  };
   lastSyncedAt?: string;
   lastManualSyncAt?: string;
   syncMethod?: 'local-folder' | 'bundle-export' | 'vscode-uri';
@@ -892,6 +915,8 @@ export interface DiscoveredLocator {
   verificationStatus?: LocatorVerificationStatus;
   lastHealedAt?: string;
   previousSelector?: string;
+  /** Where it is in the team's own code, e.g. pages/login.page.ts#LoginPage.email */
+  codeRef?: string;
 }
 
 export interface DiscoveredFunctionGroup {
@@ -916,6 +941,8 @@ export interface DiscoveredAppPage {
   notes?: string;
   contentHash?: string;
   lastDiscoveredAt: string;
+  /** Made from the team's own code, not by looking at the application */
+  fromCode?: boolean;
 }
 
 export interface DiscoveredFlowStep {

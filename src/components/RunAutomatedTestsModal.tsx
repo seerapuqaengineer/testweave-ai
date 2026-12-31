@@ -5,8 +5,9 @@ import { isRunning, startAutomationRun, useAutomationRun } from '../services/aut
 import type { AutomationBrowser, QAProject, TestCaseRef, TestRun } from '../types/qa';
 import { getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
 import { buildFramework, languageOf } from '../utils/framework';
+import { linkedTests } from '../utils/framework/existing';
 import { frameworkBaseUrl } from '../utils/framework/model';
-import { TestLogin } from './AutomationRunPanel';
+import { existingRunInfo, SetupChoice, TestLogin } from './AutomationRunPanel';
 import { FIELD, messageOf, PRIMARY, SECONDARY } from './AutomationStudioView';
 
 interface Props {
@@ -32,6 +33,13 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
 
   const [status, setStatus] = useState<FolderStatus | null>(null);
   const [error, setError] = useState('');
+  const existing = workspace.existing;
+  const linked = useMemo(() => linkedTests(project), [project]);
+  const has = (list: typeof linked) => run.entries.some((e) => list.some((t) => !t.todo && t.suiteId === e.suiteId && t.caseId === e.testCaseId));
+  const both = has(linked) && has(build.tests);
+  const [source, setSource] = useState<'theirs' | 'ours'>('theirs');
+  const theirs = has(linked) && (source === 'theirs' || !both);
+  const [setup, setSetup] = useState('');
   const [scope, setScope] = useState<(typeof SCOPES)[number][0]>('remaining');
   const [envId, setEnvId] = useState('');
   const [browser, setBrowser] = useState<AutomationBrowser>('Chromium');
@@ -57,8 +65,10 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
   const wanted = run.entries.filter((e) => (scope === 'all' ? true
     : scope === 'selected' ? e.suiteId === selected?.suiteId && e.testCaseId === selected.testCaseId
       : e.status === 'Not Run' || e.status === 'Fail' || e.status === 'Retest'));
-  const tests = wanted.flatMap((e) => build.tests.find((t) => !t.todo && t.suiteId === e.suiteId && t.caseId === e.testCaseId) ?? []);
-  const without = wanted.filter((e) => !tests.some((t) => t.suiteId === e.suiteId && t.caseId === e.testCaseId));
+  const codeOf = (list: typeof linked) => wanted.flatMap((e) => list.find((t) => !t.todo && t.suiteId === e.suiteId && t.caseId === e.testCaseId) ?? []);
+  const tests = codeOf(theirs ? linked : build.tests);
+  const others = codeOf(theirs ? build.tests : linked);
+  const without = wanted.filter((e) => ![...tests, ...others].some((t) => t.suiteId === e.suiteId && t.caseId === e.testCaseId));
   const env = environments.find((e) => e.id === envId);
   const baseUrl = env?.baseUrl ?? frameworkBaseUrl(project);
   const isLive = /live|prod/i.test(env?.name ?? '') || (!env && baseUrl === project.environmentUrls?.liveUrl);
@@ -68,8 +78,10 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
     setStarting(true);
     setError('');
     try {
-      await writeProject(project.id, folder, language, files);
-      await startAutomationRun(project.id, folder, { mode: 'real-local', environmentName: env?.name ?? 'Default', baseUrl, browser, headless: !headed, selfHeal: workspace.autoSelfHeal }, {
+      if (!theirs) await writeProject(project.id, folder, language, files);
+      const info = theirs ? existingRunInfo(existing!, setup, headed) : { mode: 'real-local' as const, environmentName: env?.name ?? 'Default', baseUrl, browser, headless: !headed, selfHeal: workspace.autoSelfHeal };
+      await startAutomationRun(project.id, theirs ? existing!.folder : folder, info, {
+        ...(theirs ? { existing: { project: setup } } : {}),
         tests: tests.map(({ file, name }) => ({ file, name })),
         target: { testRunId: run.id, cases: tests.map((t) => ({ suiteId: t.suiteId, testCaseId: t.caseId })), reportBugs: bugs },
       });
@@ -91,13 +103,22 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
           <button type="button" aria-label="Close" onClick={onClose} className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
         </div>
         <div className="space-y-4 p-6 text-xs text-slate-700">
-          {status && status.state !== 'ready' ? (
+          {status && status.state !== 'ready' && !theirs ? (
             <>
               <p>Create the test project in Automation Studio first. Then its tests can run from here.</p>
               <button type="button" className={PRIMARY} onClick={onOpenStudio}>Open Automation Studio</button>
             </>
           ) : status && (
             <>
+              {both && (
+                <fieldset>
+                  <legend className="font-medium">Tests from</legend>
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                    <label className="flex items-center gap-1.5"><input type="radio" name="source" checked={theirs} onChange={() => setSource('theirs')} />Your framework</label>
+                    <label className="flex items-center gap-1.5"><input type="radio" name="source" checked={!theirs} onChange={() => setSource('ours')} />TestWeave</label>
+                  </div>
+                </fieldset>
+              )}
               <fieldset>
                 <legend className="font-medium">Test cases</legend>
                 <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
@@ -106,14 +127,14 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
                   ))}
                 </div>
               </fieldset>
-              <p role="status">{tests.length} of {wanted.length} test case{wanted.length === 1 ? '' : 's'} will run.</p>
+              <p role="status">{tests.length} of {wanted.length} test case{wanted.length === 1 ? '' : 's'} will run.{others.length > 0 && ` ${others.length} more ${theirs ? 'from TestWeave' : 'in your framework'}: run ${others.length === 1 ? 'it' : 'them'} after this.`}</p>
               {without.length > 0 && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
                   <p>No code yet, so not run: {without.slice(0, 10).map((e) => e.testCaseId).join(', ')}{without.length > 10 ? ` and ${without.length - 10} more` : ''}. Their results stay as they are.</p>
                   <button type="button" className="mt-1 font-semibold underline" onClick={() => onRecordCases(without.map(({ suiteId, testCaseId }) => ({ suiteId, testCaseId })))}>Record them in the AI Tester</button> (uses AI)
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-3 font-medium">
+              {theirs ? existing!.projects.length > 1 && <div className="font-medium"><SetupChoice projects={existing!.projects} value={setup} onChange={setSetup} /></div> : <div className="grid grid-cols-2 gap-3 font-medium">
                 <label>Environment
                   <select className={`${FIELD} mt-1`} value={envId} onChange={(e) => setEnvId(e.target.value)}>
                     <option value="">Default ({frameworkBaseUrl(project)})</option>
@@ -125,9 +146,9 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
                     <option value="Chromium">Chromium</option><option value="Firefox">Firefox</option><option value="WebKit">WebKit (Safari)</option>
                   </select>
                 </label>
-              </div>
-              {isLive && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">This is your live site. The tests will really click, fill in and save things there.</p>}
-              {missing.length > 0 && <TestLogin key={missing.join()} projectId={project.id} names={missing} folder={folder} onSaved={refresh} />}
+              </div>}
+              {!theirs && isLive && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">This is your live site. The tests will really click, fill in and save things there.</p>}
+              {!theirs && missing.length > 0 && <TestLogin key={missing.join()} projectId={project.id} names={missing} folder={folder} onSaved={refresh} />}
               <label className="flex items-center gap-2"><input type="checkbox" checked={headed} onChange={(e) => setHeaded(e.target.checked)} />Show the browser</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={bugs} onChange={(e) => setBugs(e.target.checked)} />Create a bug report for each failed test</label>
             </>
@@ -138,7 +159,7 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
         </div>
         <div className="flex justify-end gap-2 border-t border-slate-200 px-6 py-4">
           <button type="button" className={SECONDARY} onClick={onClose}>Cancel</button>
-          <button type="button" className={PRIMARY} disabled={starting || busyElsewhere || status?.state !== 'ready' || !tests.length || missing.length > 0} onClick={() => void start()}>
+          <button type="button" className={PRIMARY} disabled={starting || busyElsewhere || !status || (!theirs && status.state !== 'ready') || !tests.length || missing.length > 0} onClick={() => void start()}>
             {starting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}Run {tests.length || ''} test{tests.length === 1 ? '' : 's'}
           </button>
         </div>

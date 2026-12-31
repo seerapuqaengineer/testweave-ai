@@ -31,11 +31,22 @@ function kindOf(path: string): AutomationFrameworkFile['kind'] {
   return path.startsWith('support/') || path === 'conftest.py' ? 'helper' : 'config';
 }
 
+/** Inside the team's own project: only our tests, with their Playwright and without a second package list or workflow. */
+function insideExisting<T extends { path: string; content: string }>(files: T[], extension: string): T[] {
+  const run = `npx playwright test --config testweave/playwright.config.${extension}`;
+  return files.filter((f) => !f.path.startsWith('.github/')).map((f) => {
+    if (f.path === 'package.json') return { ...f, content: `${JSON.stringify({ private: true, type: 'commonjs' }, null, 2)}\n` };
+    if (f.path === 'README.md') return { ...f, content: `# Tests written by TestWeave AI\n\nThey use the Playwright of the project around this folder and leave its own tests alone. Run them from the project folder:\n\n\`\`\`bash\n${run}\n\`\`\`\n\nTestWeave updates a file only while it is unchanged since TestWeave wrote it. Test logins are read from \`testweave/.env\`, which is not committed.\n` };
+    return f;
+  });
+}
+
 /** The whole test project for the saved test cases and locators. The same input always gives the same files. No AI. */
 export function buildFramework(project: QAProject, language: FrameworkLanguage = languageOf(project.automationWorkspace?.framework)): FrameworkBuild {
   const model = buildModel(project);
   const python = language === 'playwright-python';
-  const files = (python ? pythonFiles(model) : language === 'playwright-js' ? javascriptFiles(model) : typescriptFiles(model)).map((f): AutomationFrameworkFile => ({
+  const written = python ? pythonFiles(model) : language === 'playwright-js' ? javascriptFiles(model) : typescriptFiles(model);
+  const files = (project.automationWorkspace?.existing && !python ? insideExisting(written, language === 'playwright-js' ? 'js' : 'ts') : written).map((f): AutomationFrameworkFile => ({
     path: f.path,
     content: f.content,
     kind: kindOf(f.path),

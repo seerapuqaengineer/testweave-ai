@@ -9,7 +9,32 @@ export interface ReportResult {
   durationMs: number;
   errorMessage?: string;
   healed?: Array<{ page: string; name: string; selector: string; healed: string }>;
+  /** Titles of the describe blocks around the test, in an imported report */
+  groups?: string[];
+  /** File and full title, for the team's own tests */
+  key?: string;
+  /** What a test did, when its code could not be read completely */
+  recorded?: { steps: ExistingStep[]; locators: string[] };
 }
+
+export interface ExistingStep { check: boolean; text: string }
+
+export interface ExistingTest {
+  key: string; file: string; line: number; titles: string[]; tags: string[]; skipped: boolean;
+  steps: ExistingStep[]; locators: string[];
+  /** What could not be followed in its code */
+  unread: string[];
+}
+
+/** What was read from the team's own Playwright project. */
+export interface ExistingScan {
+  folder: string; config: string; version: string; language: 'playwright-ts' | 'playwright-js'; projects: string[]; baseUrl: string; seesOwn: boolean;
+  tests: ExistingTest[];
+  pages: Array<{ key: string; title: string; route: string; locators: Array<{ ref: string; label: string; code: string; elementType: string; tier: 'data-testid' | 'role' | 'label' | 'placeholder' | 'semantic-css' }> }>;
+  errors: string[];
+}
+
+export interface WrittenScenario { existingId?: string; title: string; description: string; module: string; priority: 'P0' | 'P1' | 'P2' | 'P3'; acceptanceCriteria: string[]; cases: string[] }
 
 export interface FileChanges { added: string[]; updated: string[]; kept: string[]; removed: string[] }
 
@@ -42,8 +67,8 @@ interface ProjectFile { path: string; content: string }
 /** Thrown when TestWeave runs on a server, which can't reach a folder on the tester's computer. */
 export class NotOnThisComputer extends Error {}
 
-async function call<T>(name: string, body: object): Promise<T> {
-  const res = await authorizedFetch(`/api/automation/project/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function call<T>(name: string, body: object, area = 'project/'): Promise<T> {
+  const res = await authorizedFetch(`/api/automation/${area}${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (res.status === 403) throw new NotOnThisComputer(data?.error || 'This works only on the computer TestWeave runs on.');
   // Our own answers always carry a reason, so a bare 404 means the running server is older than this page
@@ -59,5 +84,9 @@ export const startRun = (projectId: string, folder: string, options: { browser: 
 export const runState = (id: string) => call<RunState>('run-state', { id });
 export const stopRun = (id: string) => call('stop', { id });
 export const openReport = (folder: string) => call('report', { folder });
+export const readExisting = (folder: string) => call<ExistingScan>('existing-read', { folder });
+export const startExistingRun = (folder: string, options: { project: string; headed: boolean; file?: string; tests?: Array<{ file: string; name: string }> }) => call<{ id: string }>('existing-run', { folder, ...options });
+export const openExistingReport = (folder: string) => call('existing-report', { folder });
+export const writeScenarios = async (cases: object[], existing: Array<{ id: string; title: string }>) => (await call<{ scenarios: WrittenScenario[] }>('scenarios', { cases, existing }, '')).scenarios;
 export const connectGit = (folder: string, remote: string) => call<{ git: GitState }>('git-connect', { folder, remote });
 export const commitGit = (folder: string, message: string, push: boolean) => call<{ committed: boolean; pushed: boolean; git: GitState }>('git-commit', { folder, message, push });

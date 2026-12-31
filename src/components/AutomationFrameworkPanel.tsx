@@ -5,33 +5,42 @@ import { isRunning, useAutomationRun } from '../services/automationRunStore';
 import { downloadPlaywrightZip } from '../services/qaAgentApi';
 import { buildSafeVsCodeUri } from '../utils/automationWorkspace';
 import { FRAMEWORK_LANGUAGES, FRAMEWORKS, languageOf, type FrameworkLanguage } from '../utils/framework';
+import { linkedTests } from '../utils/framework/existing';
+import { ExistingFrameworkSection } from './ExistingFrameworkSection';
 import { FileTree } from './FileTree';
 import { CARD, FIELD, messageOf, PRIMARY, SECONDARY, type StudioPanelProps } from './AutomationStudioView';
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export function AutomationFrameworkPanel(props: StudioPanelProps) {
-  const { project, build, language, onUpdateWorkspace, onRecordCases, onOpenCases } = props;
+  const { project, build, language, onUpdateWorkspace, onRecordCases, onOpenCases, onUpdateProject, workspace, folderInfo } = props;
+  const linked = linkedTests(project).length;
   const ready = build.tests.filter((t) => !t.todo);
   const todo = build.tests.filter((t) => t.todo);
-  const byHand = project.suites.reduce((n, s) => n + s.testCases.length, 0) - build.tests.length;
+  const byHand = project.suites.reduce((n, s) => n + s.testCases.length, 0) - build.tests.length - linked;
   const unchecked = ready.filter((t) => !t.checks);
+
+  const theirs = folderInfo.here && <ExistingFrameworkSection project={project} onUpdateProject={onUpdateProject} onOpenCases={onOpenCases} />;
 
   if (!build.tests.length) {
     return (
-      <section className={`${CARD} p-8 text-center text-sm text-slate-600`}>
-        <p>There are no test cases to automate yet. Write some, or test your application in the AI Tester and save what you did.</p>
-        <button type="button" className={`${PRIMARY} mt-4`} onClick={onOpenCases}>Open test cases</button>
-      </section>
+      <div className="space-y-5">
+        {theirs}
+        <section className={`${CARD} p-8 text-center text-sm text-slate-600`}>
+          <p>{linked ? 'All test cases come from your framework. Test cases you add with the AI Tester get code here.' : 'There are no test cases to automate yet. Write some, or test your application in the AI Tester and save what you did.'}</p>
+          {!linked && <button type="button" className={`${PRIMARY} mt-4`} onClick={onOpenCases}>Open test cases</button>}
+        </section>
+      </div>
     );
   }
 
   return (
     <div className="space-y-5">
+      {theirs}
       <section aria-label="Contents" className={`${CARD} flex flex-wrap items-center justify-between gap-4 p-5`}>
         <div>
           <p className="text-sm text-slate-900">
-            <span className="font-semibold">{ready.length} of {count(build.tests.length, 'test case')}</span> {ready.length === 1 ? 'has' : 'have'} code, using {count(build.model.pages.length, 'page')} and {count(build.model.pages.reduce((n, p) => n + p.fields.length, 0), 'saved locator')}.
+            <span className="font-semibold">{ready.length} of {count(build.tests.length, workspace.existing ? 'other test case' : 'test case')}</span> {ready.length === 1 ? 'has' : 'have'} code, using {count(build.model.pages.length, 'page')} and {count(build.model.pages.reduce((n, p) => n + p.fields.length, 0), 'saved locator')}.
           </p>
           {byHand > 0 && <p className="mt-1 text-xs text-slate-500">{count(byHand, 'test case')} marked Manual Only {byHand === 1 ? 'is' : 'are'} left out.</p>}
         </div>
@@ -47,7 +56,7 @@ export function AutomationFrameworkPanel(props: StudioPanelProps) {
               value={language}
               onChange={(e) => { const framework = languageOf(e.target.value as FrameworkLanguage); onUpdateWorkspace((ws) => ({ ...ws, framework, updatedAt: new Date().toISOString() })); }}
             >
-              {FRAMEWORK_LANGUAGES.map((l) => <option key={l.label} value={l.id ?? l.label} disabled={!l.id}>{l.label}{l.id ? '' : ' (coming soon)'}</option>)}
+              {FRAMEWORK_LANGUAGES.map((l) => <option key={l.label} value={l.id ?? l.label} disabled={!l.id || (Boolean(workspace.existing) && l.id === 'playwright-python')}>{l.label}{l.id ? '' : ' (coming soon)'}</option>)}
             </select>
           </label>
         </div>
@@ -130,7 +139,7 @@ function FolderSection({ project, workspace, language, build, files, folderInfo,
   return (
     <section aria-labelledby="folder-heading" className={`${CARD} space-y-4 p-5`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="folder-heading" className="text-sm font-semibold text-slate-900">Project folder</h2>
+        <h2 id="folder-heading" className="text-sm font-semibold text-slate-900">{workspace.existing ? 'Folder for tests written by TestWeave' : 'Project folder'}</h2>
         <button type="button" className={SECONDARY} disabled={Boolean(busy)} onClick={() => void zip()}><Download className="h-3.5 w-3.5" />Download ZIP</button>
       </div>
 
@@ -140,7 +149,7 @@ function FolderSection({ project, workspace, language, build, files, folderInfo,
         <>
           <div className="flex flex-wrap items-end gap-2">
             <label className="min-w-64 flex-1 text-xs font-medium text-slate-700">Folder on this computer
-              <input className={`${FIELD} mt-1 font-mono`} value={folder} spellCheck={false} onChange={(e) => setFolder(e.target.value)} onBlur={saveFolder} onKeyDown={(e) => { if (e.key === 'Enter') saveFolder(); }} />
+              <input className={`${FIELD} mt-1 font-mono`} value={folder} readOnly={Boolean(workspace.existing)} spellCheck={false} onChange={(e) => setFolder(e.target.value)} onBlur={saveFolder} onKeyDown={(e) => { if (e.key === 'Enter') saveFolder(); }} />
             </label>
             <button type="button" className={PRIMARY} disabled={Boolean(busy) || running || !status || status.state === 'other' || folder.trim() !== workspace.localProjectPath || (ready && !waiting && !replace.size)} onClick={() => void write()}>
               {busy === 'write' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FolderOpen className="h-3.5 w-3.5" />}{ready ? 'Update project' : 'Create project'}
@@ -169,7 +178,7 @@ function FolderSection({ project, workspace, language, build, files, folderInfo,
               <p className="mt-1 text-slate-500">Tick a file to replace your version with the new one.</p>
             </fieldset>
           )}
-          {ready && <GitSection folder={workspace.localProjectPath} folderInfo={folderInfo} busy={busy} act={act} />}
+          {ready && <GitSection folder={workspace.localProjectPath} existing={Boolean(workspace.existing)} folderInfo={folderInfo} busy={busy} act={act} />}
         </>
       )}
       {notice && <p role={notice.bad ? 'alert' : 'status'} className={`whitespace-pre-line text-xs ${notice.bad ? 'text-red-700' : 'text-emerald-700'}`}>{notice.text}</p>}
@@ -177,7 +186,7 @@ function FolderSection({ project, workspace, language, build, files, folderInfo,
   );
 }
 
-function GitSection({ folder, folderInfo, busy, act }: { folder: string; folderInfo: StudioPanelProps['folderInfo']; busy: string; act: (name: string, work: () => Promise<string>) => Promise<void> }) {
+function GitSection({ folder, existing, folderInfo, busy, act }: { folder: string; existing: boolean; folderInfo: StudioPanelProps['folderInfo']; busy: string; act: (name: string, work: () => Promise<string>) => Promise<void> }) {
   const git = folderInfo.status?.git ?? null;
   const [remote, setRemote] = useState(git?.remote ?? '');
   const [message, setMessage] = useState('');
@@ -200,7 +209,7 @@ function GitSection({ folder, folderInfo, busy, act }: { folder: string; folderI
   return (
     <div className="space-y-3 border-t border-slate-200 pt-4 text-xs">
       <h3 className="flex items-center gap-1.5 font-semibold text-slate-900"><GitBranch className="h-3.5 w-3.5" />Git</h3>
-      {git && !git.atTop ? <p className="text-slate-600">This folder is part of a larger repository{git.remote ? ` (${git.remote})` : ''}. GitHub runs workflows only from the top folder of a repository, so move <code>.github/workflows/tests.yml</code> there to use it.</p> : (
+      {git && !git.atTop ? <p className="text-slate-600">This folder is part of {existing ? 'your framework’s repository' : 'a larger repository'}{git.remote ? ` (${git.remote})` : ''}. {existing ? 'Only the files in this folder are committed from here. To run them in the cloud, add their command from README.md to your own workflow.' : <>GitHub runs workflows only from the top folder of a repository, so move <code>.github/workflows/tests.yml</code> there to use it.</>}</p> : (
         <form className="flex flex-wrap items-end gap-2" onSubmit={connect}>
           <label className="min-w-64 flex-1 font-medium text-slate-700">Repository address
             <input className={`${FIELD} mt-1 font-mono`} value={remote} placeholder="https://github.com/you/my-app-tests.git" spellCheck={false} onChange={(e) => setRemote(e.target.value)} />

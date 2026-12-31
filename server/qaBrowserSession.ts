@@ -831,7 +831,7 @@ const resting = new Map<string, { until: number; daily: boolean }>();
 const isResting = (model: string) => (resting.get(model)?.until ?? 0) > Date.now();
 
 /** Asks Gemini. At a limit, or when Google is busy, it moves to the next model at once and only waits when all are resting. */
-async function askGemini<T>(run: (model: string) => Promise<T>, tell: (text: string) => void, stopped: () => boolean): Promise<T> {
+export async function askGemini<T>(run: (model: string) => Promise<T>, tell: (text: string) => void, stopped: () => boolean): Promise<T> {
   let before = '';
   let why = '';
   for (let attempt = 1; ; attempt += 1) {
@@ -891,7 +891,7 @@ const think = (s: Session, ai: GoogleGenAI) => askGemini(
   () => s.stop,
 );
 
-function geminiProblem(msg: string): string | null {
+export function geminiProblem(msg: string): string | null {
   if (/429|RESOURCE_EXHAUSTED/.test(msg)) return /per ?day/i.test(msg) ? 'Your Gemini key has used up its limit for today. Use a key with billing turned on, or try tomorrow.' : `The Gemini limit was reached${MODELS().length > 1 ? ' on all models' : ''}. Wait a minute and try again.`;
   if (/API key|UNAUTHENTICATED|401|403/.test(msg)) return 'Gemini did not accept the API key. Check GEMINI_API_KEY in .env.local.';
   return null;

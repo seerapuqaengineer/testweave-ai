@@ -75,6 +75,8 @@ export interface FrameworkTest {
   checks: number;
   /** Settings it reads from .env, such as TEST_PASSWORD */
   envNames: string[];
+  /** Set for the team's own tests: file and full title */
+  key?: string;
 }
 
 export interface FrameworkBuild {
@@ -143,11 +145,13 @@ function pageWords(route: string): string[] {
 }
 
 function buildPages(project: QAProject): PageModel[] {
+  // Locators of the team's own page objects are only written again when a test of ours needs one
+  const used = new Set(project.suites.flatMap((s) => s.testCases.flatMap((tc) => (tc.syncMeta?.externalTitle ? [] : (tc.structuredSteps ?? []).map((x) => x.locatorId)))));
   const uniquePage = uniqueWords();
   return (project.appDiscovery?.pages ?? []).filter((p) => p.branchStatus !== 'Excluded' && p.branchStatus !== 'Skipped').flatMap((p) => {
     const uniqueField = uniqueWords();
     const fields = p.locators.flatMap((loc): Field[] => {
-      const selector = toSelector(loc.selector);
+      const selector = loc.codeRef && !used.has(loc.id) ? null : toSelector(loc.selector);
       if (!selector) return [];
       const type = loc.elementType.toLowerCase();
       const suffix = SUFFIX[type] ?? 'element';
@@ -256,7 +260,7 @@ export function buildModel(project: QAProject): FrameworkModel {
     suiteId: suite.id,
     title: suite.suiteTitle,
     words: uniqueSuite(wordsOf(suite.suiteTitle.replace(/ · (AI Tester|Smart Browser|QA Chat)$/, ''), 6).length ? wordsOf(suite.suiteTitle.replace(/ · (AI Tester|Smart Browser|QA Chat)$/, ''), 6) : ['suite']),
-    tests: suite.testCases.filter((tc) => resolveAutomationReadiness(tc) !== 'Manual Only').map((tc): TestModel => {
+    tests: suite.testCases.filter((tc) => resolveAutomationReadiness(tc) !== 'Manual Only' && !tc.syncMeta?.externalTitle).map((tc): TestModel => {
       const steps = tc.structuredSteps ?? [];
       const calls = steps.length ? steps.map((s) => toCall(s, byId, bySelector)) : [apiCall(tc)];
       const missing = calls.findIndex((c) => !c);

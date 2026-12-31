@@ -1,13 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { Download, ExternalLink, Loader2, Play, RotateCcw, Square, Upload } from 'lucide-react';
-import { openReport, saveTestSettings, writeProject } from '../services/automationProjectApi';
+import { openExistingReport, openReport, saveTestSettings, writeProject } from '../services/automationProjectApi';
 import { isRunning, startAutomationRun, stopAutomationRun, useAutomationRun } from '../services/automationRunStore';
 import { importAutomationReport } from '../services/qaAgentApi';
-import type { AutomationBrowser, AutomationRunRecord } from '../types/qa';
+import type { AutomationBrowser, AutomationRunRecord, ProjectAutomationWorkspace } from '../types/qa';
 import { exportAutomationRunToCsv, getProjectConfiguredEnvironments } from '../utils/automationWorkspace';
 import { triggerFileDownload } from '../utils/exportSuite';
+import { linkedTests } from '../utils/framework/existing';
 import { frameworkBaseUrl } from '../utils/framework/model';
-import { addFrameworkRun, matchTest, realRuns } from '../utils/framework/results';
+import { addFrameworkRun, matchTest, onePerTest, realRuns } from '../utils/framework/results';
 import { CARD, FIELD, messageOf, PRIMARY, SECONDARY, type StudioPanelProps } from './AutomationStudioView';
 
 const COLOR = { Pass: 'text-emerald-700', Healed: 'text-blue-700', Fail: 'text-red-700', Skipped: 'text-slate-500' } as const;
@@ -24,6 +25,12 @@ export function AutomationRunPanel(props: StudioPanelProps) {
   const runs = realRuns(workspace);
   const hidden = workspace.runs.length - runs.length;
 
+  const existing = workspace.existing;
+  const linked = linkedTests(project);
+  const [source, setSource] = useState<'theirs' | 'ours'>(existing ? 'theirs' : 'ours');
+  const theirs = Boolean(existing) && (source === 'theirs' || !build.tests.length);
+  const [setup, setSetup] = useState('');
+
   const [envId, setEnvId] = useState('');
   const [browser, setBrowser] = useState<AutomationBrowser>('Chromium');
   const [headed, setHeaded] = useState(false);
@@ -34,15 +41,24 @@ export function AutomationRunPanel(props: StudioPanelProps) {
   const env = environments.find((e) => e.id === envId);
   const baseUrl = env?.baseUrl ?? frameworkBaseUrl(project);
   const isLive = /live|prod/i.test(env?.name ?? '') || (!env && baseUrl === project.environmentUrls?.liveUrl);
-  const suites = [...new Map(build.tests.map((t) => [t.file, t.suiteTitle])).entries()];
-  const missing = [...new Set(build.tests.filter((t) => !file || t.file === file).flatMap((t) => t.envNames))].filter((n) => !status?.envSet.includes(n));
-  const ready = status?.state === 'ready';
+  const suites = [...new Map((theirs ? linked : build.tests).map((t) => [t.file, t.suiteTitle])).entries()];
+  const missing = theirs ? [] : [...new Set(build.tests.filter((t) => !file || t.file === file).flatMap((t) => t.envNames))].filter((n) => !status?.envSet.includes(n));
+  const ready = theirs || status?.state === 'ready';
+  const failedBefore = new Set(runs[0]?.results.flatMap((r) => (r.key && r.status === 'Fail' ? [r.key] : [])));
+  const failedLinked = linked.filter((t) => failedBefore.has(t.key!));
+  const lastWasTheirs = Boolean(runs[0]?.results.some((r) => r.key));
+  const canRepeat = runs[0]?.executionMode === 'real-local' && runs[0].failed > 0 && lastWasTheirs === theirs && (!theirs || failedLinked.length > 0);
   const shown = runs.find((r) => r.id === openRun) ?? runs[0];
 
   const start = async (lastFailed: boolean) => {
     setBusy(true);
     setError('');
     try {
+      if (theirs) {
+        await startAutomationRun(project.id, existing!.folder, existingRunInfo(existing!, setup, headed), { existing: { project: setup }, ...(lastFailed ? { tests: failedLinked.map(({ file: f, name }) => ({ file: f, name })) } : { file }) });
+        setOpenRun('');
+        return;
+      }
       // Always run the current test cases. Files the tester edited are kept.
       await writeProject(project.id, workspace.localProjectPath, language, files);
       await startAutomationRun(project.id, workspace.localProjectPath, { mode: 'real-local', environmentName: env?.name ?? 'Default', baseUrl, browser, headless: !headed, selfHeal: workspace.autoSelfHeal }, lastFailed ? { lastFailed } : { file });
@@ -60,10 +76,10 @@ export function AutomationRunPanel(props: StudioPanelProps) {
     setError('');
     try {
       const report = await importAutomationReport({ rawContent: await picked.text(), fileName: picked.name });
-      const known = report.results.filter((r) => matchTest(build.tests, r)).length;
+      const known = report.results.filter((r) => matchTest([...build.tests, ...linked], r)).length;
       if (!known) throw new Error('None of the tests in this report belong to this project. Check the language and choose results.json or junit.xml from the test-report download.');
       const now = new Date();
-      onUpdateProject((p) => addFrameworkRun(p, build, report.results, {
+      onUpdateProject((p) => addFrameworkRun(p, build, onePerTest([...build.tests, ...linked], report.results), {
         mode: 'real-ci-import', environmentName: 'Cloud', baseUrl: frameworkBaseUrl(p), browser: 'Chromium', headless: true, selfHeal: true,
         startedAt: new Date(now.getTime() - report.totalDurationMs).toISOString(), finishedAt: now.toISOString(),
       }));
@@ -85,13 +101,21 @@ export function AutomationRunPanel(props: StudioPanelProps) {
       ) : (
         <section aria-labelledby="run-heading" className={`${CARD} space-y-4 p-5`}>
           <h2 id="run-heading" className="text-sm font-semibold text-slate-900">Run on this computer</h2>
+          {existing && build.tests.length > 0 && (
+            <fieldset className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
+              <legend className="sr-only">Which tests</legend>
+              <label className="flex items-center gap-1.5"><input type="radio" name="source" checked={theirs} onChange={() => { setSource('theirs'); setFile(''); }} />Your framework ({linked.length})</label>
+              <label className="flex items-center gap-1.5"><input type="radio" name="source" checked={!theirs} onChange={() => { setSource('ours'); setFile(''); }} />Tests from TestWeave ({build.tests.filter((t) => !t.todo).length})</label>
+            </fieldset>
+          )}
           <div className="grid gap-3 text-xs font-medium text-slate-700 sm:grid-cols-3">
             <label>Tests
               <select className={`${FIELD} mt-1`} value={file} onChange={(e) => setFile(e.target.value)}>
                 <option value="">All test suites</option>
-                {suites.map(([path, title]) => <option key={path} value={path}>{title}</option>)}
+                {suites.map(([path, title]) => <option key={path} value={path}>{title}{theirs ? ` (${path})` : ''}</option>)}
               </select>
             </label>
+            {theirs ? existing!.projects.length > 1 && <SetupChoice projects={existing!.projects} value={setup} onChange={setSetup} /> : <>
             <label>Environment
               <select className={`${FIELD} mt-1`} value={envId} onChange={(e) => setEnvId(e.target.value)}>
                 <option value="">Default ({frameworkBaseUrl(project)})</option>
@@ -103,8 +127,10 @@ export function AutomationRunPanel(props: StudioPanelProps) {
                 <option value="Chromium">Chromium</option><option value="Firefox">Firefox</option><option value="WebKit">WebKit (Safari)</option>
               </select>
             </label>
+            </>}
           </div>
-          {isLive && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">This is your live site. The tests will really click, fill in and save things there.</p>}
+          {theirs && <p className="text-xs text-slate-600">Uses the settings of your own project{existing!.baseUrl ? <> and tests <span className="font-mono">{existing!.baseUrl}</span></> : ''}. Results go to the linked test cases.</p>}
+          {!theirs && isLive && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">This is your live site. The tests will really click, fill in and save things there.</p>}
           {missing.length > 0 && <TestLogin key={missing.join()} projectId={project.id} names={missing} folder={workspace.localProjectPath} onSaved={refresh} />}
           <div className="flex flex-wrap items-center gap-3">
             {running ? (
@@ -112,11 +138,11 @@ export function AutomationRunPanel(props: StudioPanelProps) {
             ) : (
               <button type="button" className={PRIMARY} disabled={busy || missing.length > 0} onClick={() => void start(false)}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}Run tests</button>
             )}
-            {!running && runs[0]?.executionMode === 'real-local' && runs[0].failed > 0 && <button type="button" className={SECONDARY} disabled={busy || missing.length > 0} onClick={() => void start(true)}><RotateCcw className="h-3.5 w-3.5" />Run failed tests again</button>}
-            {status?.hasReport && !running && <button type="button" className={SECONDARY} onClick={() => { setError(''); openReport(workspace.localProjectPath).catch((err) => setError(messageOf(err))); }}><ExternalLink className="h-3.5 w-3.5" />Open full report</button>}
+            {!running && canRepeat && <button type="button" className={SECONDARY} disabled={busy || missing.length > 0} onClick={() => void start(true)}><RotateCcw className="h-3.5 w-3.5" />Run failed tests again</button>}
+            {(theirs ? lastWasTheirs : status?.hasReport) && !running && <button type="button" className={SECONDARY} onClick={() => { setError(''); (theirs ? openExistingReport(existing!.folder) : openReport(workspace.localProjectPath)).catch((err) => setError(messageOf(err))); }}><ExternalLink className="h-3.5 w-3.5" />Open full report</button>}
             <label className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" checked={headed} onChange={(e) => setHeaded(e.target.checked)} />Show the browser</label>
           </div>
-          <p className="text-xs text-slate-500">The first run also installs Playwright and a browser, which can take a few minutes. Running tests uses no AI.</p>
+          <p className="text-xs text-slate-500">{existing ? 'Running tests uses no AI.' : 'The first run also installs Playwright and a browser, which can take a few minutes. Running tests uses no AI.'}</p>
         </section>
       )}
 
@@ -154,13 +180,17 @@ export function AutomationRunPanel(props: StudioPanelProps) {
       </section>
 
       <section aria-labelledby="cloud-heading" className={`${CARD} space-y-3 p-5 text-xs text-slate-600`}>
-        <h2 id="cloud-heading" className="text-sm font-semibold text-slate-900">Run in the cloud with GitHub Actions</h2>
-        <ol className="list-decimal space-y-1 pl-4">
-          <li>Push the project to GitHub from the Framework tab. The workflow file is already in it, and the tests run on every push and pull request.</li>
-          {build.model.envNames.length > 0 && <li>In the GitHub repository, open Settings, Secrets and variables, Actions, and add {build.model.envNames.map((n, i) => <span key={n}>{i > 0 && ', '}<code>{n}</code></span>)}.</li>}
-          <li>Your application must have an address that GitHub can reach. The tests use <code>{frameworkBaseUrl(project)}</code>{/localhost|127\.0\.0\.1/.test(frameworkBaseUrl(project)) ? ', which only this computer can open. Set the variable BASE_URL in GitHub to a public address' : ''}.</li>
-          <li>To see a result here, download <code>test-report</code> from the run in GitHub and import <code>{language !== 'playwright-python' ? 'results.json' : 'junit.xml'}</code>.</li>
-        </ol>
+        <h2 id="cloud-heading" className="text-sm font-semibold text-slate-900">{existing ? 'Results from your own pipeline' : 'Run in the cloud with GitHub Actions'}</h2>
+        {existing ? (
+          <p>Your framework keeps running where it runs today. To see a result here, import its Playwright report: a JSON report (<code>--reporter=json</code>) or a JUnit report (<code>--reporter=junit</code>). Results go to the linked test cases.</p>
+        ) : (
+          <ol className="list-decimal space-y-1 pl-4">
+            <li>Push the project to GitHub from the Framework tab. The workflow file is already in it, and the tests run on every push and pull request.</li>
+            {build.model.envNames.length > 0 && <li>In the GitHub repository, open Settings, Secrets and variables, Actions, and add {build.model.envNames.map((n, i) => <span key={n}>{i > 0 && ', '}<code>{n}</code></span>)}.</li>}
+            <li>Your application must have an address that GitHub can reach. The tests use <code>{frameworkBaseUrl(project)}</code>{/localhost|127\.0\.0\.1/.test(frameworkBaseUrl(project)) ? ', which only this computer can open. Set the variable BASE_URL in GitHub to a public address' : ''}.</li>
+            <li>To see a result here, download <code>test-report</code> from the run in GitHub and import <code>{language !== 'playwright-python' ? 'results.json' : 'junit.xml'}</code>.</li>
+          </ol>
+        )}
         <div className="flex flex-wrap gap-2">
           <label className={`${SECONDARY} cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-600`}><Upload className="h-3.5 w-3.5" />Import report
             <input type="file" accept=".json,.xml" className="sr-only" onChange={(e) => { void importReport(e.target.files?.[0]); e.target.value = ''; }} />
@@ -169,6 +199,23 @@ export function AutomationRunPanel(props: StudioPanelProps) {
         </div>
       </section>
     </div>
+  );
+}
+
+/** The team's own config decides the address and the browsers, so a run only names which of its setups to use. */
+export function existingRunInfo(existing: NonNullable<ProjectAutomationWorkspace['existing']>, setup: string, headed: boolean) {
+  const browser: AutomationBrowser = /firefox/i.test(setup) ? 'Firefox' : /webkit|safari|iphone|ipad/i.test(setup) ? 'WebKit' : 'Chromium';
+  return { mode: 'real-local' as const, environmentName: setup ? `Your framework (${setup})` : 'Your framework', baseUrl: existing.baseUrl, browser, headless: !headed, selfHeal: false };
+}
+
+export function SetupChoice({ projects, value, onChange }: { projects: string[]; value: string; onChange: (name: string) => void }) {
+  return (
+    <label>Browser setup
+      <select className={`${FIELD} mt-1`} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">All in your config ({projects.length})</option>
+        {projects.map((p) => <option key={p} value={p}>{p}</option>)}
+      </select>
+    </label>
   );
 }
 
@@ -216,7 +263,7 @@ function RunResults({ run, screenshots, onOpenHealing }: { run: AutomationRunRec
       </div>
       <ul className="divide-y divide-slate-100 border-t border-slate-200">
         {list.map((r, i) => {
-          const shot = Object.entries(screenshots).find(([key]) => r.testCaseId && key.startsWith(`${r.filePath}|${r.testCaseId}:`))?.[1];
+          const shot = r.key ? screenshots[r.key] : Object.entries(screenshots).find(([key]) => r.testCaseId && key.startsWith(`${r.filePath}|${r.testCaseId}:`))?.[1];
           return (
             <li key={`${r.filePath}|${r.testCaseId}|${i}`} className="px-5 py-2.5 text-xs">
               <div className="flex items-baseline justify-between gap-3">
@@ -228,7 +275,7 @@ function RunResults({ run, screenshots, onOpenHealing }: { run: AutomationRunRec
                   <summary className="cursor-pointer text-slate-500">Details</summary>
                   {r.errorMessage && <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-red-50 p-2 font-mono text-[11px] text-red-900">{r.errorMessage}</pre>}
                   {r.logs.map((l) => <p key={l} className="mt-1 break-all font-mono text-[11px] text-blue-900">{l}</p>)}
-                  {shot && <img src={shot} alt={`Screen when ${r.testCaseId} failed`} className="mt-2 max-h-80 rounded border border-slate-200" />}
+                  {shot && <img src={shot} alt={`Screen when ${r.testCaseId || r.title} failed`} className="mt-2 max-h-80 rounded border border-slate-200" />}
                 </details>
               )}
             </li>

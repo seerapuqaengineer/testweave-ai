@@ -166,6 +166,12 @@ export function TestCaseInspector({
           />
         ) : (
           <div className="space-y-6">
+            {testCase.syncMeta?.externalTitle && (
+              <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                From your framework: <span className="break-all font-mono text-slate-800">{testCase.syncMeta.externalSpecPath}{testCase.syncMeta.externalLine ? `:${testCase.syncMeta.externalLine}` : ''}</span>.
+                {testCase.syncMeta.partlyRead ? ' Its code could not be read completely. When it passes in Automation Studio, the missing steps are filled in.' : ' Change the test there, then check for changes in Automation Studio.'}
+              </p>
+            )}
             {testCase.preconditions.length > 0 && (
               <Section title="Before you start">
                 <ul className="list-disc space-y-1 pl-4 text-sm leading-relaxed text-slate-700">

@@ -5,6 +5,7 @@ import type { Express, Request, Response } from 'express';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { describeProject, existingArgs, findExisting, FrameworkProblem, playwrightCli, readRaw, readResults, reportFolder, secretsOf, type ExistingProject, type ExistingResult } from './existingFramework.ts';
 import { parseJUnitXmlReport, parsePlaywrightJsonReport, type ParsedLocalReport } from './reportParsers.ts';
 import { environmentForTests, onlyFromThisComputer } from './requestAccess.ts';
 import { LoginProblem, loginSettings, saveLogin } from './testLogins.ts';
@@ -173,9 +174,9 @@ function syncLogins(folder: string, files: ProjectFile[], projectId: unknown) {
 
 // --- Commands ---
 
-function command(binary: string, args: string[], cwd: string, timeout = 60_000): Promise<{ code: number; out: string; err: string }> {
+function command(binary: string, args: string[], cwd: string, timeout = 60_000, extra: NodeJS.ProcessEnv = {}): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
-    const child = spawn(binary, args, { cwd, shell: false, env: { ...environmentForTests(), GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes' } });
+    const child = spawn(binary, args, { cwd, shell: false, env: { ...environmentForTests(), GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes', ...extra } });
     let out = '';
     let err = '';
     const timer = setTimeout(() => child.kill('SIGTERM'), timeout);
@@ -225,7 +226,9 @@ interface Run {
   error?: string;
   startedAt: string;
   finishedAt?: string;
-  report?: ParsedLocalReport & { screenshots: Record<string, string> };
+  /** Set when these are the team's own tests and not the ones TestWeave writes */
+  existing?: ExistingProject;
+  report?: Omit<ParsedLocalReport, 'results'> & { results: Array<ParsedLocalReport['results'][number] | ExistingResult> } & { screenshots: Record<string, string> };
   /** Never shown in the log or in an error message */
   secrets: string[];
   child?: ChildProcess;
@@ -235,9 +238,15 @@ const isActive = (r: Run) => r.status === 'installing' || r.status === 'running'
 // eslint-disable-next-line no-control-regex
 const plain = (text: string) => text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '');
 
-function killTree(child: ChildProcess | undefined) {
+function killTree(child: ChildProcess | undefined, gently = false) {
   if (!child?.pid || child.exitCode !== null) return;
   try {
+    if (gently && process.platform !== 'win32') {
+      // Lets Playwright stop a web server it started
+      process.kill(-child.pid, 'SIGINT');
+      setTimeout(() => killTree(child), 5_000).unref();
+      return;
+    }
     // The browsers and workers are in the same process group
     if (process.platform === 'win32') child.kill();
     else process.kill(-child.pid, 'SIGTERM');
@@ -261,7 +270,9 @@ function step(run: Run, binary: string, args: string[], env: NodeJS.ProcessEnv =
   });
 }
 
-const nodeCli = (folder: string) => path.join(folder, 'node_modules', '@playwright', 'test', 'cli.js');
+/** Tests that TestWeave adds to an existing project use the Playwright of that project. */
+const insideExisting = (folder: string) => path.basename(folder) === 'testweave' && !/"@playwright\/test"/.test(readInside(folder, 'package.json') ?? '"@playwright/test"');
+const nodeCli = (folder: string) => (insideExisting(folder) && playwrightCli(folder)) || path.join(folder, 'node_modules', '@playwright', 'test', 'cli.js');
 const python = (folder: string) => path.join(folder, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
 
 /** Installs what the project lists, the first time and whenever the list changes. */
@@ -271,7 +282,9 @@ async function install(run: Run, browser: string) {
   const mark = path.join(run.folder, node ? 'node_modules' : '.venv', '.testweave-installed');
   const need = sha(fs.readFileSync(list, 'utf8'));
   const tool = node ? nodeCli(run.folder) : python(run.folder);
-  if (!fs.existsSync(tool) || !fs.existsSync(mark) || fs.readFileSync(mark, 'utf8') !== need) {
+  if (insideExisting(run.folder)) {
+    if (!fs.existsSync(tool)) throw new Problem('Playwright is not installed in your project. Install its packages first.');
+  } else if (!fs.existsSync(tool) || !fs.existsSync(mark) || fs.readFileSync(mark, 'utf8') !== need) {
     if (node) {
       if (await step(run, 'npm', ['install', '--no-audit', '--no-fund']) !== 0) throw new Problem('npm install did not work. See the log.');
     } else {
@@ -352,6 +365,56 @@ async function execute(run: Run, o: { browser: string; headed: boolean; selfHeal
   }
 }
 
+async function executeExisting(run: Run, p: ExistingProject, o: { tests: ChosenTest[]; project: string; headed: boolean; file: string }) {
+  const timer = setTimeout(() => { run.error = 'The run took longer than 30 minutes and was stopped.'; run.status = 'stopped'; killTree(run.child, true); }, RUN_LIMIT_MS);
+  try {
+    const out = reportFolder(p.folder);
+    const file = path.join(out, 'run.json');
+    fs.rmSync(file, { force: true });
+    fs.rmSync(path.join(out, 'html'), { recursive: true, force: true });
+    const code = await step(run, process.execPath, [
+      p.cli, ...existingArgs(p, ['list', 'html']), ...(o.project ? [`--project=${o.project}`] : []), ...(o.headed ? ['--headed'] : []),
+      ...(o.tests.length ? selection('playwright-ts', o.tests.map((t) => ({ ...t, name: t.name.replaceAll(' › ', ' ') }))) : o.file ? [o.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')] : []),
+    ], { TESTWEAVE_REPORT: file, PLAYWRIGHT_HTML_OPEN: 'never', PLAYWRIGHT_HTML_OUTPUT_DIR: path.join(out, 'html'), PLAYWRIGHT_HTML_REPORT: path.join(out, 'html'), FORCE_COLOR: '0' });
+    if (!isActive(run)) return;
+    const raw = readRaw(file);
+    if (!raw?.results.length) throw new Problem(raw?.errors[0] || (code === 0 ? 'No tests were run. Check your project for changes, a test may have a new name.' : 'The tests could not start. See the log.'));
+    const { results, secrets } = readResults(p, raw);
+    run.secrets = secrets;
+    if (/Executable doesn't exist/.test(run.log)) run.log += '\nThe browser is not installed. Run "npx playwright install" in your project.\n';
+    const count = (s: string) => results.filter((r) => r.status === s).length;
+    const screenshots: Record<string, string> = {};
+    for (const r of results.filter((x) => x.screenshot).slice(0, 10)) {
+      const image = path.resolve(r.screenshot!);
+      if (/\.png$/.test(image) && fs.existsSync(image) && fs.statSync(image).size < 1_500_000) screenshots[r.key] = `data:image/png;base64,${fs.readFileSync(image).toString('base64')}`;
+    }
+    run.report = { passed: count('Pass'), failed: count('Fail'), skipped: count('Skipped'), results: results.map(({ screenshot: _s, ...r }) => r), screenshots };
+    run.status = 'done';
+  } catch (err) {
+    if (isActive(run)) {
+      run.status = 'error';
+      run.error = err instanceof Error ? err.message : 'The run did not work.';
+    }
+  } finally {
+    clearTimeout(timer);
+    run.finishedAt = new Date().toISOString();
+    run.child = undefined;
+  }
+}
+
+/** Lists the tests with Playwright itself. This loads the project's code, but runs no test. */
+async function listExisting(p: ExistingProject) {
+  const file = path.join(reportFolder(p.folder), `list-${crypto.randomUUID()}.json`);
+  try {
+    const r = await command(process.execPath, [p.cli, ...existingArgs(p, []), '--list'], p.folder, 90_000, { TESTWEAVE_REPORT: file, FORCE_COLOR: '0' });
+    const raw = readRaw(file);
+    if (!raw?.tests.length) throw new Problem(`Playwright could not list the tests of this project.\n${raw?.errors[0] || plain(r.err || r.out).trim().split('\n').slice(0, 8).join('\n')}`);
+    return raw;
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+}
+
 let reportServer: ChildProcess | undefined;
 process.on('exit', () => reportServer?.kill());
 
@@ -379,8 +442,9 @@ export function registerAutomationProjectRoutes(app: Express) {
       try {
         res.json(await handler((req.body ?? {}) as Record<string, unknown>, req));
       } catch (err) {
-        if (!(err instanceof Problem || err instanceof LoginProblem)) console.error(`Automation project (${name}):`, err);
-        res.status(err instanceof Problem || err instanceof LoginProblem ? 400 : 500).json({ error: err instanceof Error ? err.message : 'This did not work.' });
+        const expected = err instanceof Problem || err instanceof LoginProblem || err instanceof FrameworkProblem;
+        if (!expected) console.error(`Automation project (${name}):`, err);
+        res.status(expected ? 400 : 500).json({ error: err instanceof Error ? err.message : 'This did not work.' });
       }
     });
   const noRunIn = (folder: string) => {
@@ -452,7 +516,7 @@ export function registerAutomationProjectRoutes(app: Express) {
   route('run-state', (b) => {
     const run = runs.get(String(b.id));
     if (!run) throw new Problem('This run is no longer known. TestWeave was probably restarted.');
-    const { child: _child, folder: _folder, secrets, ...rest } = run;
+    const { child: _child, folder: _folder, secrets, existing: _existing, ...rest } = run;
     // Playwright repeats what it typed in some error messages
     const hide = (text: string) => secrets.reduce((t, secret) => t.split(secret).join('••••'), text);
     return {
@@ -465,13 +529,50 @@ export function registerAutomationProjectRoutes(app: Express) {
     const run = runs.get(String(b.id));
     if (run && isActive(run)) {
       run.status = 'stopped';
-      killTree(run.child);
+      killTree(run.child, Boolean(run.existing));
     }
     return { ok: true };
   });
 
   route('report', (b) => {
     openReport(folderFrom(b.folder));
+    return { ok: true };
+  });
+
+  // --- The team's own Playwright project ---
+
+  route('existing-read', async (b) => {
+    const p = findExisting(folderFrom(b.folder));
+    noRunIn(p.folder);
+    return describeProject(p, await listExisting(p));
+  });
+
+  route('existing-run', async (b) => {
+    const p = findExisting(folderFrom(b.folder));
+    noRunIn(p.folder);
+    const raw = await listExisting(p);
+    noRunIn(p.folder);
+    const known = new Set(raw.tests.map((t) => path.relative(p.folder, t.file).split(path.sep).join('/')));
+    const file = typeof b.file === 'string' ? b.file : '';
+    const tests = (Array.isArray(b.tests) ? b.tests : []).map((x: { file?: unknown; name?: unknown }): ChosenTest => ({ file: String(x?.file ?? ''), name: String(x?.name ?? '').slice(0, 1_000) }));
+    const gone = [...tests.map((t) => t.file), ...(file ? [file] : [])].find((f) => !known.has(f));
+    if (gone !== undefined) throw new Problem(`${gone.slice(0, 200) || 'A test file'} is no longer in your project. Check for changes first.`);
+    const project = typeof b.project === 'string' ? b.project : '';
+    if (project && !raw.projects.some((x) => x.name === project)) throw new Problem('This browser setup is no longer in your playwright.config.');
+    for (const [id, r] of runs) if (!isActive(r) && runs.size > 10) runs.delete(id);
+    const run: Run = { id: crypto.randomUUID(), folder: p.folder, existing: p, language: 'playwright-ts', status: 'running', log: '', startedAt: new Date().toISOString(), secrets: secretsOf(p, raw) };
+    runs.set(run.id, run);
+    void executeExisting(run, p, { tests, project, headed: b.headed === true, file });
+    return { id: run.id };
+  });
+
+  route('existing-report', (b) => {
+    const p = findExisting(folderFrom(b.folder));
+    const html = path.join(reportFolder(p.folder), 'html');
+    if (!fs.existsSync(path.join(html, 'index.html'))) throw new Problem('There is no report yet. Run the tests first.');
+    reportServer?.kill();
+    reportServer = spawn(process.execPath, [p.cli, 'show-report', html, '--port', '0'], { cwd: p.folder, stdio: 'ignore', env: environmentForTests() });
+    reportServer.on('error', () => {});
     return { ok: true };
   });
 

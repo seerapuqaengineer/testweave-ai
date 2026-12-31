@@ -4,6 +4,7 @@ import type {
 } from '../../types/qa';
 import type { ReportResult } from '../../services/automationProjectApi';
 import { upsertFailureBugs } from '../bugDeduplication';
+import { addRecordedSteps, linkedTests } from './existing';
 import { buildModel } from './model';
 import { languageOf, locatorOf, type FrameworkBuild, type FrameworkTest } from './index';
 
@@ -15,7 +16,7 @@ export const realHeals = (ws: ProjectAutomationWorkspace | undefined): SelfHealE
 /** Test cases that have code in the generated project, out of all of them. */
 export function automatedCount(project: QAProject): { automated: number; total: number } {
   return {
-    automated: buildModel(project).suites.reduce((n, s) => n + s.tests.filter((t) => !t.todo).length, 0),
+    automated: buildModel(project).suites.reduce((n, s) => n + s.tests.filter((t) => !t.todo).length, 0) + linkedTests(project).length,
     total: project.suites.reduce((n, s) => n + s.testCases.length, 0),
   };
 }
@@ -37,12 +38,25 @@ export interface RunTarget { testRunId: string; cases: TestCaseRef[]; reportBugs
 export const isInventedEntry = (e: TestRunEntry) => e.executionSource === 'AI Playwright' && Boolean(e.automationLogs?.length) && !/^(PASS|FAIL|DONE) /.test(e.automationLogs![0]);
 
 /** Reports name a test in slightly different ways: "tests.test_login", "login.spec.ts", "test_x[chromium]", "Suite › TC-001: ...". */
-export function matchTest(tests: FrameworkTest[], result: { file: string; title: string }): FrameworkTest | undefined {
+export function matchTest(tests: FrameworkTest[], result: { file: string; title: string; key?: string; groups?: string[] }): FrameworkTest | undefined {
+  if (result.key) return tests.find((t) => t.key === result.key);
   const base = (p: string) => (/\.([jt]s|py)$/.test(p) ? p : `${p.replace(/\./g, '/')}.py`).split('/').pop()!;
-  const title = result.title.replace(/\s+/g, ' ').trim();
+  const title = [...(result.groups ?? []), result.title].join(' › ').replace(/\s+/g, ' ').trim();
   const named = tests.filter((t) => title === t.name || title.endsWith(` › ${t.name}`) || (t.file.endsWith('.py') && title.replace(/\[[^\]]*\]$/, '') === t.name));
   // JUnit puts the Playwright file name in the class name, which older reports leave out
-  return named.find((t) => base(t.file) === base(result.file)) ?? (/\.([jt]s|py)$|^tests\./.test(result.file) || named.length !== 1 ? undefined : named[0]);
+  return named.find((t) => t.file === result.file || t.file.endsWith(`/${result.file}`)) ?? named.find((t) => base(t.file) === base(result.file)) ?? (/\.([jt]s|py)$|^tests\./.test(result.file) || named.length !== 1 ? undefined : named[0]);
+}
+
+/** Some reports list a test once for each browser. It failed when it failed in one of them. */
+export function onePerTest(tests: FrameworkTest[], results: ReportResult[]): ReportResult[] {
+  const rank = { Fail: 0, Pass: 1, Skipped: 2 };
+  const kept = new Map<unknown, ReportResult>();
+  for (const r of results) {
+    const id = matchTest(tests, r) ?? r;
+    const old = kept.get(id);
+    if (!old || rank[r.status] < rank[old.status]) kept.set(id, r);
+  }
+  return [...kept.values()];
 }
 
 const nextId = (ids: string[], prefix: string) => `${prefix}-${String(Math.max(0, ...ids.map((x) => Number(/(\d+)$/.exec(x)?.[1] ?? 0))) + 1).padStart(3, '0')}`;
@@ -58,8 +72,9 @@ export function addFrameworkRun(project: QAProject, build: FrameworkBuild, resul
   const heals = [...ws.healEvents];
   const entries: TestRunEntry[] = [];
 
+  const tests = [...build.tests, ...linkedTests(project)];
   const scenarios = results.map((r): AutomationScenarioResult => {
-    const test = matchTest(build.tests, r);
+    const test = matchTest(tests, r);
     const healed = r.healed ?? [];
     for (const h of healed) {
       const locatorId = locatorOf(build.model, h.page, h.selector);
@@ -77,13 +92,14 @@ export function addFrameworkRun(project: QAProject, build: FrameworkBuild, resul
       entries.push({
         suiteId: test.suiteId, testCaseId: test.caseId, status: passed ? 'Pass' : 'Fail', executionSource: 'AI Playwright',
         actualResult: passed ? 'All automated checks passed.' : r.errorMessage ?? 'The automated test failed.',
-        defectId: '', notes: `Automated run ${runId} on ${info.baseUrl}`, completedSteps: passed ? (tc?.steps.map((_, i) => i) ?? []) : [], durationMs: r.durationMs, executedAt: info.finishedAt,
+        defectId: '', notes: `Automated run ${runId}${info.baseUrl ? ` on ${info.baseUrl}` : ''}`, completedSteps: passed ? (tc?.steps.map((_, i) => i) ?? []) : [], durationMs: r.durationMs, executedAt: info.finishedAt,
         ...(healed.length ? { healedSelectorNote: healed.map((h) => `${h.name}: ${h.selector} → ${h.healed}`).join('\n') } : {}),
       });
     }
     return {
       testCaseId: test?.caseId ?? '', title: test?.title ?? r.title, moduleName: test?.suiteTitle ?? '', filePath: r.file,
       status, durationMs: r.durationMs, errorMessage: r.errorMessage, logs: healed.map((h) => `Healed ${h.name}: ${h.selector} → ${h.healed}`),
+      ...(r.key ? { key: r.key } : {}),
     };
   });
 
@@ -105,7 +121,7 @@ export function addFrameworkRun(project: QAProject, build: FrameworkBuild, resul
   const existing = target && project.testRuns.find((r) => r.id === target.testRunId);
   const saved = existing ? fillRun(project, existing, target, entries, info, runId) : { testRuns: entries.length ? [testRun, ...project.testRuns] : project.testRuns, bugs: project.bugs };
   return {
-    ...project, ...saved, updatedAt: now,
+    ...addRecordedSteps(project, results), ...saved, updatedAt: now,
     automationWorkspace: { ...ws, runs: [run, ...ws.runs].slice(0, 100), healEvents: heals, updatedAt: now },
   };
 }

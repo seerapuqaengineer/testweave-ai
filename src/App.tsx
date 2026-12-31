@@ -999,6 +999,7 @@ function WorkspaceShell({
         steps: [...tc.steps],
         expectedResults: [...tc.expectedResults],
         apiDetails: tc.apiDetails ? { ...tc.apiDetails } : undefined,
+        syncMeta: undefined, // A test in the team's code belongs to one test case only
       })),
     };
     updateActiveProject((proj) => {

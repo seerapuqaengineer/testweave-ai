@@ -5,6 +5,8 @@ export interface ParsedLocalTestResult {
   status: 'Pass' | 'Fail' | 'Skipped';
   durationMs: number;
   errorMessage?: string;
+  /** Titles of the describe blocks around the test */
+  groups?: string[];
   /** Locators that no longer worked, and what was used instead */
   healed?: Array<{ page: string; name: string; selector: string; healed: string }>;
   /** Path of the picture taken when the test failed */
@@ -61,7 +63,7 @@ export function parsePlaywrightJsonReport(rawJson: string): ParsedLocalReport {
     suites?: Array<Record<string, unknown>>;
   };
 
-  const walk = (suiteObj: Record<string, unknown>, fileLabel: string) => {
+  const walk = (suiteObj: Record<string, unknown>, fileLabel: string, groups: string[]) => {
     const currentFile = String(suiteObj.file || fileLabel || '');
     const specs = Array.isArray(suiteObj.specs)
       ? (suiteObj.specs as Array<Record<string, unknown>>)
@@ -70,11 +72,11 @@ export function parsePlaywrightJsonReport(rawJson: string): ParsedLocalReport {
       const tests = Array.isArray(spec.tests)
         ? (spec.tests as Array<Record<string, unknown>>)
         : [];
-      const firstTest = tests[0];
-      const testResults = Array.isArray(firstTest?.results)
-        ? (firstTest!.results as Array<Record<string, unknown>>)
-        : [];
-      const lastRes = testResults[testResults.length - 1];
+      // One entry per browser. The test failed when it failed in one of them.
+      const lastOf = (t: Record<string, unknown> | undefined) => (Array.isArray(t?.results) ? (t!.results as Array<Record<string, unknown>>).at(-1) : undefined);
+      const rank = (t: Record<string, unknown>) => { const s = String(lastOf(t)?.status || 'skipped'); return s === 'skipped' ? 2 : s === 'passed' ? 1 : 0; };
+      const firstTest = [...tests].sort((a, b) => rank(a) - rank(b))[0];
+      const lastRes = lastOf(firstTest);
       const rawStatus = String(lastRes?.status || 'skipped');
       const status: 'Pass' | 'Fail' | 'Skipped' =
         rawStatus === 'passed' ? 'Pass' : rawStatus === 'skipped' ? 'Skipped' : 'Fail';
@@ -86,6 +88,7 @@ export function parsePlaywrightJsonReport(rawJson: string): ParsedLocalReport {
       const screenshot = (lastRes?.attachments as Array<{ name?: string; path?: string }> | undefined)?.find((a) => a.name === 'screenshot')?.path;
       results.push({
         title: String(spec.title || 'Unnamed test'),
+        ...(groups.length ? { groups } : {}),
         file: currentFile,
         status,
         durationMs: Number(lastRes?.duration || 0),
@@ -97,10 +100,10 @@ export function parsePlaywrightJsonReport(rawJson: string): ParsedLocalReport {
     const children = Array.isArray(suiteObj.suites)
       ? (suiteObj.suites as Array<Record<string, unknown>>)
       : [];
-    for (const child of children) walk(child, currentFile);
+    for (const child of children) walk(child, currentFile, [...groups, String(child.title ?? '')]);
   };
 
-  for (const s of parsed.suites ?? []) walk(s, '');
+  for (const s of parsed.suites ?? []) walk(s, '', []);
   return { passed, failed, skipped, results, reportFormat: 'playwright-json' };
 }
 

@@ -69,7 +69,7 @@ export function AutomationStudioView(props: AutomationStudioViewProps) {
       <div className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6 lg:px-8">
         <header>
           <h1 className="font-display text-xl font-bold text-slate-900">Automation Studio</h1>
-          <p className="mt-1 text-sm text-slate-600">A Playwright test project made from your saved test cases and locators. It is normal code: run it here, in VS Code or in GitHub.</p>
+          <p className="mt-1 text-sm text-slate-600">A Playwright test project made from your saved test cases and locators, or your own existing one. It is normal code: run it here, in VS Code or in GitHub.</p>
         </header>
         <div role="tablist" aria-label="Automation Studio" className="flex gap-1 border-b border-slate-200">
           {(Object.keys(AUTOMATION_TAB_LABELS) as AutomationSubTab[]).map((tab) => (

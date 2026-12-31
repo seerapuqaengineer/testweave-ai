@@ -13,6 +13,7 @@ import { registerAgenticQaRoutes } from './server/agenticQaEngine.ts';
 import { registerQaBrowserRoutes } from './server/qaBrowserSession.ts';
 import { registerLocalWorkspaceRoutes } from './server/localWorkspaceStore.ts';
 import { requireLogin, requireLoginOrThisComputer } from './server/requestAccess.ts';
+import { registerFrameworkScenarioRoutes } from './server/frameworkScenarios.ts';
 import { registerTestLoginRoutes } from './server/testLogins.ts';
 import { registerAutomationProjectRoutes } from './server/automationProject.ts';
 import { buildZipArchive } from './server/playwrightBridge.ts';
@@ -662,6 +663,7 @@ async function createApp() {
   registerQaBrowserRoutes(app, getGeminiClient);
   registerAutomationProjectRoutes(app);
   registerTestLoginRoutes(app);
+  registerFrameworkScenarioRoutes(app, getGeminiClient);
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok' });
