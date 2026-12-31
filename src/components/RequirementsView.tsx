@@ -26,8 +26,10 @@ import {
   type RequirementReviewStatus,
   type RequirementSourceType,
   type TestCase,
+  type TestCaseRef,
   type TestPriority,
 } from '../types/qa';
+import { caseKey, latestResults } from '../utils/latestResults';
 import { ImportFigmaModal } from './ImportFigmaModal';
 
 export interface GenerateFromRequirementPayload {
@@ -42,6 +44,10 @@ export interface GenerateFromRequirementPayload {
 
 interface RequirementsViewProps {
   project: QAProject;
+  /** Shows only this scenario at first */
+  initialSearch?: string;
+  onOpenRun: (runId: string, ref: TestCaseRef) => void;
+  onStartRun: (refs: TestCaseRef[], name: string) => void;
   onAddRequirement: (req: ProjectRequirement) => void;
   onAddRequirementsBatch: (
     reqs: ProjectRequirement[],
@@ -156,6 +162,9 @@ function isSafeHttpUrl(url?: string): boolean {
 
 export function RequirementsView({
   project,
+  initialSearch = '',
+  onOpenRun,
+  onStartRun,
   onAddRequirement,
   onAddRequirementsBatch,
   onUpdateSuiteRequirement,
@@ -169,7 +178,8 @@ export function RequirementsView({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | TestPriority>('all');
   const [moduleFilter, setModuleFilter] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const results = useMemo(() => latestResults(project), [project]);
 
   // Import / Capture dropdown menus (header & empty state)
   const [headerCaptureOpen, setHeaderCaptureOpen] = useState(false);
@@ -923,20 +933,28 @@ export function RequirementsView({
                       </div>
                       {row.linkedCases.length > 0 && (
                         <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 font-mono text-[11px]">
-                          {row.linkedCases.slice(0, 4).map(({ suiteId, tc }) => (
+                          {row.linkedCases.slice(0, 4).map(({ suiteId, tc }) => {
+                            const last = results.get(caseKey({ suiteId, testCaseId: tc.id }));
+                            return <span key={`${suiteId}-${tc.id}`} className="whitespace-nowrap">
                             <button
-                              key={`${suiteId}-${tc.id}`}
                               type="button"
                               onClick={() => onJumpToTestCase(suiteId, tc.id)}
                               className="text-blue-700 hover:underline"
                             >
                               {tc.id}
                             </button>
-                          ))}
+                            {last && (
+                              <button type="button" title={`Open ${last.runName}`} onClick={() => onOpenRun(last.runId, { suiteId, testCaseId: tc.id })} className={`ml-1 hover:underline ${last.status === 'Pass' ? 'text-emerald-700' : last.status === 'Fail' ? 'text-red-700' : 'text-amber-700'}`}>{last.status}</button>
+                            )}
+                            </span>;
+                          })}
                           {row.linkedCases.length > 4 && (
                             <span className="text-slate-400">+{row.linkedCases.length - 4}</span>
                           )}
                         </div>
+                      )}
+                      {row.linkedCases.length > 0 && (
+                        <button type="button" onClick={() => onStartRun(row.linkedCases.map(({ suiteId, tc }) => ({ suiteId, testCaseId: tc.id })), `${row.req.id} ${row.req.title}`)} className="mt-1.5 text-[11px] font-medium text-blue-700 hover:underline">Start test run</button>
                       )}
                     </td>
 

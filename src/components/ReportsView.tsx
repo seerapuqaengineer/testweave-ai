@@ -34,13 +34,15 @@ import {
   triggerFileDownload,
   type UnifiedReportExportRow,
 } from '../utils/exportSuite';
+import { caseKey } from '../utils/latestResults';
 
 interface ReportsViewProps {
   project: QAProject;
   onSaveReleaseBrief: (brief: ReleaseReportBrief) => void;
   onOpenRun: (runId: string) => void;
   onOpenBug: (bugId: string) => void;
-  onOpenPlans: () => void;
+  onOpenScenario: (scenarioId: string) => void;
+  onOpenRuns: () => void;
 }
 
 type SourceViewFilter = 'combined' | 'manual' | 'playwright';
@@ -112,9 +114,9 @@ export function ReportsView({
   onSaveReleaseBrief,
   onOpenRun,
   onOpenBug,
-  onOpenPlans,
+  onOpenScenario,
+  onOpenRuns,
 }: ReportsViewProps) {
-  const [planFilter, setPlanFilter] = useState<string>('all');
   const [cycleFilter, setCycleFilter] = useState<string>('all');
   const [envFilter, setEnvFilter] = useState<'all' | RunEnvironment>('all');
   const [sourceFilter, setSourceFilter] = useState<SourceViewFilter>('combined');
@@ -122,15 +124,9 @@ export function ReportsView({
   const [isGeneratingBrief, setIsGeneratingBrief] = useState(false);
   const [briefError, setBriefError] = useState<string | null>(null);
 
-  const selectedPlan = useMemo(
-    () => project.testPlans.find((p) => p.id === planFilter) ?? null,
-    [project.testPlans, planFilter],
-  );
-
-  // Cycles available under the chosen plan/env filters
+  // Runs that match the filters
   const filteredRuns = useMemo(() => {
     const runs = project.testRuns.filter((run) => {
-      if (planFilter !== 'all' && run.planId !== planFilter) return false;
       if (cycleFilter !== 'all' && run.id !== cycleFilter) return false;
       if (envFilter !== 'all' && run.environment !== envFilter) return false;
       return true;
@@ -138,15 +134,11 @@ export function ReportsView({
     return [...runs].sort(
       (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
     );
-  }, [project.testRuns, planFilter, cycleFilter, envFilter]);
+  }, [project.testRuns, cycleFilter, envFilter]);
 
   const scopeLabel = useMemo(() => {
     const parts: string[] = [];
-    if (selectedPlan) {
-      parts.push(selectedPlan.sprintOrMilestone || selectedPlan.name);
-    } else {
-      parts.push(`All Sprints (${project.releaseVersion})`);
-    }
+    parts.push(project.releaseVersion);
     if (cycleFilter !== 'all') {
       const matched = project.testRuns.find((r) => r.id === cycleFilter);
       if (matched) parts.push(matched.cycleName || matched.id);
@@ -155,7 +147,7 @@ export function ReportsView({
     if (sourceFilter === 'manual') parts.push('Manual QA Only');
     if (sourceFilter === 'playwright') parts.push('AI Testing Only');
     return parts.join(' · ');
-  }, [selectedPlan, project.releaseVersion, project.testRuns, cycleFilter, envFilter, sourceFilter]);
+  }, [project.releaseVersion, project.testRuns, cycleFilter, envFilter, sourceFilter]);
 
   // All bugs in scope
   const scopedBugs = useMemo(() => {
@@ -165,12 +157,12 @@ export function ReportsView({
       if (sourceFilter === 'manual' && bug.executionSource !== 'Manual') return false;
       if (sourceFilter === 'playwright' && bug.executionSource !== 'AI Playwright') return false;
       if (envFilter !== 'all' && bug.environment !== envFilter) return false;
-      if ((planFilter !== 'all' || cycleFilter !== 'all') && bug.runId) {
+      if (cycleFilter !== 'all' && bug.runId) {
         return filteredRunIds.has(bug.runId);
       }
       return true;
     });
-  }, [project.bugs, filteredRuns, sourceFilter, envFilter, planFilter, cycleFilter]);
+  }, [project.bugs, filteredRuns, sourceFilter, envFilter, cycleFilter]);
 
   const openScopedBugs = useMemo(
     () => scopedBugs.filter((b) => isBugActive(b.status)),
@@ -274,11 +266,6 @@ export function ReportsView({
       if (status === 'Fail') playwrightFailedCount += 1;
     }
 
-    // Determine case universe (either plan's linked cases or all project cases)
-    const planRefSet = selectedPlan
-      ? new Set(selectedPlan.testCaseRefs.map((r) => `${r.suiteId}::${r.testCaseId}`))
-      : null;
-
     let totalUniqueCases = 0;
     let executedUniqueCases = 0;
     let passedUniqueCases = 0;
@@ -288,7 +275,6 @@ export function ReportsView({
     for (const suite of project.suites) {
       for (const tc of suite.testCases) {
         const key = `${suite.id}::${tc.id}`;
-        if (planRefSet && !planRefSet.has(key)) continue;
         totalUniqueCases += 1;
         const st = latestCombinedByCase.get(key) ?? 'Not Run';
         if (st !== 'Not Run') executedUniqueCases += 1;
@@ -312,55 +298,36 @@ export function ReportsView({
     let totalReqs = 0;
     let verifiedReqs = 0;
 
-    for (const suite of project.suites) {
-      for (const req of suite.requirements) {
-        const linkedCases = suite.testCases.filter((tc) => {
-          if (!tc.requirementIds.includes(req.id)) return false;
-          if (planRefSet && !planRefSet.has(`${suite.id}::${tc.id}`)) return false;
-          return true;
-        });
-
-        if (planRefSet && linkedCases.length === 0) continue;
-
-        totalReqs += 1;
-        const manualStatuses: ExecutionStatus[] = linkedCases.map(
-          (tc) => latestManualByCase.get(`${suite.id}::${tc.id}`) ?? 'Not Run',
-        );
-        const pwStatuses: ExecutionStatus[] = linkedCases.map(
-          (tc) => latestPlaywrightByCase.get(`${suite.id}::${tc.id}`) ?? 'Not Run',
-        );
-        const combinedStatuses: ExecutionStatus[] = linkedCases.map(
-          (tc) => latestCombinedByCase.get(`${suite.id}::${tc.id}`) ?? 'Not Run',
-        );
-
-        const manualStatus = linkedCases.length > 0 ? aggregateStatuses(manualStatuses) : 'Unlinked';
-        const playwrightStatus =
-          linkedCases.length > 0 ? aggregateStatuses(pwStatuses) : 'Unlinked';
-        const reconciledStatus =
-          linkedCases.length > 0 ? aggregateStatuses(combinedStatuses) : 'Uncovered';
-
-        if (reconciledStatus === 'Pass') verifiedReqs += 1;
-
-        const linkedOpenBugs = openScopedBugs.filter(
-          (b) =>
-            b.requirementIds.includes(req.id) ||
-            linkedCases.some((tc) => b.suiteId === suite.id && b.testCaseId === tc.id),
-        );
-
-        rtmRows.push({
-          suiteId: suite.id,
-          suiteTitle: suite.suiteTitle,
-          requirementId: req.id,
-          requirementTitle: req.title,
-          priority: req.priority,
-          linkedCases: linkedCases.length,
-          manualStatus,
-          playwrightStatus,
-          reconciledStatus,
-          openBugs: linkedOpenBugs.map((b) => b.id).join(', '),
-          openBugList: linkedOpenBugs,
-        });
-      }
+    // Scenarios from the Smart Browser belong to the project, not to one suite, and can have cases in any suite
+    const scenarios = [
+      ...project.suites.flatMap((suite) => suite.requirements.map((req) => ({ req, suites: [suite], scopeId: suite.id, scopeTitle: suite.suiteTitle }))),
+      ...(project.customRequirements ?? []).map((req) => ({ req, suites: project.suites, scopeId: 'project', scopeTitle: req.moduleName?.trim() || 'General' })),
+    ];
+    for (const { req, suites, scopeId, scopeTitle } of scenarios) {
+      const linkedCases = suites.flatMap((suite) => suite.testCases.filter((tc) => tc.requirementIds.includes(req.id)).map((tc) => ({ suiteId: suite.id, testCaseId: tc.id })));
+      const statusOf = (latest: Map<string, ExecutionStatus>, none: string) =>
+        linkedCases.length > 0 ? aggregateStatuses(linkedCases.map((ref) => latest.get(caseKey(ref)) ?? 'Not Run')) : none;
+      const reconciledStatus = statusOf(latestCombinedByCase, 'Uncovered');
+      totalReqs += 1;
+      if (reconciledStatus === 'Pass') verifiedReqs += 1;
+      const linkedOpenBugs = openScopedBugs.filter(
+        (b) =>
+          linkedCases.some((ref) => b.suiteId === ref.suiteId && b.testCaseId === ref.testCaseId) ||
+          (b.requirementIds.includes(req.id) && (!b.suiteId || suites.some((s) => s.id === b.suiteId))),
+      );
+      rtmRows.push({
+        suiteId: scopeId,
+        suiteTitle: scopeTitle,
+        requirementId: req.id,
+        requirementTitle: req.title,
+        priority: req.priority,
+        linkedCases: linkedCases.length,
+        manualStatus: statusOf(latestManualByCase, 'Unlinked'),
+        playwrightStatus: statusOf(latestPlaywrightByCase, 'Unlinked'),
+        reconciledStatus,
+        openBugs: linkedOpenBugs.map((b) => b.id).join(', '),
+        openBugList: linkedOpenBugs,
+      });
     }
 
     const requirementCoveragePct =
@@ -385,7 +352,7 @@ export function ReportsView({
       cycleBreakdown,
       rtmRows,
     };
-  }, [project.suites, filteredRuns, sourceFilter, selectedPlan, openScopedBugs]);
+  }, [project.suites, project.customRequirements, filteredRuns, sourceFilter, openScopedBugs]);
 
   const handleGenerateBrief = async () => {
     setIsGeneratingBrief(true);
@@ -541,30 +508,8 @@ export function ReportsView({
         >
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
-              <label htmlFor="report-plan-filter" className="text-xs font-medium text-slate-500">
-                Plan / Sprint
-              </label>
-              <select
-                id="report-plan-filter"
-                value={planFilter}
-                onChange={(e) => {
-                  setPlanFilter(e.target.value);
-                  setCycleFilter('all');
-                }}
-                className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="all">All Plans &amp; Sprints</option>
-                {project.testPlans.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.id} · {p.sprintOrMilestone || p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center gap-2">
               <label htmlFor="report-cycle-filter" className="text-xs font-medium text-slate-500">
-                Test Cycle
+                Test run
               </label>
               <select
                 id="report-cycle-filter"
@@ -572,9 +517,8 @@ export function ReportsView({
                 onChange={(e) => setCycleFilter(e.target.value)}
                 className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
               >
-                <option value="all">All Cycles ({project.testRuns.length})</option>
+                <option value="all">All runs ({project.testRuns.length})</option>
                 {project.testRuns
-                  .filter((r) => planFilter === 'all' || r.planId === planFilter)
                   .map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.id} · {r.cycleName || r.name}
@@ -830,7 +774,7 @@ export function ReportsView({
           )}
         </section>
 
-        {/* Execution Breakdown by Test Cycle */}
+        {/* Results by Test Run */}
         <section
           aria-labelledby="cycle-breakdown-heading"
           className="rounded-xl border border-slate-200 bg-white overflow-hidden"
@@ -842,7 +786,7 @@ export function ReportsView({
                 id="cycle-breakdown-heading"
                 className="font-display text-sm font-semibold text-slate-900"
               >
-                Execution Breakdown by Test Cycle
+                Results by Test Run
               </h2>
               <span className="font-mono text-xs text-slate-500 tabular-nums">
                 ({reportData.cycleBreakdown.length})
@@ -850,23 +794,23 @@ export function ReportsView({
             </div>
             <button
               type="button"
-              onClick={onOpenPlans}
+              onClick={onOpenRuns}
               className="text-xs font-medium text-blue-700 hover:text-blue-800 whitespace-nowrap"
             >
-              Open Sprint &amp; Test Plans
+              Open test runs
             </button>
           </div>
 
           {reportData.cycleBreakdown.length === 0 ? (
             <div className="px-5 py-8 text-center text-xs text-slate-500">
-              No test cycles match the current filters. Generate a sprint plan with AI or start a test cycle to populate results.
+              No test runs match these filters. Start a test run to see results here.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[780px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
-                    <th className="px-5 py-2.5">Test Cycle</th>
+                    <th className="px-5 py-2.5">Test Run</th>
                     <th className="px-4 py-2.5">Mode &amp; Environment</th>
                     <th className="px-4 py-2.5">Manual QA / AI Testing</th>
                     <th className="px-4 py-2.5 w-48">Pass / Fail / Blocked</th>
@@ -970,10 +914,10 @@ export function ReportsView({
                 id="unified-rtm-heading"
                 className="font-display text-sm font-semibold text-slate-900"
               >
-                Unified Requirement Coverage Matrix (Manual QA + AI Testing)
+                Test Scenario Coverage
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Single source of truth reconciling latest Manual QA and AI Testing verdicts for every requirement.
+                The latest result of every test scenario, by hand and automated. Uncovered means it has no test case yet.
               </p>
             </div>
             <span className="font-mono text-xs text-slate-500 tabular-nums">
@@ -990,8 +934,8 @@ export function ReportsView({
               <table className="w-full min-w-[820px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
-                    <th className="px-5 py-2.5">Req ID</th>
-                    <th className="px-4 py-2.5">Requirement &amp; Feature Suite</th>
+                    <th className="px-5 py-2.5">ID</th>
+                    <th className="px-4 py-2.5">Test Scenario</th>
                     <th className="px-4 py-2.5">Priority</th>
                     <th className="px-4 py-2.5">Cases</th>
                     <th className="px-4 py-2.5">Manual QA</th>
@@ -1004,7 +948,7 @@ export function ReportsView({
                   {reportData.rtmRows.map((row) => (
                     <tr key={`${row.suiteId}-${row.requirementId}`} className="hover:bg-slate-50/60">
                       <td className="px-5 py-3 align-top font-mono font-semibold text-slate-800 whitespace-nowrap">
-                        {row.requirementId}
+                        <button type="button" className="text-blue-700 hover:underline" onClick={() => onOpenScenario(row.requirementId)}>{row.requirementId}</button>
                       </td>
                       <td className="px-4 py-3 align-top">
                         <div className="font-medium text-slate-900">{row.requirementTitle}</div>

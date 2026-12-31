@@ -1,10 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Check, Code2, Copy, Download, FolderOpen, GitBranch, Loader2, PlayCircle, Upload } from 'lucide-react';
 import { commitGit, connectGit, writeProject } from '../services/automationProjectApi';
 import { isRunning, useAutomationRun } from '../services/automationRunStore';
 import { downloadPlaywrightZip } from '../services/qaAgentApi';
 import { buildSafeVsCodeUri } from '../utils/automationWorkspace';
 import { FRAMEWORK_LANGUAGES } from '../utils/framework';
+import { FileTree } from './FileTree';
 import { CARD, FIELD, messageOf, PRIMARY, SECONDARY, type StudioPanelProps } from './AutomationStudioView';
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -218,11 +219,12 @@ function GitSection({ folder, folderInfo, busy, act }: { folder: string; folderI
   );
 }
 
-function Files({ build }: StudioPanelProps) {
+function Files({ build, workspace }: StudioPanelProps) {
   const [path, setPath] = useState('');
   const [copied, setCopied] = useState(false);
   const file = build.files.find((f) => f.path === path) ?? build.files.find((f) => f.kind === 'spec') ?? build.files[0];
-  const groups = [...new Set(build.files.map((f) => (f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '')))].sort();
+  const paths = useMemo(() => build.files.map((f) => f.path), [build]);
+  const rootName = workspace.localProjectPath.split(/[\\/]/).filter(Boolean).pop() || 'project';
   const copy = async () => {
     await navigator.clipboard.writeText(file.content);
     setCopied(true);
@@ -231,16 +233,9 @@ function Files({ build }: StudioPanelProps) {
   return (
     <section aria-labelledby="files-heading" className={`${CARD} overflow-hidden`}>
       <h2 id="files-heading" className="border-b border-slate-200 px-5 py-3.5 text-sm font-semibold text-slate-900">Files ({build.files.length})</h2>
-      <div className="grid md:grid-cols-[240px_minmax(0,1fr)]">
+      <div className="grid md:grid-cols-[280px_minmax(0,1fr)]">
         <nav aria-label="Files" className="max-h-[560px] overflow-y-auto border-b border-slate-200 p-2 text-xs md:border-b-0 md:border-r">
-          {groups.map((g) => (
-            <div key={g} className="mb-2">
-              {g && <p className="px-2 py-1 font-mono text-slate-500">{g}/</p>}
-              {build.files.filter((f) => (f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '') === g).map((f) => (
-                <button key={f.path} type="button" aria-current={f === file} onClick={() => setPath(f.path)} className={`block w-full truncate rounded px-2 py-1 text-left font-mono ${g ? 'pl-4' : ''} ${f === file ? 'bg-blue-50 text-blue-900' : 'text-slate-700 hover:bg-slate-50'}`}>{f.path.split('/').pop()}</button>
-              ))}
-            </div>
-          ))}
+          <FileTree rootName={rootName} paths={paths} selected={file.path} onSelect={setPath} />
         </nav>
         <div className="min-w-0">
           <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-2 text-xs">

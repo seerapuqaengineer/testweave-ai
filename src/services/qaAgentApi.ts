@@ -219,64 +219,6 @@ export async function closeLiveRecorderSession(sessionId: string): Promise<void>
   });
 }
 
-// --- AI Sprint & Milestone Planning ---
-
-export interface PlanSprintRequest {
-  projectName: string;
-  projectKey: string;
-  sprintOrMilestone: string;
-  releaseTarget: string;
-  sprintGoal: string;
-  environment: 'QA' | 'Staging' | 'UAT' | 'Production';
-  executionStrategy: 'hybrid' | 'playwright-first' | 'manual-first';
-  availableCases: Array<{
-    suiteId: string;
-    suiteTitle: string;
-    testCaseId: string;
-    title: string;
-    category: string;
-    priority: string;
-    severity: string;
-    requirementIds: string[];
-  }>;
-  requirements: Array<{
-    id: string;
-    title: string;
-    priority: string;
-    suiteTitle: string;
-  }>;
-}
-
-export interface PlannedCycleProposal {
-  cycleName: string;
-  executionMode: 'Manual' | 'AI Playwright' | 'Hybrid';
-  focusSummary: string;
-  recommendedBrowser: 'Chromium' | 'Firefox' | 'WebKit';
-  testCaseRefs: Array<{ suiteId: string; testCaseId: string }>;
-}
-
-export interface PlanSprintResponse {
-  planName: string;
-  objective: string;
-  scope: string;
-  entryCriteria: string[];
-  exitCriteria: string[];
-  riskNotes: string[];
-  cycles: PlannedCycleProposal[];
-}
-
-export async function planSprintWithAI(
-  request: PlanSprintRequest,
-): Promise<PlanSprintResponse> {
-  return fetchAgentJson<PlanSprintResponse>('/api/agent/plan-sprint', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-}
-
-// --- AI Playwright Execution Engine ---
-
 // --- AI Bug Report Drafting ---
 
 export interface DraftBugRequest {

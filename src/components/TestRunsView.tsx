@@ -26,7 +26,6 @@ import {
   type StepExecutionResult,
   type StepExecutionStatus,
   type TestCaseRef,
-  type TestPlan,
   type TestRun,
   type TestRunEntry,
 } from '../types/qa';
@@ -44,7 +43,8 @@ interface TestRunsViewProps {
   project: QAProject;
   activeRunId: string | null;
   onSelectRun: (runId: string | null) => void;
-  initialCreateFromPlan?: TestPlan | null;
+  /** The test case to show first */
+  initialEntry?: TestCaseRef | null;
   initialCreateRefs?: TestCaseRef[] | null;
   initialCreateName?: string;
   initialOpenCreate?: boolean;
@@ -54,7 +54,9 @@ interface TestRunsViewProps {
   onDeleteRun: (runId: string) => void;
   onCreateBug?: (bug: BugReport) => void;
   onOpenBug?: (bugId: string) => void;
-  onOpenCycles?: () => void;
+  onOpenTestCase: (suiteId: string, testCaseId: string) => void;
+  onOpenScenario: (scenarioId: string) => void;
+  onOpenReports: () => void;
   onRecordCases: (refs: TestCaseRef[]) => void;
   onOpenAutomation: (tab: AutomationSubTab) => void;
   onOpenGenerator: () => void;
@@ -171,7 +173,7 @@ export function TestRunsView({
   project,
   activeRunId,
   onSelectRun,
-  initialCreateFromPlan,
+  initialEntry = null,
   initialCreateRefs,
   initialCreateName,
   initialOpenCreate,
@@ -181,12 +183,14 @@ export function TestRunsView({
   onDeleteRun,
   onCreateBug,
   onOpenBug,
-  onOpenCycles,
+  onOpenTestCase,
+  onOpenScenario,
+  onOpenReports,
   onRecordCases,
   onOpenAutomation,
   onOpenGenerator,
 }: TestRunsViewProps) {
-  const [selectedEntryKey, setSelectedEntryKey] = useState<string | null>(null);
+  const [selectedEntryKey, setSelectedEntryKey] = useState<string | null>(initialEntry ? refKey(initialEntry) : null);
   const [statusFilter, setStatusFilter] = useState<'all' | ExecutionStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedStepNoteKey, setExpandedStepNoteKey] = useState<string | null>(null);
@@ -204,22 +208,15 @@ export function TestRunsView({
 
   // Create Run Modal state
   const [createOpen, setCreateOpen] = useState(
-    Boolean(initialOpenCreate || initialCreateFromPlan || initialCreateRefs),
+    Boolean(initialOpenCreate || initialCreateRefs),
   );
   const [runName, setRunName] = useState(
-    initialCreateName ||
-      (initialCreateFromPlan
-        ? `${initialCreateFromPlan.name} — Run`
-        : `${project.releaseVersion} Manual Test Run`),
+    initialCreateName || `${project.releaseVersion} Manual Test Run`,
   );
-  const [linkedPlanId, setLinkedPlanId] = useState<string>(initialCreateFromPlan?.id || '');
   const [environment, setEnvironment] = useState<RunEnvironment>('Staging');
   const [buildVersion, setBuildVersion] = useState(`${project.releaseVersion}-rc1`);
   const [assignee, setAssignee] = useState('QA Engineer');
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => {
-    if (initialCreateFromPlan) {
-      return new Set(initialCreateFromPlan.testCaseRefs.map(refKey));
-    }
     if (initialCreateRefs) {
       return new Set(initialCreateRefs.map(refKey));
     }
@@ -293,16 +290,10 @@ export function TestRunsView({
 
   const openCreateModal = () => {
     setRunName(`${project.releaseVersion} QA Verification Run`);
-    setLinkedPlanId(project.testPlans[0]?.id || '');
     setEnvironment('Staging');
     setBuildVersion(`${project.releaseVersion}-rc1`);
     setAssignee('QA Engineer');
-    const sourceRefs = project.testPlans[0]
-      ? project.testPlans[0].testCaseRefs
-      : project.suites.flatMap((s) =>
-          s.testCases.map((tc) => ({ suiteId: s.id, testCaseId: tc.id })),
-        );
-    setSelectedKeys(new Set(sourceRefs.map(refKey)));
+    setSelectedKeys(new Set(project.suites.flatMap((s) => s.testCases.map((tc) => refKey({ suiteId: s.id, testCaseId: tc.id })))));
     setFormError(null);
     setCreateOpen(true);
   };
@@ -310,15 +301,6 @@ export function TestRunsView({
   const closeCreateModal = () => {
     setCreateOpen(false);
     onClearInitialCreate();
-  };
-
-  const handlePlanChange = (planId: string) => {
-    setLinkedPlanId(planId);
-    if (!planId) return;
-    const plan = project.testPlans.find((p) => p.id === planId);
-    if (plan) {
-      setSelectedKeys(new Set(plan.testCaseRefs.map(refKey)));
-    }
   };
 
   const toggleKey = (key: string) => {
@@ -363,7 +345,6 @@ export function TestRunsView({
     const newRun: TestRun = {
       id: nextRunId,
       name: runName.trim(),
-      planId: linkedPlanId || undefined,
       environment,
       buildVersion: buildVersion.trim() || project.releaseVersion,
       assignee: assignee.trim() || 'QA Engineer',
@@ -591,10 +572,6 @@ export function TestRunsView({
     if (next) setSelectedEntryKey(next.key);
   };
 
-  const activePlanName = activeRun?.planId
-    ? project.testPlans.find((p) => p.id === activeRun.planId)?.name
-    : undefined;
-
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {/* Top Run Selector & Controls Bar */}
@@ -620,13 +597,9 @@ export function TestRunsView({
               ))}
             </select>
           )}
-          {onOpenCycles && (
-            <button
-              type="button"
-              onClick={onOpenCycles}
-              className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
-            >
-              All Cycles
+          {activeRun && (
+            <button type="button" onClick={onOpenReports} className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap">
+              QA Reports
             </button>
           )}
         </div>
@@ -676,7 +649,7 @@ export function TestRunsView({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>New Cycle</span>
+            <span>New test run</span>
           </button>
         </div>
       </div>
@@ -687,8 +660,7 @@ export function TestRunsView({
             No test runs started in {project.name}
           </h2>
           <p className="mt-1.5 max-w-md text-sm text-slate-600">
-            Launch a Test Run from a Test Plan or existing Test Cases to execute steps, record
-            Pass/Fail/Blocked verdicts, and log defects per release build.
+            Pick the test cases to run. Then run the automated ones here, or do the steps by hand and record the results.
           </p>
           {totalProjectCases > 0 ? (
             <button
@@ -734,12 +706,6 @@ export function TestRunsView({
                 <span className="font-mono">Build {activeRun.buildVersion}</span>
                 <span aria-hidden="true">·</span>
                 <span>Assignee: {activeRun.assignee}</span>
-                {activePlanName && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>Plan: {activePlanName}</span>
-                  </>
-                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
@@ -916,6 +882,12 @@ export function TestRunsView({
                   <h2 className="mt-1 font-display text-base font-bold text-slate-900">
                     {selectedItem.tc.title}
                   </h2>
+                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs font-medium text-blue-700">
+                    <button type="button" className="hover:underline" onClick={() => onOpenTestCase(selectedItem.suite.id, selectedItem.tc.id)}>Open test case</button>
+                    {selectedItem.tc.requirementIds.map((id) => (
+                      <button key={id} type="button" className="hover:underline" onClick={() => onOpenScenario(id)}>Scenario {id}</button>
+                    ))}
+                  </div>
                 </div>
 
                 {/* Verdict Controls */}
@@ -1415,7 +1387,7 @@ export function TestRunsView({
                   Start New Test Run ({nextRunId})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Select a Test Plan or pick existing Test Cases from {project.name}
+                  Pick the test cases to run from {project.name}
                 </p>
               </div>
               <button
@@ -1482,27 +1454,6 @@ export function TestRunsView({
                   />
                 </div>
               </div>
-
-              {project.testPlans.length > 0 && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Load From Test Plan{' '}
-                    <span className="font-normal text-slate-400">(optional)</span>
-                  </label>
-                  <select
-                    value={linkedPlanId}
-                    onChange={(e) => handlePlanChange(e.target.value)}
-                    className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
-                  >
-                    <option value="">Custom Test Case Selection</option>
-                    {project.testPlans.map((plan) => (
-                      <option key={plan.id} value={plan.id}>
-                        {plan.id} · {plan.name} ({plan.testCaseRefs.length} cases)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
 
               <div className="pt-2 border-t border-slate-200">
                 <div className="flex items-center justify-between mb-2">

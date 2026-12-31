@@ -46,6 +46,8 @@ async function call<T>(name: string, body: object): Promise<T> {
   const res = await authorizedFetch(`/api/automation/project/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (res.status === 403) throw new NotOnThisComputer(data?.error || 'This works only on the computer TestWeave runs on.');
+  // Our own answers always carry a reason, so a bare 404 means the running server is older than this page
+  if (res.status === 404 && !data?.error) throw new Error('TestWeave was updated but its server is still the old one. Stop it, start it again with npm run dev, then reload this page.');
   if (!res.ok) throw new Error(data?.error || 'This did not work. Try again.');
   return data as T;
 }

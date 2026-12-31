@@ -4,21 +4,17 @@ import {
   BookOpen,
   Bot,
   Bug,
-  CalendarRange,
   ChevronDown,
   ChevronRight,
-  ClipboardList,
   Code2,
   Compass,
   Database,
   FileText,
-  GitBranch,
   Layers,
   LayoutDashboard,
   LogOut,
   Map as MapIcon,
   PlayCircle,
-  Repeat,
   Settings,
   Sparkles,
   Users,
@@ -39,13 +35,9 @@ export type WorkspaceView =
   | 'generator'
   | 'requirements'
   | 'cases'
-  | 'sprints'
-  | 'plans'
-  | 'cycles'
   | 'runs'
   | 'bugs'
   | 'reports'
-  | 'traceability'
   | 'testdata'
   | 'automation';
 
@@ -110,14 +102,6 @@ export function Sidebar({
     (activeProject?.customRequirements?.length ?? 0);
 
   const openBugsCount = (activeProject?.bugs ?? []).filter((b) => isBugActive(b.status)).length;
-  const sprintCount = activeProject
-    ? new Set(
-        [
-          ...activeProject.testPlans.map((p) => p.sprintOrMilestone?.trim() || p.releaseTarget),
-          ...activeProject.testRuns.map((r) => r.sprintOrMilestone?.trim()).filter(Boolean),
-        ].filter(Boolean),
-      ).size
-    : 0;
   const activeRunsCount =
     activeProject?.testRuns.filter((r) => r.status === 'In Progress').length ?? 0;
 
@@ -142,34 +126,10 @@ export function Sidebar({
       icon: Database,
     },
     {
-      id: 'sprints',
-      label: 'Sprint & Milestone Planning',
-      count: sprintCount,
-      icon: CalendarRange,
-    },
-    {
-      id: 'plans',
-      label: 'Test Plans',
-      count: activeProject?.testPlans.length ?? 0,
-      icon: ClipboardList,
-    },
-    {
-      id: 'cycles',
-      label: 'Test Cycles',
-      count: activeProject?.testRuns.length ?? 0,
-      icon: Repeat,
-    },
-    {
       id: 'runs',
       label: 'Test Runs',
       count: activeRunsCount,
       icon: PlayCircle,
-    },
-    {
-      id: 'traceability',
-      label: 'Coverage & Traceability',
-      count: totalRequirements,
-      icon: GitBranch,
     },
     {
       id: 'reports',
@@ -189,11 +149,7 @@ export function Sidebar({
     !activeSettingsTab &&
     (activeView === 'cases' ||
       activeView === 'testdata' ||
-      activeView === 'sprints' ||
-      activeView === 'plans' ||
-      activeView === 'cycles' ||
       activeView === 'runs' ||
-      activeView === 'traceability' ||
       activeView === 'reports');
 
   const automationWs = activeProject?.automationWorkspace;

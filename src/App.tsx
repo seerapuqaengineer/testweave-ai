@@ -46,13 +46,9 @@ import {
 } from './components/RequirementsView';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar, type DiscoveryNavTab, type WorkspaceView } from './components/Sidebar';
-import { SprintPlanningView } from './components/SprintPlanningView';
-import { TestCyclesView } from './components/TestCyclesView';
 import { TestDataGeneratorView } from './components/TestDataGeneratorView';
 import { TestMatrixView } from './components/TestMatrixView';
-import { TestPlansView } from './components/TestPlansView';
 import { TestRunsView } from './components/TestRunsView';
-import { TraceabilityView } from './components/TraceabilityView';
 import { useAuth } from './context/AuthContext';
 import { expandCategoryTests, generateTestSuite } from './services/qaAgentApi';
 import {
@@ -87,7 +83,6 @@ import {
   type TestCaseRef,
   type TestCaseReviewStatus,
   type TestCategory,
-  type TestPlan,
   type TestRun,
 } from './types/qa';
 import { upsertRememberedRuleIntoTestData } from './utils/appDiscovery';
@@ -119,11 +114,7 @@ const VIEW_TO_SLUG: Record<WorkspaceView, string> = {
   generator: 'generator',
   cases: 'test-cases',
   testdata: 'test-data',
-  sprints: 'sprints',
-  plans: 'test-plans',
-  cycles: 'test-cycles',
   runs: 'test-runs',
-  traceability: 'rtm',
   reports: 'reports',
   bugs: 'bugs',
   automation: 'automation',
@@ -137,11 +128,12 @@ const SLUG_TO_VIEW: Record<string, WorkspaceView> = {
   generator: 'generator',
   'test-cases': 'cases',
   'test-data': 'testdata',
-  sprints: 'sprints',
-  'test-plans': 'plans',
-  'test-cycles': 'cycles',
+  // Old addresses of screens that were merged into these
+  sprints: 'runs',
+  'test-plans': 'runs',
+  'test-cycles': 'runs',
   'test-runs': 'runs',
-  rtm: 'traceability',
+  rtm: 'requirements',
   reports: 'reports',
   bugs: 'bugs',
   automation: 'automation',
@@ -487,23 +479,16 @@ function WorkspaceShell({
     }
   }, [activeView, searchParams]);
 
-  // Cross-view handoff states (Suite/RTM -> Test Plan, Plan/Suite -> Test Run, Sprint -> Plan/Cycles)
-  const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
-  const [cycleSprintFilter, setCycleSprintFilter] = useState<string | null>(null);
-
-  const [planDraftSeed, setPlanDraftSeed] = useState<{
-    key: number;
-    refs: TestCaseRef[] | null;
-    name: string;
-  }>({ key: 0, refs: null, name: '' });
+  // What a screen should show when another one opens it
+  const [scenarioFocus, setScenarioFocus] = useState('');
+  const [runFocus, setRunFocus] = useState<TestCaseRef | null>(null);
 
   const [runDraftSeed, setRunDraftSeed] = useState<{
     key: number;
-    plan: TestPlan | null;
     refs: TestCaseRef[] | null;
     name: string;
     openCreate?: boolean;
-  }>({ key: 0, plan: null, refs: null, name: '', openCreate: false });
+  }>({ key: 0, refs: null, name: '', openCreate: false });
 
   // Generator prefill state
   const [generatorSeed, setGeneratorSeed] = useState<{
@@ -1491,55 +1476,6 @@ function WorkspaceShell({
     }
   };
 
-  // Test Plan mutations
-  const handleSavePlan = (savedPlan: TestPlan) => {
-    if (!activeProject) return;
-    const now = new Date().toISOString();
-    const exists = activeProject.testPlans.some((p) => p.id === savedPlan.id);
-    updateActiveProject((proj) => ({
-      ...proj,
-      updatedAt: now,
-      testPlans: exists
-        ? proj.testPlans.map((p) => (p.id === savedPlan.id ? savedPlan : p))
-        : [savedPlan, ...proj.testPlans],
-    }));
-    recordActivity(
-      activeProject,
-      'plan',
-      `${exists ? 'Updated' : 'Created'} test plan ${savedPlan.id}`,
-      `${savedPlan.name} (${savedPlan.testCaseRefs.length} cases · ${savedPlan.status}).`,
-    );
-  };
-
-  const handleSavePlanWithCycles = (savedPlan: TestPlan, spawnedCycles: TestRun[]) => {
-    if (!activeProject) return;
-    const now = new Date().toISOString();
-    updateActiveProject((proj) => ({
-      ...proj,
-      updatedAt: now,
-      testPlans: [savedPlan, ...proj.testPlans],
-      testRuns: [...spawnedCycles, ...proj.testRuns],
-    }));
-    if (spawnedCycles[0]) {
-      setActiveRunId(spawnedCycles[0].id);
-    }
-    recordActivity(
-      activeProject,
-      'plan',
-      `AI planned ${savedPlan.sprintOrMilestone || savedPlan.name}`,
-      `Created ${savedPlan.id} with ${spawnedCycles.length} test cycle${spawnedCycles.length === 1 ? '' : 's'} covering ${savedPlan.testCaseRefs.length} test cases.`,
-    );
-  };
-
-  const handleDeletePlan = (planId: string) => {
-    const now = new Date().toISOString();
-    updateActiveProject((proj) => ({
-      ...proj,
-      updatedAt: now,
-      testPlans: proj.testPlans.filter((p) => p.id !== planId),
-    }));
-  };
-
   // Test Run mutations
   const handleCreateRun = (newRun: TestRun) => {
     if (!activeProject) return;
@@ -1677,6 +1613,29 @@ function WorkspaceShell({
   const handleOpenBug = (bugId: string) => {
     setSelectedBugId(bugId);
     setActiveView('bugs');
+  };
+
+  const handleOpenTestCase = (suiteId: string, testCaseId: string) => {
+    setActiveSuiteId(suiteId);
+    setSelectedCaseId(testCaseId);
+    setActiveView('cases');
+  };
+
+  const handleOpenScenario = (scenarioId = '') => {
+    setScenarioFocus(scenarioId);
+    setActiveView('requirements');
+  };
+
+  const handleOpenRun = (runId: string, ref: TestCaseRef | null = null) => {
+    setActiveRunId(runId);
+    setRunFocus(ref);
+    setActiveView('runs');
+  };
+
+  /** Opens Test Runs with a new run ready to start for these test cases. */
+  const handleStartRun = (refs: TestCaseRef[], name: string) => {
+    setRunDraftSeed({ key: Date.now(), refs, name });
+    setActiveView('runs');
   };
 
   const handleSaveReleaseBrief = (brief: ReleaseReportBrief) => {
@@ -2067,13 +2026,9 @@ function WorkspaceShell({
     cases: activeSuite
       ? `Agentic QA Workspace / Test Cases / ${activeSuite.suiteTitle}`
       : 'Agentic QA Workspace / Test Cases',
-    sprints: 'Agentic QA Workspace / Sprint & Milestone Planning',
-    plans: 'Agentic QA Workspace / Test Plans',
-    cycles: 'Agentic QA Workspace / Test Cycles',
     runs: 'Agentic QA Workspace / Test Runs',
     bugs: 'Bug Reporting',
     reports: 'Agentic QA Workspace / QA Reports',
-    traceability: 'Agentic QA Workspace / Coverage & Traceability',
     testdata: 'Agentic QA Workspace / Test Data',
     automation: `Automation Studio / ${AUTOMATION_TAB_LABELS[activeAutomationTab]}`,
   };
@@ -2128,6 +2083,7 @@ function WorkspaceShell({
             handleOpenGeneratorForModule();
             return;
           }
+          setScenarioFocus('');
           setActiveView(view);
         }}
         onSelectDiscoveryTab={(tab) => {
@@ -2511,8 +2467,6 @@ function WorkspaceShell({
               onOpenProjectBugs={handleOpenProjectBugs}
               onOpenCreateProject={() => setProjectModalState({ open: true, editing: null })}
               onOpenTestDataGenerator={() => setActiveView('testdata')}
-              onOpenRequirements={() => setActiveView('requirements')}
-              onOpenTraceability={() => setActiveView('traceability')}
             />
           )}
 
@@ -2544,7 +2498,7 @@ function WorkspaceShell({
                   returnToDiscover: true,
                 })
               }
-              onJumpToRequirements={() => setActiveView('requirements')}
+              onJumpToRequirements={() => handleOpenScenario()}
               onJumpToCases={() => setActiveView('cases')}
               onJumpToTestData={() => setActiveView('testdata')}
               onOpenAutomationStudio={() => {
@@ -2600,19 +2554,18 @@ function WorkspaceShell({
 
           {activeView === 'requirements' && (
             <RequirementsView
-              key={activeProject.id}
+              key={`${activeProject.id}-${scenarioFocus}`}
               project={activeProject}
+              initialSearch={scenarioFocus}
+              onOpenRun={handleOpenRun}
+              onStartRun={handleStartRun}
               onAddRequirement={handleAddRequirement}
               onAddRequirementsBatch={handleAddRequirementsBatch}
               onUpdateSuiteRequirement={handleUpdateSuiteRequirement}
               onUpdateCustomRequirement={handleUpdateCustomRequirement}
               onDeleteCustomRequirement={handleDeleteCustomRequirement}
               onGenerateCasesForRequirement={handleGenerateCasesForRequirement}
-              onJumpToTestCase={(suiteId, testCaseId) => {
-                setActiveSuiteId(suiteId);
-                setSelectedCaseId(testCaseId);
-                setActiveView('cases');
-              }}
+              onJumpToTestCase={handleOpenTestCase}
               onOpenAppDiscovery={handleOpenAppDiscovery}
               onTestInBrowser={handleStartAiTester}
             />
@@ -2649,163 +2602,10 @@ function WorkspaceShell({
               onRefineRequirement={handleRefineRequirement}
               onOpenGenerator={handleOpenGeneratorForModule}
               onOpenSmartBrowser={() => handleStartAiTester()}
-              onOpenScenarios={() => setActiveView('requirements')}
-              onOpenRuns={() => setActiveView('runs')}
-              onCreatePlanFromSuite={(suite) => {
-                setPlanDraftSeed({
-                  key: Date.now(),
-                  refs: suite.testCases.map((tc) => ({
-                    suiteId: suite.id,
-                    testCaseId: tc.id,
-                  })),
-                  name: `${suite.suiteTitle} — Test Plan`,
-                });
-                setActiveView('plans');
-              }}
-              onStartRunFromSuite={(suite) => {
-                setRunDraftSeed({
-                  key: Date.now(),
-                  plan: null,
-                  refs: suite.testCases.map((tc) => ({
-                    suiteId: suite.id,
-                    testCaseId: tc.id,
-                  })),
-                  name: `${suite.suiteTitle} — Test Cycle`,
-                });
-                setActiveView('runs');
-              }}
-              onCreatePlanFromRefs={(refs, defaultName) => {
-                setPlanDraftSeed({
-                  key: Date.now(),
-                  refs,
-                  name: defaultName,
-                });
-                setActiveView('plans');
-              }}
-              onStartRunFromRefs={(refs, defaultName) => {
-                setRunDraftSeed({
-                  key: Date.now(),
-                  plan: null,
-                  refs,
-                  name: defaultName,
-                });
-                setActiveView('runs');
-              }}
-            />
-          )}
-
-          {activeView === 'sprints' && (
-            <SprintPlanningView
-              key={activeProject.id}
-              project={activeProject}
-              onSavePlanWithCycles={handleSavePlanWithCycles}
-              onOpenPlan={(planId) => {
-                setSelectedPlanId(planId);
-                setActiveView('plans');
-              }}
-              onOpenPlans={() => setActiveView('plans')}
-              onOpenCyclesForSprint={(sprintName) => {
-                setCycleSprintFilter(sprintName);
-                setActiveView('cycles');
-              }}
-              onOpenRun={(runId) => {
-                setActiveRunId(runId);
-                setActiveView('runs');
-              }}
-              onOpenReports={() => setActiveView('reports')}
-              onOpenGenerator={() => setActiveView('generator')}
-            />
-          )}
-
-          {activeView === 'plans' && (
-            <TestPlansView
-              key={`${activeProject.id}-${planDraftSeed.key}-${selectedPlanId ?? 'default'}`}
-              project={activeProject}
-              initialSelectedPlanId={selectedPlanId}
-              initialModalRefs={planDraftSeed.refs}
-              initialModalName={planDraftSeed.name}
-              onClearInitialModal={() =>
-                setPlanDraftSeed((prev) => ({ ...prev, refs: null, name: '' }))
-              }
-              onSavePlan={handleSavePlan}
-              onSavePlanWithCycles={handleSavePlanWithCycles}
-              onDeletePlan={handleDeletePlan}
-              onStartRunFromPlan={(plan) => {
-                setRunDraftSeed({
-                  key: Date.now(),
-                  plan,
-                  refs: null,
-                  name: `${plan.name} — Run`,
-                  openCreate: true,
-                });
-                setActiveView('runs');
-              }}
-              onOpenRun={(runId) => {
-                setActiveRunId(runId);
-                setActiveView('runs');
-              }}
-              onOpenGenerator={() => setActiveView('generator')}
-            />
-          )}
-
-          {activeView === 'cycles' && (
-            <TestCyclesView
-              key={`${activeProject.id}-${cycleSprintFilter ?? 'all'}`}
-              project={activeProject}
-              initialSprintFilter={cycleSprintFilter}
-              onClearInitialSprintFilter={() => setCycleSprintFilter(null)}
-              onOpenRun={(runId) => {
-                setActiveRunId(runId);
-                setActiveView('runs');
-              }}
-              onCreateNewCycle={() => {
-                setRunDraftSeed({
-                  key: Date.now(),
-                  plan: null,
-                  refs: null,
-                  name: `${activeProject.releaseVersion} Test Cycle`,
-                  openCreate: true,
-                });
-                setActiveView('runs');
-              }}
-              onUpdateRun={handleUpdateRun}
-              onDeleteRun={handleDeleteRun}
-              onSavePlanWithCycles={handleSavePlanWithCycles}
-              onSaveMatrixCycle={(cycle) => {
-                const now = new Date().toISOString();
-                updateActiveProject((proj) => ({
-                  ...proj,
-                  updatedAt: now,
-                  testCycles: [
-                    cycle,
-                    ...(proj.testCycles ?? []).filter((c) => c.id !== cycle.id),
-                  ],
-                }));
-              }}
-              onDeleteMatrixCycle={(cycleId) => {
-                const now = new Date().toISOString();
-                updateActiveProject((proj) => ({
-                  ...proj,
-                  updatedAt: now,
-                  testCycles: (proj.testCycles ?? []).filter((c) => c.id !== cycleId),
-                }));
-              }}
-              onLaunchMatrixRuns={(cycle, runs) => {
-                const now = new Date().toISOString();
-                updateActiveProject((proj) => ({
-                  ...proj,
-                  updatedAt: now,
-                  testCycles: (proj.testCycles ?? []).map((c) =>
-                    c.id === cycle.id ? { ...c, status: 'In Progress', updatedAt: now } : c,
-                  ),
-                  testRuns: [...runs, ...proj.testRuns],
-                }));
-                if (runs[0]) {
-                  setActiveRunId(runs[0].id);
-                  setActiveView('runs');
-                }
-              }}
-              onOpenGenerator={() => setActiveView('generator')}
+              onOpenScenario={handleOpenScenario}
+              onOpenRun={handleOpenRun}
+              onStartRunFromSuite={(suite) => handleStartRun(suite.testCases.map((tc) => ({ suiteId: suite.id, testCaseId: tc.id })), `${suite.suiteTitle} test run`)}
+              onStartRunFromRefs={handleStartRun}
             />
           )}
 
@@ -2815,14 +2615,13 @@ function WorkspaceShell({
               project={activeProject}
               activeRunId={activeRunId}
               onSelectRun={setActiveRunId}
-              initialCreateFromPlan={runDraftSeed.plan}
+              initialEntry={runFocus}
               initialCreateRefs={runDraftSeed.refs}
               initialCreateName={runDraftSeed.name}
               initialOpenCreate={runDraftSeed.openCreate}
               onClearInitialCreate={() =>
                 setRunDraftSeed((prev) => ({
                   ...prev,
-                  plan: null,
                   refs: null,
                   name: '',
                   openCreate: false,
@@ -2833,7 +2632,9 @@ function WorkspaceShell({
               onDeleteRun={handleDeleteRun}
               onCreateBug={handleSaveBug}
               onOpenBug={handleOpenBug}
-              onOpenCycles={() => setActiveView('cycles')}
+              onOpenTestCase={handleOpenTestCase}
+              onOpenScenario={handleOpenScenario}
+              onOpenReports={() => setActiveView('reports')}
               onRecordCases={handleRunCasesInBrowser}
               onOpenAutomation={(tab) => {
                 setActiveAutomationTab(tab);
@@ -2851,18 +2652,9 @@ function WorkspaceShell({
               onSaveBug={handleSaveBug}
               onUpdateBug={handleUpdateBug}
               onDeleteBug={handleDeleteBug}
-              onOpenRun={(runId) => {
-                setActiveRunId(runId);
-                setActiveView('runs');
-              }}
-              onOpenTestCase={(suiteId, testCaseId) => {
-                setActiveSuiteId(suiteId);
-                setSelectedCaseId(testCaseId);
-                setActiveView('cases');
-              }}
-              onOpenRequirement={() => {
-                setActiveView('traceability');
-              }}
+              onOpenRun={(runId) => handleOpenRun(runId)}
+              onOpenTestCase={handleOpenTestCase}
+              onOpenRequirement={handleOpenScenario}
             />
           )}
 
@@ -2871,33 +2663,10 @@ function WorkspaceShell({
               key={activeProject.id}
               project={activeProject}
               onSaveReleaseBrief={handleSaveReleaseBrief}
-              onOpenRun={(runId) => {
-                setActiveRunId(runId);
-                setActiveView('runs');
-              }}
+              onOpenRun={(runId) => handleOpenRun(runId)}
               onOpenBug={handleOpenBug}
-              onOpenPlans={() => setActiveView('plans')}
-            />
-          )}
-
-          {activeView === 'traceability' && (
-            <TraceabilityView
-              project={activeProject}
-              onJumpToTestCase={(suiteId, testCaseId) => {
-                setActiveSuiteId(suiteId);
-                setSelectedCaseId(testCaseId);
-                setActiveView('cases');
-              }}
-              onCreatePlanFromRefs={(refs, defaultName) => {
-                setPlanDraftSeed({
-                  key: Date.now(),
-                  refs,
-                  name: defaultName,
-                });
-                setActiveView('plans');
-              }}
-              onGenerateCasesForRequirement={handleGenerateCasesForRequirement}
-              onOpenGenerator={() => setActiveView('generator')}
+              onOpenScenario={handleOpenScenario}
+              onOpenRuns={() => setActiveView('runs')}
             />
           )}
 
@@ -2907,11 +2676,7 @@ function WorkspaceShell({
               project={activeProject}
               onSaveDataset={handleSaveDataset}
               onDeleteDataset={handleDeleteDataset}
-              onJumpToTestCase={(suiteId, testCaseId) => {
-                setActiveSuiteId(suiteId);
-                setSelectedCaseId(testCaseId);
-                setActiveView('cases');
-              }}
+              onJumpToTestCase={handleOpenTestCase}
             />
           )}
 

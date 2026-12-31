@@ -50,7 +50,7 @@ const ROLE_DESCRIPTIONS: { role: ProjectRole; label: string; summary: string }[]
   {
     role: 'member',
     label: 'Member',
-    summary: 'Full CRUD on test cases, test data, test plans, runs, and bugs; cannot invite/remove users or delete the project.',
+    summary: 'Full CRUD on test cases, test data, runs, and bugs; cannot invite/remove users or delete the project.',
   },
   {
     role: 'viewer',

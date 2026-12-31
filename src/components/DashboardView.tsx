@@ -36,8 +36,6 @@ interface DashboardViewProps {
   onOpenProjectBugs?: (projectId: string) => void;
   onOpenCreateProject: () => void;
   onOpenTestDataGenerator: () => void;
-  onOpenRequirements?: () => void;
-  onOpenTraceability?: () => void;
 }
 
 interface RunStats {
@@ -145,8 +143,6 @@ export function DashboardView({
   onOpenProjectBugs,
   onOpenCreateProject,
   onOpenTestDataGenerator,
-  onOpenRequirements,
-  onOpenTraceability,
 }: DashboardViewProps) {
   const [dashboardSection, setDashboardSection] = useState<
     'overview' | 'manual-qa' | 'ai-testing' | 'automation'
@@ -161,8 +157,6 @@ export function DashboardView({
       return {
         totalSuites: 0,
         totalCases: 0,
-        totalPlans: 0,
-        aiPlansCount: 0,
         totalRuns: 0,
         aiRunsCount: 0,
         totalReqs: 0,
@@ -183,8 +177,6 @@ export function DashboardView({
     const ws =
       activeProject.automationWorkspace ?? createInitialAutomationWorkspace(activeProject);
     const totalSuites = activeProject.suites.length;
-    const totalPlans = activeProject.testPlans.length;
-    const aiPlansCount = activeProject.testPlans.filter((p) => p.createdBy === 'AI').length;
     const totalRuns = activeProject.testRuns.length;
     const totalDatasets = activeProject.testDataSets?.length ?? 0;
 
@@ -241,8 +233,6 @@ export function DashboardView({
     return {
       totalSuites,
       totalCases,
-      totalPlans,
-      aiPlansCount,
       totalRuns,
       aiRunsCount,
       totalReqs,
@@ -384,8 +374,6 @@ export function DashboardView({
             onOpenProjectReports={onOpenProjectReports}
             onOpenProjectBugs={onOpenProjectBugs}
             onOpenTestDataGenerator={onOpenTestDataGenerator}
-            onOpenRequirements={onOpenRequirements}
-            onOpenTraceability={onOpenTraceability}
           />
         ) : dashboardSection === 'overview' ? (
           <>
@@ -497,12 +485,12 @@ export function DashboardView({
                   <ArrowRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-700" />
                 </div>
                 <p className="mt-2 text-xs text-slate-600">
-                  Suites, test plans, manual runs, and release sign-off status.
+                  Test suites, test cases, test runs and release status.
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
                   <span>{projectSummary.totalSuites} suites</span>
                   <span className="text-slate-300">·</span>
-                  <span>{projectSummary.totalPlans} plans</span>
+                  <span>{projectSummary.totalCases} cases</span>
                   <span className="text-slate-300">·</span>
                   <span>{projectSummary.totalRuns} runs</span>
                 </div>
@@ -521,12 +509,12 @@ export function DashboardView({
                   <ArrowRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-700" />
                 </div>
                 <p className="mt-2 text-xs text-slate-600">
-                  AI-generated cases, AI sprint plans, synced datasets, and AI runs.
+                  Generated test cases, test data and automated runs.
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
                   <span>{projectSummary.totalCases} cases</span>
                   <span className="text-slate-300">·</span>
-                  <span>{projectSummary.aiPlansCount} AI plans</span>
+                  <span>{projectSummary.totalDatasets} datasets</span>
                   <span className="text-slate-300">·</span>
                   <span>{projectSummary.aiRunsCount + projectSummary.automationRunsCount} AI runs</span>
                 </div>
@@ -583,7 +571,7 @@ export function DashboardView({
 
               {projectSummary.flattenedRuns.length === 0 ? (
                 <div className="px-5 py-12 text-center text-xs text-slate-500">
-                  No test runs started yet for {activeProject.name}. Launch a run from this project&apos;s Test Plans or Test Cases.
+                  No test runs started yet for {activeProject.name}. Start one from Test Cases or Test Runs.
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100">
@@ -722,7 +710,7 @@ export function DashboardView({
         >
           <div className="p-5">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Suites &amp; Test Plans</span>
+              <span>Suites &amp; Test Cases</span>
               <span className="font-mono text-slate-600">{activeProject.releaseVersion}</span>
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
@@ -730,8 +718,8 @@ export function DashboardView({
                 {projectSummary.totalSuites}
               </span>
               <span className="text-xs text-slate-500 tabular-nums">
-                {projectSummary.totalSuites === 1 ? 'suite' : 'suites'} · {projectSummary.totalPlans}{' '}
-                {projectSummary.totalPlans === 1 ? 'plan' : 'plans'}
+                {projectSummary.totalSuites === 1 ? 'suite' : 'suites'} · {projectSummary.totalCases}{' '}
+                {projectSummary.totalCases === 1 ? 'test case' : 'test cases'}
               </span>
             </div>
             <div className="mt-2 text-xs text-slate-500 tabular-nums">
@@ -812,7 +800,7 @@ export function DashboardView({
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
                   <th className="px-5 py-2.5">Target Release</th>
                   <th className="px-4 py-2.5">Suites &amp; Cases</th>
-                  <th className="px-4 py-2.5">Plans &amp; Runs</th>
+                  <th className="px-4 py-2.5">Runs</th>
                   <th className="px-4 py-2.5 w-52">Latest Run Execution</th>
                   <th className="px-4 py-2.5">Release Readiness</th>
                   {onOpenProjectReports && <th className="px-5 py-2.5 text-right">Action</th>}
@@ -847,9 +835,6 @@ export function DashboardView({
 
                   <td className="px-4 py-3.5 align-top font-mono tabular-nums text-slate-700">
                     <div>{projectSummary.totalRuns} runs</div>
-                    <div className="mt-0.5 text-[11px] text-slate-500">
-                      {projectSummary.totalPlans} test plans
-                    </div>
                   </td>
 
                   <td className="px-4 py-3.5 align-top">
@@ -967,7 +952,7 @@ export function DashboardView({
 
           {filteredRuns.length === 0 ? (
             <div className="px-5 py-12 text-center text-xs text-slate-500">
-              No test runs match this filter yet. Launch a run from this project&apos;s Test Plans or Test Cases.
+              No test runs match this filter yet. Start one from Test Cases or Test Runs.
             </div>
           ) : (
             <div className="divide-y divide-slate-100">

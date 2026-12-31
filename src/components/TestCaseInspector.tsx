@@ -24,15 +24,16 @@ import {
   type TestTechnique,
 } from '../types/qa';
 import { formatSingleTestCaseMarkdown } from '../utils/exportSuite';
+import type { LatestResult } from '../utils/latestResults';
 
 interface TestCaseInspectorProps {
   testCase: TestCase;
   /** Test scenarios this case can be linked to */
   requirements: RequirementItem[];
-  linkedPlanNames: string[];
-  latestRunSummary?: { runName: string; status: ExecutionStatus } | null;
+  latestRunSummary?: LatestResult | null;
   onRunInBrowser: () => void;
-  onOpenScenarios?: () => void;
+  onOpenScenario: (scenarioId: string) => void;
+  onOpenRun: (runId: string) => void;
   onUpdate: (updated: TestCase) => void;
   onDelete: (id: string) => void;
   onClose: () => void;
@@ -52,10 +53,10 @@ const STATUS_TONE: Partial<Record<ExecutionStatus, string>> = {
 export function TestCaseInspector({
   testCase,
   requirements,
-  linkedPlanNames,
   latestRunSummary,
   onRunInBrowser,
-  onOpenScenarios,
+  onOpenScenario,
+  onOpenRun,
   onUpdate,
   onDelete,
   onClose,
@@ -84,7 +85,6 @@ export function TestCaseInspector({
   const angle = caseAngle(testCase);
   const linked = requirements.filter((r) => testCase.requirementIds.includes(r.id));
   const api = testCase.apiDetails;
-  const status = latestRunSummary && latestRunSummary.status !== 'Not Run' ? latestRunSummary.status : null;
 
   return (
     <aside aria-label={`Test case ${testCase.id}`} className="flex h-full flex-col border-l border-slate-200 bg-white">
@@ -148,7 +148,7 @@ export function TestCaseInspector({
                 </button>
               )}
               <span className="ml-auto text-slate-500">
-                {status ? <>Last run: <span className={`font-semibold ${STATUS_TONE[status] ?? 'text-slate-700'}`}>{status}</span></> : 'Not run yet'}
+                {latestRunSummary ? <button type="button" className="hover:underline" title={`Open ${latestRunSummary.runName}`} onClick={() => onOpenRun(latestRunSummary.runId)}>Last run: <span className={`font-semibold ${STATUS_TONE[latestRunSummary.status] ?? 'text-slate-700'}`}>{latestRunSummary.status}</span></button> : 'Not run yet'}
               </span>
             </div>
           </>
@@ -219,7 +219,7 @@ export function TestCaseInspector({
                 <dt className="text-slate-500">Test scenarios</dt>
                 <dd>
                   {linked.length === 0 ? 'None linked' : linked.map((r) => (
-                    <button key={r.id} type="button" onClick={onOpenScenarios} disabled={!onOpenScenarios} className="block text-left text-blue-700 enabled:hover:underline">
+                    <button key={r.id} type="button" onClick={() => onOpenScenario(r.id)} className="block text-left text-blue-700 hover:underline">
                       {r.id}: {r.title}
                     </button>
                   ))}
@@ -230,8 +230,6 @@ export function TestCaseInspector({
                 <dd>{resolveAutomationReadiness(testCase)}</dd>
                 <dt className="text-slate-500">Tags</dt>
                 <dd>{resolveSuiteTags(testCase).join(', ')}</dd>
-                <dt className="text-slate-500">Test plans</dt>
-                <dd>{linkedPlanNames.length > 0 ? linkedPlanNames.join(', ') : 'None'}</dd>
               </dl>
             </details>
           </div>

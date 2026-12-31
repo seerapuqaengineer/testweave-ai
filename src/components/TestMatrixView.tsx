@@ -47,6 +47,7 @@ import {
   type TestCategory,
   type TestPriority,
 } from '../types/qa';
+import { caseKey, latestResults } from '../utils/latestResults';
 import { AddTestCaseModal } from './AddTestCaseModal';
 import { RiskAnalysisView } from './RiskAnalysisView';
 import { TestCaseInspector } from './TestCaseInspector';
@@ -85,11 +86,9 @@ interface TestMatrixViewProps {
   onRefineRequirement: (suite: FeatureSuite) => void;
   onOpenGenerator: (moduleName?: string) => void;
   onOpenSmartBrowser: () => void;
-  onOpenScenarios: () => void;
-  onOpenRuns?: () => void;
-  onCreatePlanFromSuite: (suite: FeatureSuite) => void;
+  onOpenScenario: (scenarioId?: string) => void;
+  onOpenRun: (runId: string, ref?: TestCaseRef) => void;
   onStartRunFromSuite: (suite: FeatureSuite) => void;
-  onCreatePlanFromRefs: (refs: TestCaseRef[], defaultName: string) => void;
   onStartRunFromRefs: (refs: TestCaseRef[], defaultName: string) => void;
 }
 
@@ -164,11 +163,9 @@ export function TestMatrixView({
   onRefineRequirement,
   onOpenGenerator,
   onOpenSmartBrowser,
-  onOpenScenarios,
-  onOpenRuns,
-  onCreatePlanFromSuite,
+  onOpenScenario,
+  onOpenRun,
   onStartRunFromSuite,
-  onCreatePlanFromRefs,
   onStartRunFromRefs,
 }: TestMatrixViewProps) {
   const [scope, setScope] = useState<FolderScope>(() =>
@@ -296,31 +293,7 @@ export function TestMatrixView({
   }, [scope, activeSuite, project.suites]);
 
   // Latest execution status lookup across the entire project keyed by `${suiteId}::${testCaseId}`
-  const latestStatusByKey = useMemo(() => {
-    const map = new Map<string, { runName: string; status: ExecutionStatus }>();
-    for (const run of project.testRuns) {
-      for (const entry of run.entries) {
-        const key = `${entry.suiteId}::${entry.testCaseId}`;
-        if (!map.has(key)) {
-          map.set(key, { runName: run.name, status: entry.status });
-        }
-      }
-    }
-    return map;
-  }, [project.testRuns]);
-
-  const planNamesByKey = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const plan of project.testPlans) {
-      for (const ref of plan.testCaseRefs) {
-        const key = `${ref.suiteId}::${ref.testCaseId}`;
-        const existing = map.get(key) ?? [];
-        existing.push(plan.name);
-        map.set(key, existing);
-      }
-    }
-    return map;
-  }, [project.testPlans]);
+  const latestStatusByKey = useMemo(() => latestResults(project), [project]);
 
   // Active suite inline metadata summary (linked requirements + last run stats)
   const activeSuiteMeta = useMemo(() => {
@@ -1373,7 +1346,10 @@ export function TestMatrixView({
             {activeSuiteMeta && activeSuiteMeta.executed > 0 && (
               <button
                 type="button"
-                onClick={() => onOpenRuns?.()}
+                onClick={() => {
+                  const last = activeSuite?.testCases.map((tc) => ({ suiteId: activeSuite.id, testCaseId: tc.id })).find((ref) => latestStatusByKey.has(caseKey(ref)));
+                  if (last) onOpenRun(latestStatusByKey.get(caseKey(last))!.runId, last);
+                }}
                 className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium tabular-nums hover:underline"
               >
                 <span>Last run:</span>
@@ -1547,18 +1523,11 @@ export function TestMatrixView({
               <>
                 <button
                   type="button"
-                  onClick={() => (activeSuite ? onStartRunFromSuite(activeSuite) : onStartRunFromRefs(scopedRefs, `${currentModuleName} — Test Cycle`))}
+                  onClick={() => (activeSuite ? onStartRunFromSuite(activeSuite) : onStartRunFromRefs(scopedRefs, `${currentModuleName} test run`))}
                   title="Run by hand and record the results"
                   className={SECONDARY}
                 >
                   <span>Start test run</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => (activeSuite ? onCreatePlanFromSuite(activeSuite) : onCreatePlanFromRefs(scopedRefs, `${currentModuleName} — Test Plan`))}
-                  className={SECONDARY}
-                >
-                  <span>Create test plan</span>
                 </button>
               </>
             )}
@@ -2032,11 +2001,9 @@ export function TestMatrixView({
         <div className="hidden xl:block w-[460px] 2xl:w-[520px] shrink-0 h-full overflow-hidden">
           <TestCaseInspector
             testCase={selectedRow.tc}
-            onOpenScenarios={onOpenScenarios}
+            onOpenScenario={onOpenScenario}
+            onOpenRun={(runId) => onOpenRun(runId, { suiteId: selectedRow.suite.id, testCaseId: selectedRow.tc.id })}
             requirements={scenariosFor(selectedRow.suite)}
-            linkedPlanNames={
-              planNamesByKey.get(`${selectedRow.suite.id}::${selectedRow.tc.id}`) ?? []
-            }
             latestRunSummary={
               latestStatusByKey.get(`${selectedRow.suite.id}::${selectedRow.tc.id}`) ?? null
             }
@@ -2062,11 +2029,9 @@ export function TestMatrixView({
           <div className="relative z-10 h-full w-full max-w-xl shadow-xl">
             <TestCaseInspector
               testCase={selectedRow.tc}
-              onOpenScenarios={onOpenScenarios}
+              onOpenScenario={onOpenScenario}
+              onOpenRun={(runId) => onOpenRun(runId, { suiteId: selectedRow.suite.id, testCaseId: selectedRow.tc.id })}
             requirements={scenariosFor(selectedRow.suite)}
-              linkedPlanNames={
-                planNamesByKey.get(`${selectedRow.suite.id}::${selectedRow.tc.id}`) ?? []
-              }
               latestRunSummary={
                 latestStatusByKey.get(`${selectedRow.suite.id}::${selectedRow.tc.id}`) ?? null
               }

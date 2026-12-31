@@ -39,7 +39,7 @@ export function EmptyWorkspaceView({
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">
           Your TestWeave AI workspace is ready. Create your first QA project to start mapping your
-          application, generating test cases, planning sprints, and running automated checks.
+          application, generating test cases, and running automated checks.
         </p>
         <button
           type="button"

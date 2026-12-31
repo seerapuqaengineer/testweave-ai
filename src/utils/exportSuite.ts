@@ -2,12 +2,10 @@ import {
   CATEGORY_META,
   formatExecutionSource,
   type BugReport,
-  type ExecutionStatus,
   type FeatureSuite,
   type QAProject,
   type ReleaseReportBrief,
   type TestCase,
-  type TestPlan,
   type TestRun,
 } from '../types/qa';
 
@@ -144,50 +142,6 @@ export function formatSingleTestCaseMarkdown(tc: TestCase): string {
   return lines.join('\n');
 }
 
-export function exportTestPlanToMarkdown(project: QAProject, plan: TestPlan): string {
-  const lines: string[] = [];
-  lines.push(`# Test Plan: ${plan.name} (${plan.id})`);
-  lines.push('');
-  lines.push(
-    `**Project:** ${project.name} (${project.key}) | **Release Target:** ${plan.releaseTarget} | **Status:** ${plan.status}`,
-  );
-  lines.push('');
-  lines.push(`## Objective`);
-  lines.push(plan.objective || 'N/A');
-  lines.push('');
-  lines.push(`## Scope`);
-  lines.push(plan.scope || 'N/A');
-  lines.push('');
-
-  if (plan.entryCriteria.length > 0) {
-    lines.push('## Entry Criteria');
-    plan.entryCriteria.forEach((c) => lines.push(`- ${c}`));
-    lines.push('');
-  }
-
-  if (plan.exitCriteria.length > 0) {
-    lines.push('## Exit Criteria');
-    plan.exitCriteria.forEach((c) => lines.push(`- ${c}`));
-    lines.push('');
-  }
-
-  lines.push(`## Included Test Cases (${plan.testCaseRefs.length})`);
-  lines.push('');
-  lines.push('| ID | Feature Suite | Scenario | Category | Priority | Requirements |');
-  lines.push('| --- | --- | --- | --- | --- | --- |');
-
-  plan.testCaseRefs.forEach((ref) => {
-    const suite = project.suites.find((s) => s.id === ref.suiteId);
-    const tc = suite?.testCases.find((c) => c.id === ref.testCaseId);
-    if (!suite || !tc) return;
-    lines.push(
-      `| ${tc.id} | ${suite.suiteTitle} | ${tc.title.replace(/\|/g, '\\|')} | ${CATEGORY_META[tc.category].label} | ${tc.priority} | ${tc.requirementIds.join(', ') || '—'} |`,
-    );
-  });
-
-  return lines.join('\n');
-}
-
 export function exportTestRunToCsv(project: QAProject, run: TestRun): string {
   const headers = [
     'Run ID',
@@ -244,50 +198,6 @@ export function exportTestRunToCsv(project: QAProject, run: TestRun): string {
   });
 
   return [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.join(','))].join('\n');
-}
-
-export interface TraceabilityExportRow {
-  suiteTitle: string;
-  requirementId: string;
-  requirementTitle: string;
-  priority: string;
-  linkedCaseIds: string[];
-  categoriesCovered: string[];
-  planNames: string[];
-  latestStatus: ExecutionStatus | 'Unrun';
-}
-
-export function exportTraceabilityToCsv(
-  project: QAProject,
-  rows: TraceabilityExportRow[],
-): string {
-  const headers = [
-    'Project',
-    'Feature Suite',
-    'Requirement ID',
-    'Requirement Title',
-    'Priority',
-    'Linked Test Cases',
-    'Coverage Categories',
-    'Test Plans',
-    'Latest Execution Status',
-  ];
-
-  const csvRows = rows.map((row) =>
-    [
-      `${project.name} (${project.key})`,
-      row.suiteTitle,
-      row.requirementId,
-      row.requirementTitle,
-      row.priority,
-      row.linkedCaseIds.join(', '),
-      row.categoriesCovered.join(', '),
-      row.planNames.join(', '),
-      row.latestStatus,
-    ].map(escapeCsvCell),
-  );
-
-  return [headers.map(escapeCsvCell).join(','), ...csvRows.map((r) => r.join(','))].join('\n');
 }
 
 export function triggerFileDownload(filename: string, content: string, mimeType: string): void {

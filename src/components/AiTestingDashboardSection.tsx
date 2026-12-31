@@ -31,8 +31,6 @@ interface AiTestingDashboardSectionProps {
   onOpenProjectReports?: (projectId: string) => void;
   onOpenProjectBugs?: (projectId: string) => void;
   onOpenTestDataGenerator: () => void;
-  onOpenRequirements?: () => void;
-  onOpenTraceability?: () => void;
 }
 
 interface AiRunRow {
@@ -89,7 +87,7 @@ const AI_ACTIVITY_LABELS: Record<ActivityEvent['type'], string> = {
   suite: 'AI Suite',
   case: 'Test Case',
   plan: 'AI Plan',
-  run: 'Test Cycle',
+  run: 'Test Run',
   data: 'Test Data',
   automation: 'AI Testing',
   bug: 'Bug Report',
@@ -106,8 +104,6 @@ export function AiTestingDashboardSection({
   onOpenProjectReports,
   onOpenProjectBugs,
   onOpenTestDataGenerator,
-  onOpenRequirements,
-  onOpenTraceability,
 }: AiTestingDashboardSectionProps) {
   const [runFilter, setRunFilter] = useState<'all' | 'In Progress' | 'Completed'>('all');
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
@@ -116,7 +112,6 @@ export function AiTestingDashboardSection({
     let totalSuites = 0;
     let totalCases = 0;
     let automatedCases = 0;
-    let aiPlansCount = 0;
     let aiDatasetsCount = 0;
     let totalReqs = 0;
     let coveredReqs = 0;
@@ -151,8 +146,6 @@ export function AiTestingDashboardSection({
       totalSuites += project.suites.length;
       aiDatasetsCount += project.testDataSets?.length ?? 0;
 
-      const projectAiPlans = project.testPlans.filter((p) => p.createdBy === 'AI').length;
-      aiPlansCount += projectAiPlans;
 
       let projCases = 0;
       let projReqs = 0;
@@ -352,7 +345,6 @@ export function AiTestingDashboardSection({
         projAutomated,
         projReqs,
         aiCycleCount: aiCycles.length + ws.runs.length,
-        aiPlanCount: projectAiPlans,
         openBugsCount: openAiBugs.length,
         pendingHealsCount: pendingHeals.length,
         latestLabel,
@@ -380,7 +372,6 @@ export function AiTestingDashboardSection({
       totalCases,
       automatedCases,
       autoCoveragePct,
-      aiPlansCount,
       aiDatasetsCount,
       totalReqs,
       coveredReqs,
@@ -430,17 +421,16 @@ export function AiTestingDashboardSection({
       >
         <div className="p-5">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>AI Plans &amp; Datasets</span>
+            <span>Suites &amp; Datasets</span>
             {activeProject && (
               <span className="font-mono text-slate-600">{activeProject.releaseVersion}</span>
             )}
           </div>
           <div className="mt-1.5 flex items-baseline gap-2">
             <span className="font-display text-2xl font-bold tabular-nums text-slate-900">
-              {portfolio.aiPlansCount}
+              {portfolio.totalSuites}
             </span>
             <span className="text-xs text-slate-500 tabular-nums">
-              AI {portfolio.aiPlansCount === 1 ? 'plan' : 'plans'} · {portfolio.totalSuites}{' '}
               {portfolio.totalSuites === 1 ? 'suite' : 'suites'}
             </span>
           </div>
@@ -538,7 +528,7 @@ export function AiTestingDashboardSection({
               <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
                 <th className="px-5 py-2.5">Project &amp; Target Release</th>
                 <th className="px-4 py-2.5">Test Cases</th>
-                <th className="px-4 py-2.5">AI Plans &amp; Cycles</th>
+                <th className="px-4 py-2.5">AI Runs</th>
                 <th className="px-4 py-2.5 w-52">Latest AI Execution</th>
                 <th className="px-4 py-2.5">AI Release Readiness</th>
                 <th className="px-5 py-2.5 text-right">Action</th>
@@ -586,9 +576,6 @@ export function AiTestingDashboardSection({
 
                     <td className="px-4 py-3.5 align-top font-mono tabular-nums text-slate-700">
                       <div>{row.aiCycleCount} AI runs</div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">
-                        {row.aiPlanCount} AI sprint plan{row.aiPlanCount === 1 ? '' : 's'}
-                      </div>
                     </td>
 
                     <td className="px-4 py-3.5 align-top">
@@ -688,7 +675,7 @@ export function AiTestingDashboardSection({
               id="ai-runs-overview-heading"
               className="font-display text-sm font-semibold text-slate-900"
             >
-              AI Test Cycles &amp; Execution
+              AI Test Runs
             </h2>
           </div>
 
@@ -712,7 +699,7 @@ export function AiTestingDashboardSection({
 
         {filteredRuns.length === 0 ? (
           <div className="px-5 py-12 text-center text-xs text-slate-500">
-            No AI test runs match this filter yet. Launch an AI run from Agentic Execution (Test Cycles &amp; Manual Runs) or Automation Studio.
+            No AI test runs match this filter yet. Run automated tests from Test Runs or Automation Studio.
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
@@ -820,7 +807,7 @@ export function AiTestingDashboardSection({
 
         {filteredActivities.length === 0 ? (
           <div className="px-5 py-8 text-center text-xs text-slate-500">
-            No AI testing activity recorded yet. Generate test cases, plan a sprint with AI, or run AI Testing on a cycle.
+            No AI testing activity recorded yet. Test your application in the Smart Browser or generate test cases to start.
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
