@@ -114,7 +114,7 @@ function FolderSection({ project, workspace, language, build, files, folderInfo,
 
   const write = () => act('write', async () => {
     const isNew = status?.state !== 'ready';
-    const done = await writeProject(workspace.localProjectPath, language, files, [...replace]);
+    const done = await writeProject(project.id, workspace.localProjectPath, language, files, [...replace]);
     setReplace(new Set());
     await refresh();
     return `${isNew ? 'Project created' : 'Project updated'}: ${done.added.length} added, ${done.updated.length} updated, ${done.removed.length} removed${done.kept.length ? `, ${done.kept.length} of your own kept` : ''}.`;

@@ -52,10 +52,10 @@ async function call<T>(name: string, body: object): Promise<T> {
   return data as T;
 }
 
-export const folderStatus = (folder: string, files: ProjectFile[]) => call<FolderStatus>('status', { folder, files });
-export const writeProject = (folder: string, language: FrameworkLanguage, files: ProjectFile[], replace: string[] = []) => call<FileChanges>('write', { folder, language, files, replace });
-export const saveTestSettings = (folder: string, values: Record<string, string>) => call<{ envSet: string[] }>('env', { folder, values });
-export const startRun = (folder: string, options: { browser: string; headed: boolean; selfHeal: boolean; baseUrl: string; file?: string; tests?: Array<{ file: string; name: string }>; lastFailed?: boolean }) => call<{ id: string }>('run', { folder, ...options });
+export const folderStatus = (projectId: string, folder: string, files: ProjectFile[]) => call<FolderStatus>('status', { projectId, folder, files });
+export const writeProject = (projectId: string, folder: string, language: FrameworkLanguage, files: ProjectFile[], replace: string[] = []) => call<FileChanges>('write', { projectId, folder, language, files, replace });
+export const saveTestSettings = (projectId: string, folder: string, values: Record<string, string>) => call<{ envSet: string[] }>('env', { projectId, folder, values });
+export const startRun = (projectId: string, folder: string, options: { browser: string; headed: boolean; selfHeal: boolean; baseUrl: string; file?: string; tests?: Array<{ file: string; name: string }>; lastFailed?: boolean }) => call<{ id: string }>('run', { projectId, folder, ...options });
 export const runState = (id: string) => call<RunState>('run-state', { id });
 export const stopRun = (id: string) => call('stop', { id });
 export const openReport = (folder: string) => call('report', { folder });

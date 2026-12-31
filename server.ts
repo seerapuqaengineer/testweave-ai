@@ -13,6 +13,7 @@ import { registerAgenticQaRoutes } from './server/agenticQaEngine.ts';
 import { registerQaBrowserRoutes } from './server/qaBrowserSession.ts';
 import { registerLocalWorkspaceRoutes } from './server/localWorkspaceStore.ts';
 import { requireLogin, requireLoginOrThisComputer } from './server/requestAccess.ts';
+import { registerTestLoginRoutes } from './server/testLogins.ts';
 import { registerAutomationProjectRoutes } from './server/automationProject.ts';
 import { buildZipArchive } from './server/playwrightBridge.ts';
 import {
@@ -654,12 +655,13 @@ async function createApp() {
 
   registerLocalWorkspaceRoutes(app);
   // These routes spend the Gemini quota or start work on this machine. New ones belong under the same paths.
-  app.use(['/api/agent', '/api/automation', '/api/qa-browser'], requireLogin);
+  app.use(['/api/agent', '/api/automation', '/api/qa-browser', '/api/test-logins'], requireLogin);
   app.use('/api/mcp', requireLoginOrThisComputer);
 
   registerAgenticQaRoutes(app, getGeminiClient);
   registerQaBrowserRoutes(app, getGeminiClient);
   registerAutomationProjectRoutes(app);
+  registerTestLoginRoutes(app);
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok' });

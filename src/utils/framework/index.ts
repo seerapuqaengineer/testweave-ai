@@ -1,5 +1,5 @@
 import type { AutomationFrameworkFile, AutomationFrameworkKind, QAProject } from '../../types/qa';
-import { buildModel, isCheck, kebab, pascal, type FrameworkBuild, type FrameworkLanguage, type FrameworkModel } from './model';
+import { buildModel, envNamesOf, isCheck, kebab, pascal, type FrameworkBuild, type FrameworkLanguage, type FrameworkModel } from './model';
 import { javascriptFiles } from './javascript';
 import { pythonFiles, pyTestNames } from './python';
 import { tsTestName, typescriptFiles } from './typescript';
@@ -51,6 +51,7 @@ export function buildFramework(project: QAProject, language: FrameworkLanguage =
       file: python ? `tests/test_${s.words.join('_')}.py` : `tests/${kebab(s.words)}.spec.${language === 'playwright-js' ? 'js' : 'ts'}`,
       name: names?.get(t) ?? tsTestName(t),
       checks: t.calls.filter(isCheck).length,
+      envNames: envNamesOf(t.calls),
     }));
   });
   return { files, tests, model };

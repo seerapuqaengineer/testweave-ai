@@ -73,6 +73,8 @@ export interface FrameworkTest {
   name: string;
   todo: string;
   checks: number;
+  /** Settings it reads from .env, such as TEST_PASSWORD */
+  envNames: string[];
 }
 
 export interface FrameworkBuild {
@@ -236,6 +238,9 @@ export function frameworkBaseUrl(project: QAProject): string {
   return own?.trim() || (ws?.environments.find((e) => e.id === ws.activeEnvironmentId) ?? ws?.environments[0])?.baseUrl || 'http://localhost:3000';
 }
 
+export const envNamesOf = (calls: Call[]): string[] =>
+  [...new Set(calls.flatMap((c) => [...(c.kind === 'field' ? c.value : JSON.stringify(c)).matchAll(PLACEHOLDER)].map((m) => `TEST_${m[1]}`)))];
+
 export function buildModel(project: QAProject): FrameworkModel {
   const baseUrl = frameworkBaseUrl(project);
   const pages = buildPages(project);
@@ -262,9 +267,7 @@ export function buildModel(project: QAProject): FrameworkModel {
     }),
   })).filter((s) => s.tests.length);
 
-  const envNames = new Set<string>();
-  const scan = (v: unknown) => { for (const m of (typeof v === 'string' ? v : JSON.stringify(v ?? '')).matchAll(PLACEHOLDER)) envNames.add(`TEST_${m[1]}`); };
-  for (const s of suites) for (const t of s.tests) for (const c of t.calls) scan(c.kind === 'field' ? c.value : c);
+  const envNames = new Set(suites.flatMap((s) => s.tests.flatMap((t) => envNamesOf(t.calls))));
   return { key: project.key, name: project.name, baseUrl: baseUrl.replace(/\/$/, ''), pages, suites, envNames: [...envNames].sort() };
 }
 

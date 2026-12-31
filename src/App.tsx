@@ -46,7 +46,8 @@ import {
 } from './components/RequirementsView';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar, type DiscoveryNavTab, type WorkspaceView } from './components/Sidebar';
-import { TestDataGeneratorView } from './components/TestDataGeneratorView';
+import { TestDataView } from './components/TestDataView';
+import { deleteAllTestLogins } from './services/testLogins';
 import { TestMatrixView } from './components/TestMatrixView';
 import { TestRunsView } from './components/TestRunsView';
 import { useAuth } from './context/AuthContext';
@@ -716,6 +717,7 @@ function WorkspaceShell({
     }
     try {
       await deleteProjectInStore(projectId);
+      void deleteAllTestLogins(projectId).catch(() => {}); // none can be saved when TestWeave runs on a server
       const remaining = projectsWithRoles.filter((entry) => entry.project.id !== projectId);
       setProjectsWithRoles(remaining);
       if (activeProject?.id === projectId) {
@@ -2467,12 +2469,12 @@ function WorkspaceShell({
           )}
 
           {activeView === 'testdata' && (
-            <TestDataGeneratorView
+            <TestDataView
               key={activeProject.id}
               project={activeProject}
               onSaveDataset={handleSaveDataset}
               onDeleteDataset={handleDeleteDataset}
-              onJumpToTestCase={handleOpenTestCase}
+              onOpenTestCase={handleOpenTestCase}
             />
           )}
 

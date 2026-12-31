@@ -98,6 +98,8 @@ export interface QaCaseRun {
   title: string;
   message: string;
   rules: string;
+  /** Keys of the test logins it types */
+  logins: string[];
 }
 
 export interface QaCaseResult extends QaCaseRun {
@@ -139,6 +141,8 @@ export interface QaBrowserState {
   running: (QaCaseRun & { hadWork: boolean }) | null;
   caseResults: QaCaseResult[];
   caseNotice: string;
+  /** Logins given in the chat, which can be saved for next time */
+  typedLogins: Array<{ key: string; username: string }>;
   /** Text another screen prepared for the chat box. Not sent until the tester presses Send. */
   draft: string;
 }
@@ -147,7 +151,7 @@ const EMPTY: QaBrowserState = {
   sessionId: null, projectId: null, mode: 'local', startUrl: '', opening: false, busy: false, waiting: false, error: null, note: null,
   chat: [], steps: [], pages: [], apis: [], bugs: [], finished: [], view: null, revision: 0,
   review: null, reviewing: false, reviewError: null, reviewedSteps: 0,
-  queue: [], running: null, caseResults: [], caseNotice: '', draft: '',
+  queue: [], running: null, caseResults: [], caseNotice: '', draft: '', typedLogins: [],
 };
 const BASE = '/api/qa-browser';
 const KEY = 'testweave.qaBrowser';
@@ -170,7 +174,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-type ServerState = Pick<QaBrowserState, 'mode' | 'startUrl' | 'busy' | 'waiting' | 'chat' | 'steps' | 'pages' | 'apis' | 'bugs' | 'view'> & { id: string };
+type ServerState = Pick<QaBrowserState, 'mode' | 'startUrl' | 'busy' | 'waiting' | 'chat' | 'steps' | 'pages' | 'apis' | 'bugs' | 'view' | 'typedLogins'> & { id: string };
 
 export const fetchQaBrowserOptions = () => call<{ cloudReady: boolean; model: string }>('/options');
 
@@ -211,6 +215,13 @@ export async function closeQaBrowser() {
 /** Forget the closed session, which brings back the start form. */
 export const resetQaBrowser = () => set({ ...EMPTY, caseResults: state.caseResults });
 
+/** Saves a login that was given in the chat, or only stops asking about it. */
+export async function saveTypedLogin(key: string, role: string) {
+  const { typedLogins } = await call<Pick<QaBrowserState, 'typedLogins'>>(`/sessions/${state.sessionId}/save-login`, { method: 'POST', body: JSON.stringify({ key, role }) });
+  set({ typedLogins });
+}
+export const skipTypedLogin = (key: string) => set({ typedLogins: state.typedLogins.filter((l) => l.key !== key) });
+
 export async function stopQaBrowser() {
   if (state.sessionId) await call(`/sessions/${state.sessionId}/stop`, { method: 'POST' }).catch(() => {});
 }
@@ -220,6 +231,8 @@ const upsert = <T,>(list: T[], item: T, same: (a: T) => boolean) => (list.some(s
 function onEvent(event: string, data: never) {
   if (event === 'chat') set({ chat: [...state.chat, data], note: null });
   else if (event === 'step') set({ steps: [...state.steps, data], note: null });
+  else if (event === 'steps') set({ steps: data });
+  else if (event === 'logins') set({ typedLogins: data });
   else if (event === 'view') set({ view: data });
   else if (event === 'page') set({ pages: upsert(state.pages, data as QaBrowserPage, (p) => p.route === (data as QaBrowserPage).route) });
   else if (event === 'api') set({ apis: upsert(state.apis, data as DiscoveredApiEndpoint, (a) => a.id === (data as DiscoveredApiEndpoint).id) });

@@ -51,7 +51,7 @@ async function follow(id: string) {
 export async function startAutomationRun(projectId: string, folder: string, info: NonNullable<AutomationRunState['info']>, what: { file?: string; lastFailed?: boolean; tests?: Array<{ file: string; name: string }>; target?: RunTarget }) {
   if (isRunning(state.run)) return;
   const { target = null, ...chosen } = what;
-  const { id } = await startRun(folder, { browser: info.browser.toLowerCase(), headed: !info.headless, selfHeal: info.selfHeal, baseUrl: info.baseUrl, ...chosen });
+  const { id } = await startRun(projectId, folder, { browser: info.browser.toLowerCase(), headed: !info.headless, selfHeal: info.selfHeal, baseUrl: info.baseUrl, ...chosen });
   set({ projectId, folder, info, target, error: '', unsaved: false, run: { id, language: 'playwright-ts', status: 'installing', log: '', startedAt: new Date().toISOString() } });
   sessionStorage.setItem(KEY, JSON.stringify({ id, projectId, folder, info, target }));
   void follow(id);

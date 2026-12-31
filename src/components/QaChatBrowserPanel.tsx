@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { AlertCircle, Check, CheckCircle2, ExternalLink, FileText, Globe, KeyRound, Loader2, Save, Send, Sparkles, Square, X, XCircle } from 'lucide-react';
 import {
-  checkQaBrowserOpen, clearQaCaseNotice, clearQaCaseQueue, closeQaBrowser, hasWorkToReview, resetQaBrowser, setQaDraft, reviewQaBrowser, fetchQaBrowserOptions, openQaBrowser, restoreQaBrowser, sendToQaBrowser, stopQaBrowser, useQaBrowser,
+  checkQaBrowserOpen, clearQaCaseNotice, clearQaCaseQueue, closeQaBrowser, hasWorkToReview, resetQaBrowser, saveTypedLogin, setQaDraft, skipTypedLogin, reviewQaBrowser, fetchQaBrowserOptions, openQaBrowser, restoreQaBrowser, sendToQaBrowser, stopQaBrowser, useQaBrowser,
   type QaBrowserPage, type QaBrowserStep, type QaFinishedTask,
 } from '../services/qaBrowserStore';
+import { saveTestLogin, useTestLogins } from '../services/testLogins';
 import type { BugReport, DiscoveredApiEndpoint, ProjectAppDiscoveryState, ProjectEnvironmentConfig, QAProject } from '../types/qa';
 import { apiCaseDraft, apiCaseProblem, appRulesText, bugReportFrom, mergeQaDiscovery, moduleOf, reviewContext, type QaCaseDraft, type QaReviewSelection } from '../utils/qaBrowserCase';
 import { QaReviewPanel } from './QaReviewPanel';
@@ -105,6 +107,8 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
   const [where, setWhere] = useState<'window' | 'hidden' | 'cloud'>('window');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(true);
+  const [loginError, setLoginError] = useState('');
   const [safeMode, setSafeMode] = useState(true);
   const [cloudReady, setCloudReady] = useState(false);
   const [serverError, setServerError] = useState('');
@@ -114,18 +118,32 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
     fetchQaBrowserOptions().then((o) => setCloudReady(o.cloudReady)).catch((e: Error) => setServerError(e.message));
   }, []);
 
-  const submit = (e: FormEvent) => {
+  const saved = useTestLogins(project.id);
+  const testData = `/projects/${project.id}/test-data`;
+  const needed = [...new Set(queue.flatMap((c) => c.logins))];
+  const missing = needed.filter((key) => !saved.logins?.some((l) => l.key === key)).map((key) => key || 'Main');
+
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
+    setLoginError('');
     const secrets: Record<string, string> = {};
-    if (username) secrets.USERNAME = username;
-    if (password) secrets.PASSWORD = password;
+    if (!saved.logins?.length && username && password) {
+      if (remember) {
+        try {
+          await saveTestLogin(project.id, { username, password });
+        } catch (err) {
+          setLoginError(err instanceof Error ? err.message : 'The login could not be saved.');
+          return;
+        }
+      } else Object.assign(secrets, { USERNAME: username, PASSWORD: password });
+    }
     void openQaBrowser({ projectId: project.id, url: url.trim(), mode: where === 'cloud' ? 'cloud' : 'local', visible: where === 'window', safeMode, secrets, rules: appRulesText(project) });
   };
-  const error = qa.error || serverError;
+  const error = loginError || qa.error || serverError;
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-white px-6 py-8">
-      <form onSubmit={submit} className="mx-auto max-w-lg space-y-5">
+      <form onSubmit={(e) => void submit(e)} className="mx-auto max-w-lg space-y-5">
         <div>
           <h2 className="font-display text-base font-semibold text-slate-900">Tell the AI tester what to check</h2>
           <p className="mt-1 text-xs leading-relaxed text-slate-600">Say what to test, the way you would tell a colleague. The AI does it in a real browser and shows you what passed and failed.</p>
@@ -167,12 +185,25 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
         </fieldset>
 
         <fieldset className="space-y-2 text-xs">
-          <legend className="flex items-center gap-1.5 font-medium text-slate-700"><KeyRound className="h-3.5 w-3.5" /> Test login (optional)</legend>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <input className={INPUT} aria-label="Test username or email" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username or email" />
-            <input className={INPUT} aria-label="Test password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" />
-          </div>
-          <p className="text-slate-500">Kept in memory until the browser closes. The password is not sent to the AI or saved in the project.</p>
+          <legend className="flex items-center gap-1.5 font-medium text-slate-700"><KeyRound className="h-3.5 w-3.5" /> Test login</legend>
+          {saved.logins?.length ? (
+            <>
+              <ul className="space-y-1 rounded-lg border border-slate-200 px-3 py-2">
+                {saved.logins.map((l) => <li key={l.key} className="flex items-center gap-2"><Check className="h-3.5 w-3.5 text-emerald-700" /><span className="font-medium text-slate-900">{l.role}</span><span className="text-slate-600">{l.username}</span></li>)}
+              </ul>
+              {missing.length > 0 && <p role="alert" className="text-red-700">The chosen test cases also need the login {missing.join(', ')}. Add it in Test Data first.</p>}
+              <p className="text-slate-500">Used automatically. To test as one role, say it in the chat, for example “log in as {saved.logins[saved.logins.length - 1].role}”. <Link className="font-semibold text-blue-700 hover:underline" to={testData}>Change in Test Data</Link></p>
+            </>
+          ) : (
+            <>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input className={INPUT} aria-label="Test username or email" autoComplete="off" value={username} required={Boolean(password) || needed.length > 0} onChange={(e) => setUsername(e.target.value)} placeholder="Username or email" />
+                <input className={INPUT} aria-label="Test password" type="password" autoComplete="new-password" value={password} required={Boolean(username) || needed.length > 0} onChange={(e) => setPassword(e.target.value)} placeholder="Password" />
+              </div>
+              <label className="flex items-center gap-2 text-slate-700"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Save it for the next runs, on this computer only</label>
+              <p className="text-slate-500">Needed only for pages behind a login. The AI never gets the password. More roles, such as admin: <Link className="font-semibold text-blue-700 hover:underline" to={testData}>Test Data</Link></p>
+            </>
+          )}
         </fieldset>
 
         <label className="flex items-start gap-2.5 text-xs">
@@ -181,7 +212,7 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
         </label>
 
         {error && <ErrorNote text={error} />}
-        <button type="submit" className={PRIMARY} disabled={qa.opening}>
+        <button type="submit" className={PRIMARY} disabled={qa.opening || !saved.logins || (saved.logins.length > 0 && missing.length > 0)}>
           {qa.opening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
           {qa.opening ? 'Starting the AI tester…' : queue.length ? 'Start AI Tester and run' : 'Start AI Tester'}
         </button>
@@ -193,6 +224,19 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
 const ErrorNote = ({ text }: { text: string }) => (
   <p role="alert" className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{text}</p>
 );
+
+function SaveLogin({ login }: { login: { key: string; username: string } }) {
+  const [role, setRole] = useState(login.key ? '' : 'Main');
+  const [error, setError] = useState('');
+  return (
+    <form className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-slate-700" onSubmit={(e) => { e.preventDefault(); saveTypedLogin(login.key, role).catch((err: Error) => setError(err.message)); }}>
+      <p>Save the login{login.username ? ` of ${login.username}` : ' you gave'} for the next runs? Saved tests need it. It stays on this computer.</p>
+      <label className="block font-medium">Role<input className={`${INPUT} mt-1`} required maxLength={40} value={role} placeholder="Admin" onChange={(e) => setRole(e.target.value)} /></label>
+      {error && <p role="alert" className="text-red-700">{error}</p>}
+      <div className="flex gap-2"><button type="submit" className={PRIMARY}>Save login</button><button type="button" className={SECONDARY} onClick={() => skipTypedLogin(login.key)}>Not now</button></div>
+    </form>
+  );
+}
 
 function Chat({ rules }: { rules: string }) {
   const qa = useQaBrowser();
@@ -235,6 +279,7 @@ function Chat({ rules }: { rules: string }) {
           <div className="flex flex-col items-start gap-2">{EXAMPLES.map((e) => <button key={e} type="button" className={`${SECONDARY} text-left`} onClick={() => send(e)}>{e}</button>)}</div>
         )}
         {qa.busy && <p className="flex items-center gap-2 text-xs text-slate-500"><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />{qa.note ?? lastStep?.text ?? 'Working…'}</p>}
+        {!qa.busy && qa.sessionId && qa.typedLogins.map((l) => <SaveLogin key={l.key} login={l} />)}
         {qa.error && <ErrorNote text={qa.error} />}
         <div ref={end} />
       </div>

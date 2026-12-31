@@ -157,7 +157,7 @@ export function addCaseToProject(project: QAProject, draft: QaCaseDraft, pages: 
     reviewStatus: 'Draft',
     automationReadiness: 'Automate',
     requirementIds: draft.requirementIds ?? [],
-    preconditions: usesLogin.length ? [`Set ${usesLogin.join(' and ')} before running the automated test.`] : [],
+    preconditions: usesLogin.length ? ['Uses a test login saved in Test Data.'] : [],
     testData: usesLogin.length ? 'Saved test login' : '',
     steps: draft.manual?.steps ?? draft.steps.filter((s) => !isCheck(s)).map((s) => s.text),
     expectedResults: draft.manual?.expected ?? draft.steps.filter(isCheck).map((s) => s.text.replace(/^(Check|API): /, '')),
@@ -198,14 +198,16 @@ export function appRulesText(project: QAProject): string {
   return [kb.summary.trim() && `About the application: ${kb.summary.trim().slice(0, 600)}`, ...rules].filter(Boolean).join('\n');
 }
 
+const loginKeys = (tc: TestCase) => [...new Set([...JSON.stringify([tc.steps, tc.structuredSteps ?? []]).matchAll(/\{\{(?:([A-Z0-9_]+)_)?PASSWORD\}\}/g)].map((m) => m[1] ?? ''))];
+
 /** The message that makes the browser agent run one saved test case. */
 export function caseRun(project: QAProject, suiteId: string, tc: TestCase): QaCaseRun {
   const list = (title: string, lines: string[]) => (lines.length ? `\n${title}:\n${lines.map((x, i) => `${i + 1}. ${x}`).join('\n')}` : '');
   // Notes for the generated code say nothing to someone testing in a browser
-  const before = tc.preconditions.filter((x) => x.trim() && !/^Set TEST_[A-Z_]+/.test(x));
+  const before = tc.preconditions.filter((x) => x.trim() && !/^(Set TEST_[A-Z_]+|Uses a test login)/.test(x));
   const api = tc.apiDetails ? `\nAPI: ${tc.apiDetails.method} ${tc.apiDetails.endpoint}, expected status ${tc.apiDetails.expectedStatus}` : '';
   return {
-    projectId: project.id, suiteId, caseId: tc.id, title: tc.title, rules: appRulesText(project),
+    projectId: project.id, suiteId, caseId: tc.id, title: tc.title, rules: appRulesText(project), logins: loginKeys(tc),
     message: `Run test case ${tc.id}: ${tc.title}${list('Before you start', before)}${tc.testData.trim() ? `\nTest data: ${tc.testData.trim()}` : ''}${api}${list('Steps', tc.steps)}${list('Expected results', tc.expectedResults)}\n\nDo these steps and nothing else. Verify every expected result. If a step can't be done as written, finish with result "blocked" and say why.`,
   };
 }

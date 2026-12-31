@@ -35,7 +35,7 @@ export function AutomationRunPanel(props: StudioPanelProps) {
   const baseUrl = env?.baseUrl ?? frameworkBaseUrl(project);
   const isLive = /live|prod/i.test(env?.name ?? '') || (!env && baseUrl === project.environmentUrls?.liveUrl);
   const suites = [...new Map(build.tests.map((t) => [t.file, t.suiteTitle])).entries()];
-  const missing = build.model.envNames.filter((n) => !status?.envSet.includes(n));
+  const missing = [...new Set(build.tests.filter((t) => !file || t.file === file).flatMap((t) => t.envNames))].filter((n) => !status?.envSet.includes(n));
   const ready = status?.state === 'ready';
   const shown = runs.find((r) => r.id === openRun) ?? runs[0];
 
@@ -44,7 +44,7 @@ export function AutomationRunPanel(props: StudioPanelProps) {
     setError('');
     try {
       // Always run the current test cases. Files the tester edited are kept.
-      await writeProject(workspace.localProjectPath, language, files);
+      await writeProject(project.id, workspace.localProjectPath, language, files);
       await startAutomationRun(project.id, workspace.localProjectPath, { mode: 'real-local', environmentName: env?.name ?? 'Default', baseUrl, browser, headless: !headed, selfHeal: workspace.autoSelfHeal }, lastFailed ? { lastFailed } : { file });
       setOpenRun('');
       await refresh();
@@ -105,14 +105,14 @@ export function AutomationRunPanel(props: StudioPanelProps) {
             </label>
           </div>
           {isLive && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">This is your live site. The tests will really click, fill in and save things there.</p>}
-          {missing.length > 0 && <TestLogin key={missing.join()} names={missing} folder={workspace.localProjectPath} onSaved={refresh} />}
+          {missing.length > 0 && <TestLogin key={missing.join()} projectId={project.id} names={missing} folder={workspace.localProjectPath} onSaved={refresh} />}
           <div className="flex flex-wrap items-center gap-3">
             {running ? (
               <button type="button" className={SECONDARY} onClick={() => void stopAutomationRun()}><Square className="h-3.5 w-3.5" />Stop</button>
             ) : (
-              <button type="button" className={PRIMARY} disabled={busy} onClick={() => void start(false)}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}Run tests</button>
+              <button type="button" className={PRIMARY} disabled={busy || missing.length > 0} onClick={() => void start(false)}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}Run tests</button>
             )}
-            {!running && runs[0]?.executionMode === 'real-local' && runs[0].failed > 0 && <button type="button" className={SECONDARY} disabled={busy} onClick={() => void start(true)}><RotateCcw className="h-3.5 w-3.5" />Run failed tests again</button>}
+            {!running && runs[0]?.executionMode === 'real-local' && runs[0].failed > 0 && <button type="button" className={SECONDARY} disabled={busy || missing.length > 0} onClick={() => void start(true)}><RotateCcw className="h-3.5 w-3.5" />Run failed tests again</button>}
             {status?.hasReport && !running && <button type="button" className={SECONDARY} onClick={() => { setError(''); openReport(workspace.localProjectPath).catch((err) => setError(messageOf(err))); }}><ExternalLink className="h-3.5 w-3.5" />Open full report</button>}
             <label className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" checked={headed} onChange={(e) => setHeaded(e.target.checked)} />Show the browser</label>
           </div>
@@ -172,13 +172,13 @@ export function AutomationRunPanel(props: StudioPanelProps) {
   );
 }
 
-export function TestLogin({ names, folder, onSaved }: { names: string[]; folder: string; onSaved: () => Promise<void> }) {
+export function TestLogin({ projectId, names, folder, onSaved }: { projectId: string; names: string[]; folder: string; onSaved: () => Promise<void> }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const save = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await saveTestSettings(folder, values);
+      await saveTestSettings(projectId, folder, values);
       await onSaved();
     } catch (err) {
       setError(messageOf(err));
@@ -186,7 +186,7 @@ export function TestLogin({ names, folder, onSaved }: { names: string[]; folder:
   };
   return (
     <form className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs" onSubmit={(e) => void save(e)} autoComplete="off">
-      <p className="text-slate-700">Some tests need these values. They are saved only in the <code>.env</code> file of your project folder.</p>
+      <p className="text-slate-700">These tests can’t run without the values below. Enter them once: logins are saved in Test Data on this computer, and the AI Tester uses them too.</p>
       <div className="mt-2 flex flex-wrap items-end gap-2">
         {names.map((n) => (
           <label key={n} className="min-w-48 flex-1 font-medium text-slate-700">{n}

@@ -41,12 +41,12 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
 
   const refresh = useCallback(async () => {
     try {
-      setStatus(await folderStatus(folder, files));
+      setStatus(await folderStatus(project.id, folder, files));
       setError('');
     } catch (err) {
       setError(err instanceof NotOnThisComputer ? 'Automated tests run on the computer TestWeave runs on. Open TestWeave on your own computer to use this.' : messageOf(err));
     }
-  }, [folder, files]);
+  }, [project.id, folder, files]);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
     const close = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -62,13 +62,13 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
   const env = environments.find((e) => e.id === envId);
   const baseUrl = env?.baseUrl ?? frameworkBaseUrl(project);
   const isLive = /live|prod/i.test(env?.name ?? '') || (!env && baseUrl === project.environmentUrls?.liveUrl);
-  const missing = build.model.envNames.filter((n) => !status?.envSet.includes(n));
+  const missing = [...new Set(tests.flatMap((t) => t.envNames))].filter((n) => !status?.envSet.includes(n));
 
   const start = async () => {
     setStarting(true);
     setError('');
     try {
-      await writeProject(folder, language, files);
+      await writeProject(project.id, folder, language, files);
       await startAutomationRun(project.id, folder, { mode: 'real-local', environmentName: env?.name ?? 'Default', baseUrl, browser, headless: !headed, selfHeal: workspace.autoSelfHeal }, {
         tests: tests.map(({ file, name }) => ({ file, name })),
         target: { testRunId: run.id, cases: tests.map((t) => ({ suiteId: t.suiteId, testCaseId: t.caseId })), reportBugs: bugs },
@@ -127,7 +127,7 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
                 </label>
               </div>
               {isLive && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">This is your live site. The tests will really click, fill in and save things there.</p>}
-              {missing.length > 0 && <TestLogin key={missing.join()} names={missing} folder={folder} onSaved={refresh} />}
+              {missing.length > 0 && <TestLogin key={missing.join()} projectId={project.id} names={missing} folder={folder} onSaved={refresh} />}
               <label className="flex items-center gap-2"><input type="checkbox" checked={headed} onChange={(e) => setHeaded(e.target.checked)} />Show the browser</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={bugs} onChange={(e) => setBugs(e.target.checked)} />Create a bug report for each failed test</label>
             </>
@@ -138,7 +138,7 @@ export function RunAutomatedTestsModal({ project, run, selected, onRecordCases, 
         </div>
         <div className="flex justify-end gap-2 border-t border-slate-200 px-6 py-4">
           <button type="button" className={SECONDARY} onClick={onClose}>Cancel</button>
-          <button type="button" className={PRIMARY} disabled={starting || busyElsewhere || status?.state !== 'ready' || !tests.length} onClick={() => void start()}>
+          <button type="button" className={PRIMARY} disabled={starting || busyElsewhere || status?.state !== 'ready' || !tests.length || missing.length > 0} onClick={() => void start()}>
             {starting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}Run {tests.length || ''} test{tests.length === 1 ? '' : 's'}
           </button>
         </div>

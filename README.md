@@ -19,6 +19,11 @@ AI Tester (AI Explore)
    Untested ideas are saved as Manual Only and get no code. App Rules are used as expected results in the next session.
    The generated tests read the test login from TEST_USERNAME and TEST_PASSWORD.
 
+Test logins (Test Data): one per role and project, used by the AI Tester and by Playwright runs. They are kept unencrypted in
+~/.testweave/test-logins.json, which only your user account can read (another folder: TESTWEAVE_DATA_DIR), and copied to the .env file of
+the test project. They are never saved in the project, in Supabase or in Git. An extra role is TEST_ADMIN_USERNAME and so on.
+The code is in server/testLogins.ts.
+
 Run in browser (Test Cases): runs one saved case, or all selected ones in turn, in the same browser. Results go to Test Runs.
 Each case starts on the first page, logged out when a test login is saved.
 

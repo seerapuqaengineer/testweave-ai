@@ -7,6 +7,7 @@ import os from 'os';
 import path from 'path';
 import { parseJUnitXmlReport, parsePlaywrightJsonReport, type ParsedLocalReport } from './reportParsers.ts';
 import { environmentForTests, onlyFromThisComputer } from './requestAccess.ts';
+import { LoginProblem, loginSettings, saveLogin } from './testLogins.ts';
 
 type Language = 'playwright-ts' | 'playwright-js' | 'playwright-python';
 interface ProjectFile { path: string; content: string }
@@ -153,6 +154,23 @@ function saveEnv(folder: string, values: Record<string, unknown>) {
   fs.chmodSync(file, 0o600);
 }
 
+/** TEST_USERNAME and the like, from the logins saved for the project. */
+const loginEnv = (projectId: unknown) => Object.fromEntries(Object.entries(loginSettings(typeof projectId === 'string' ? projectId : '')).map(([k, v]) => [`TEST_${k}`, v]));
+
+/** Puts the saved logins the project uses into .env too, for running the tests in an editor. */
+function syncLogins(folder: string, files: ProjectFile[], projectId: unknown) {
+  const used = new Set(files.find((f) => f.path === '.env.example')?.content.match(/^TEST_[A-Z0-9_]+(?==)/gm));
+  for (const [name, value] of Object.entries(loginEnv(projectId))) {
+    if (!used.has(name)) continue;
+    try {
+      saveEnv(folder, { [name]: value });
+    } catch (err) {
+      // Runs from TestWeave get the login directly, so a character that .env can't hold is no problem there
+      if (!(err instanceof Problem)) throw err;
+    }
+  }
+}
+
 // --- Commands ---
 
 function command(binary: string, args: string[], cwd: string, timeout = 60_000): Promise<{ code: number; out: string; err: string }> {
@@ -208,6 +226,8 @@ interface Run {
   startedAt: string;
   finishedAt?: string;
   report?: ParsedLocalReport & { screenshots: Record<string, string> };
+  /** Never shown in the log or in an error message */
+  secrets: string[];
   child?: ChildProcess;
 }
 const runs = new Map<string, Run>();
@@ -303,7 +323,7 @@ function selection(language: Language, tests: ChosenTest[]): string[] {
   return [...new Set(tests.map((t) => plainText(t.file)))].concat('--grep', tests.map((t) => `(?:^|\\s)${plainText(t.name)}(?=\\s@|$)`).join('|'));
 }
 
-async function execute(run: Run, o: { browser: string; headed: boolean; selfHeal: boolean; baseUrl: string; file: string; tests: ChosenTest[]; lastFailed: boolean }) {
+async function execute(run: Run, o: { browser: string; headed: boolean; selfHeal: boolean; baseUrl: string; file: string; tests: ChosenTest[]; lastFailed: boolean; logins: Record<string, string> }) {
   const timer = setTimeout(() => { run.error = 'The run took longer than 30 minutes and was stopped.'; run.status = 'stopped'; killTree(run.child); }, RUN_LIMIT_MS);
   try {
     await install(run, o.browser);
@@ -312,7 +332,7 @@ async function execute(run: Run, o: { browser: string; headed: boolean; selfHeal
     // An old result must never be shown as this run's result
     for (const name of ['results.json', 'junit.xml', 'healing.jsonl', 'report.html']) fs.rmSync(path.join(run.folder, 'reports', name), { force: true });
     fs.rmSync(path.join(run.folder, 'reports', 'html'), { recursive: true, force: true });
-    const env = { ...(o.baseUrl ? { BASE_URL: o.baseUrl } : {}), SELF_HEAL: o.selfHeal ? 'on' : 'off', FORCE_COLOR: '0' };
+    const env = { ...(o.baseUrl ? { BASE_URL: o.baseUrl } : {}), SELF_HEAL: o.selfHeal ? 'on' : 'off', FORCE_COLOR: '0', ...o.logins };
     const code = run.language !== 'playwright-python'
       ? await step(run, process.execPath, [nodeCli(run.folder), 'test', ...(o.tests.length ? selection(run.language, o.tests) : o.file ? [o.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')] : []), `--project=${o.browser}`, ...(o.headed ? ['--headed'] : []), ...(o.lastFailed ? ['--last-failed'] : [])], env)
       : await step(run, python(run.folder), ['-m', 'pytest', ...(o.tests.length ? selection(run.language, o.tests) : o.file ? [o.file] : []), '--browser', o.browser, ...(o.headed ? ['--headed'] : []), ...(o.lastFailed ? ['--last-failed'] : [])], env);
@@ -359,8 +379,8 @@ export function registerAutomationProjectRoutes(app: Express) {
       try {
         res.json(await handler((req.body ?? {}) as Record<string, unknown>, req));
       } catch (err) {
-        if (!(err instanceof Problem)) console.error(`Automation project (${name}):`, err);
-        res.status(err instanceof Problem ? 400 : 500).json({ error: err instanceof Error ? err.message : 'This did not work.' });
+        if (!(err instanceof Problem || err instanceof LoginProblem)) console.error(`Automation project (${name}):`, err);
+        res.status(err instanceof Problem || err instanceof LoginProblem ? 400 : 500).json({ error: err instanceof Error ? err.message : 'This did not work.' });
       }
     });
   const noRunIn = (folder: string) => {
@@ -374,7 +394,7 @@ export function registerAutomationProjectRoutes(app: Express) {
       folder, state,
       language: readManifest(folder)?.language ?? null,
       changes: state === 'ready' || state === 'git' ? plan(folder, filesFrom(b.files)) : null,
-      envSet: state === 'missing' ? [] : envNamesSet(folder),
+      envSet: [...new Set([...(state === 'missing' ? [] : envNamesSet(folder)), ...Object.keys(loginEnv(b.projectId))])],
       git: await gitState(folder),
       hasReport: ['html/index.html', 'report.html'].some((f) => fs.existsSync(path.join(folder, 'reports', f))),
       activeRunId: [...runs.values()].find((r) => r.folder === folder && isActive(r))?.id ?? null,
@@ -384,12 +404,25 @@ export function registerAutomationProjectRoutes(app: Express) {
   route('write', (b) => {
     const folder = folderFrom(b.folder);
     noRunIn(folder);
-    return writeProject(folder, languageFrom(b.language), filesFrom(b.files), new Set(Array.isArray(b.replace) ? b.replace.map(String) : []));
+    const files = filesFrom(b.files);
+    const done = writeProject(folder, languageFrom(b.language), files, new Set(Array.isArray(b.replace) ? b.replace.map(String) : []));
+    syncLogins(folder, files, b.projectId);
+    return done;
   });
 
   route('env', (b) => {
     const folder = folderFrom(b.folder);
-    saveEnv(folder, (b.values ?? {}) as Record<string, unknown>);
+    const values = { ...((b.values ?? {}) as Record<string, unknown>) };
+    // A login belongs to the project, so that the AI Tester has it too
+    const logins = new Map<string, { username?: string; password?: string }>();
+    for (const [name, value] of Object.entries(values)) {
+      const login = /^TEST_(?:([A-Z][A-Z0-9_]*)_)?(USERNAME|PASSWORD)$/.exec(name);
+      if (!login || typeof b.projectId !== 'string' || !b.projectId || typeof value !== 'string') continue;
+      if (value) logins.set(login[1] ?? '', { ...logins.get(login[1] ?? ''), [login[2].toLowerCase()]: value });
+      delete values[name];
+    }
+    for (const [key, login] of logins) saveLogin(b.projectId as string, { key, ...login });
+    saveEnv(folder, { ...values, ...Object.fromEntries(Object.entries(loginEnv(b.projectId)).filter(([name]) => logins.has(name.replace(/^TEST_|_?(USERNAME|PASSWORD)$/g, '')))) });
     return { envSet: envNamesSet(folder) };
   });
 
@@ -409,17 +442,23 @@ export function registerAutomationProjectRoutes(app: Express) {
     const baseUrl = typeof b.baseUrl === 'string' ? b.baseUrl.trim() : '';
     if (baseUrl && !/^https?:\/\/[^\s]+$/i.test(baseUrl)) throw new Problem('The address to test must start with http:// or https://');
     for (const [id, r] of runs) if (!isActive(r) && runs.size > 10) runs.delete(id);
-    const run: Run = { id: crypto.randomUUID(), folder, language: manifest.language, status: 'installing', log: '', startedAt: new Date().toISOString() };
+    const logins = loginEnv(b.projectId);
+    const run: Run = { id: crypto.randomUUID(), folder, language: manifest.language, status: 'installing', log: '', startedAt: new Date().toISOString(), secrets: Object.entries(logins).filter(([n, v]) => n.endsWith('PASSWORD') && v.length >= 4).map(([, v]) => v) };
     runs.set(run.id, run);
-    void execute(run, { browser, headed: b.headed === true, selfHeal: b.selfHeal !== false, baseUrl, file, tests, lastFailed: b.lastFailed === true });
+    void execute(run, { browser, headed: b.headed === true, selfHeal: b.selfHeal !== false, baseUrl, file, tests, lastFailed: b.lastFailed === true, logins });
     return { id: run.id };
   });
 
   route('run-state', (b) => {
     const run = runs.get(String(b.id));
     if (!run) throw new Problem('This run is no longer known. TestWeave was probably restarted.');
-    const { child: _child, folder: _folder, ...rest } = run;
-    return { ...rest, log: run.log.slice(-20_000) };
+    const { child: _child, folder: _folder, secrets, ...rest } = run;
+    // Playwright repeats what it typed in some error messages
+    const hide = (text: string) => secrets.reduce((t, secret) => t.split(secret).join('••••'), text);
+    return {
+      ...rest, log: hide(run.log).slice(-20_000),
+      report: rest.report && { ...rest.report, results: rest.report.results.map((r) => (r.errorMessage ? { ...r, errorMessage: hide(r.errorMessage) } : r)) },
+    };
   });
 
   route('stop', (b) => {

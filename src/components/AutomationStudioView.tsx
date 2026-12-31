@@ -49,7 +49,7 @@ export function AutomationStudioView(props: AutomationStudioViewProps) {
 
   const refresh = useCallback(async () => {
     try {
-      setStatus(await folderStatus(folder, files));
+      setStatus(await folderStatus(project.id, folder, files));
       setError('');
       setHere(true);
     } catch (err) {
@@ -57,7 +57,7 @@ export function AutomationStudioView(props: AutomationStudioViewProps) {
       if (err instanceof NotOnThisComputer) setHere(false);
       else setError(err instanceof Error ? err.message : 'The folder could not be checked.');
     }
-  }, [folder, files]);
+  }, [project.id, folder, files]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
