@@ -8,7 +8,9 @@ import http from 'http';
 import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { FinishReason, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { AsyncResource } from 'async_hooks';
+import { countUsage, registerAiUsageRoutes, usageContext } from './server/aiUsage.ts';
 import { registerAgenticQaRoutes } from './server/agenticQaEngine.ts';
 import { registerQaBrowserRoutes } from './server/qaBrowserSession.ts';
 import { registerLocalWorkspaceRoutes } from './server/localWorkspaceStore.ts';
@@ -29,6 +31,8 @@ const __dirname = path.dirname(__filename);
 const MODEL_NAME = 'gemini-4-hydrogen';
 const FALLBACK_MODEL_NAME = 'gemini-3.5-flash-lite';
 const MODEL_COOLDOWN_MS = 90_000;
+/** A model sometimes repeats itself until its own limit of 65,536 tokens: minutes of waiting, paid in full. */
+const MAX_ANSWER_TOKENS = 16_000;
 const modelCooldownUntil = new Map<string, number>();
 
 function getGeminiClient(): GoogleGenAI {
@@ -44,7 +48,7 @@ function getGeminiClient(): GoogleGenAI {
       'GEMINI_API_KEY is not configured. Please add a valid Gemini API key in Settings > Secrets.',
     );
   }
-  return new GoogleGenAI({
+  return countUsage(new GoogleGenAI({
     apiKey,
     vertexai: false,
     httpOptions: {
@@ -52,7 +56,7 @@ function getGeminiClient(): GoogleGenAI {
         'User-Agent': 'aistudio-build',
       },
     },
-  });
+  }));
 }
 
 function extractErrorStatus(err: unknown): number | undefined {
@@ -165,8 +169,12 @@ function getOrderedCandidateModels(): [string, string] {
 async function generateWithFallback(
   ai: GoogleGenAI,
   params: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
+  /** Short, well-defined jobs go to the cheaper model first */
+  simpleJob = false,
 ) {
-  const [firstModel, secondModel] = getOrderedCandidateModels();
+  const [firstModel, secondModel] = simpleJob && (modelCooldownUntil.get(FALLBACK_MODEL_NAME) ?? 0) <= Date.now()
+    ? [FALLBACK_MODEL_NAME, MODEL_NAME]
+    : getOrderedCandidateModels();
   // Alternate between both models across 3 escalating backoff rounds (~10s total budget)
   // so transient 503 high-demand spikes fail over immediately and recover cleanly.
   const attemptPlan: Array<{ model: string; waitBeforeMs: number }> = [
@@ -178,17 +186,28 @@ async function generateWithFallback(
     { model: firstModel, waitBeforeMs: 1400 },
   ];
 
+  const limited = { ...params, config: { ...params.config, maxOutputTokens: params.config?.maxOutputTokens ?? MAX_ANSWER_TOKENS } };
   let lastError: unknown;
+  let cutOffBy = '';
   for (const step of attemptPlan) {
+    if (step.model === cutOffBy) continue;
     if (step.waitBeforeMs > 0) {
       await sleepWithJitter(step.waitBeforeMs);
     }
     try {
       const result = await ai.models.generateContent(
-        buildModelRequestParams(step.model, params),
+        buildModelRequestParams(step.model, limited),
       );
       // Clear cooldown once the model responds cleanly
       modelCooldownUntil.delete(step.model);
+      if (result.candidates?.[0]?.finishReason === FinishReason.MAX_TOKENS) {
+        // Half an answer is not valid JSON. The other model gets one try, then it ends
+        console.warn(`${step.model} did not finish within ${limited.config.maxOutputTokens} tokens.`);
+        lastError = new Error('The AI answer was too long and got cut off. Try again with a shorter text or fewer test cases.');
+        if (cutOffBy) throw lastError;
+        cutOffBy = step.model;
+        continue;
+      }
       return result;
     } catch (err: unknown) {
       lastError = err;
@@ -263,6 +282,15 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
     status: status >= 400 && status < 600 ? status : 500,
     message: parsedDetailMessage || rawMessage,
   };
+}
+
+/** The AI writes JSON without spaces, because every space costs tokens. People get it with line breaks. */
+function readableJson(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
 }
 
 const VALID_CATEGORIES = new Set(['positive', 'negative', 'boundary', 'api', 'security']);
@@ -649,6 +677,9 @@ function extractReadableTextFromLegacyDoc(buffer: Buffer): string {
   return cleaned.join('\n').slice(0, 40000);
 }
 
+/** The same file gives the same answer, so reading it again costs nothing. Forgotten when the server restarts. */
+const readDocuments = new Map<string, object>();
+
 async function createApp() {
   const app = express();
   app.set('trust proxy', 1);
@@ -656,13 +687,15 @@ async function createApp() {
 
   registerLocalWorkspaceRoutes(app);
   // These routes spend the Gemini quota or start work on this machine. New ones belong under the same paths.
-  app.use(['/api/agent', '/api/automation', '/api/qa-browser', '/api/test-logins'], requireLogin);
+  app.use(['/api/agent', '/api/automation', '/api/qa-browser', '/api/test-logins', '/api/ai-usage'], requireLogin);
   app.use('/api/mcp', requireLoginOrThisComputer);
+  app.use(['/api/agent', '/api/automation', '/api/qa-browser'], usageContext);
 
   registerAgenticQaRoutes(app, getGeminiClient);
   registerQaBrowserRoutes(app, getGeminiClient);
   registerAutomationProjectRoutes(app);
   registerTestLoginRoutes(app);
+  registerAiUsageRoutes(app);
   registerFrameworkScenarioRoutes(app, getGeminiClient);
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -670,7 +703,7 @@ async function createApp() {
   });
 
   app.post('/api/agent/parse-document', (req: Request, res: Response) => {
-    documentUpload.single('file')(req, res, async (uploadErr: unknown) => {
+    documentUpload.single('file')(req, res, AsyncResource.bind(async (uploadErr: unknown) => {
       if (uploadErr) {
         const msg =
           (uploadErr as { code?: string })?.code === 'LIMIT_FILE_SIZE'
@@ -694,6 +727,13 @@ async function createApp() {
             error:
               'Unsupported or invalid file format. Upload a valid PDF, Word (.doc/.docx), Image (PNG, JPG, WebP, GIF), or Text/Markdown file.',
           });
+          return;
+        }
+
+        const fileKey = crypto.createHash('sha256').update(`${safeName}\n`).update(file.buffer).digest('hex');
+        const alreadyRead = readDocuments.get(fileKey);
+        if (alreadyRead) {
+          res.json(alreadyRead);
           return;
         }
 
@@ -785,7 +825,7 @@ If the file is a UI screenshot, wireframe, or diagram, carefully transcribe all 
           extractedHighlights?: unknown[];
         };
 
-        res.json({
+        const answer = {
           fileName: safeName,
           documentType: validated.label,
           documentTitle: parsed.documentTitle?.trim() || safeName,
@@ -797,12 +837,15 @@ If the file is a UI screenshot, wireframe, or diagram, carefully transcribe all 
                 (h): h is string => typeof h === 'string' && h.trim().length > 0,
               )
             : [],
-        });
+        };
+        if (readDocuments.size >= 50) readDocuments.delete(readDocuments.keys().next().value!);
+        readDocuments.set(fileKey, answer);
+        res.json(answer);
       } catch (err) {
         const formatted = formatGeminiError(err);
         res.status(formatted.status).json({ error: formatted.message });
       }
-    });
+    }));
   });
 
   app.post('/api/agent/generate', async (req: Request, res: Response) => {
@@ -871,7 +914,7 @@ Core QA Standards:
 7. Surface real requirement ambiguities and engineering risks in riskAreas with sharp clarifying questions a QA Lead would ask Product/Engineering before testing starts.
 8. Strictly use ONLY these category values: ${selectedCategories.join(', ')}.
 9. Suite Naming Rule: Keep suiteTitle strictly to 2–4 concise words in "<Module> – <Flow>" format (e.g. "Login & Entry", "Checkout – Promo Codes", "Auth – MFA Recovery"). NEVER include the project name, environment name (Dev, QA, Staging, Live), or boilerplate words like "QA Suite" or "Test Suite" in suiteTitle. Put the detailed verification scope, environment context, and what is out of scope into featureSummary instead (1–2 crisp sentences).
-10. ${shouldIncludeData ? 'Also populate syncedTestData with 8 realistic, mixed (valid, invalid, boundary, security) JSON records in formattedOutput (valid pretty-printed JSON array, NO markdown code fences) directly usable by the generated test cases.' : 'Focus purely on manual QA test design, API validation, and security testing scenarios.'}
+10. ${shouldIncludeData ? 'Also populate syncedTestData with 8 realistic, mixed (valid, invalid, boundary, security) JSON records in formattedOutput (valid minified JSON array without line breaks or indentation, NO markdown code fences) directly usable by the generated test cases.' : 'Focus purely on manual QA test design, API validation, and security testing scenarios.'}
 11. ${styleGuidance}`;
 
       const userPrompt = `Analyze this software feature and generate a structured QA test suite with requirements traceability${shouldIncludeData ? ' and synchronized test data' : ''}.
@@ -955,7 +998,7 @@ Also include 3-5 realistic assumptions and 3-5 critical riskAreas with clarifyin
             formattedOutput: {
               type: Type.STRING,
               description:
-                'Pretty-printed valid JSON array of 8 test records (each including targetTestCaseId, scenarioType, and concrete payload fields). No markdown code fences.',
+                'Minified valid JSON array of 8 test records (each including targetTestCaseId, scenarioType, and concrete payload fields). No markdown code fences.',
             },
             qaNotes: {
               type: Type.ARRAY,
@@ -971,6 +1014,7 @@ Also include 3-5 realistic assumptions and 3-5 critical riskAreas with clarifyin
         contents: userPrompt,
         config: {
           systemInstruction,
+          maxOutputTokens: 3_000 + selectedCategories.length * Number(casesPerCategory.slice(-1)) * 700 + (shouldIncludeData ? 2_500 : 0),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1026,11 +1070,11 @@ Also include 3-5 realistic assumptions and 3-5 critical riskAreas with clarifyin
       const rawSyncedData = parsed.syncedTestData;
       const cleanDataOutput =
         typeof rawSyncedData?.formattedOutput === 'string'
-          ? rawSyncedData.formattedOutput
+          ? readableJson(rawSyncedData.formattedOutput
               .trim()
               .replace(/^```[a-zA-Z]*\n?/, '')
               .replace(/\n?```$/, '')
-              .trim()
+              .trim())
           : '';
 
       let inferredRecordCount = 8;
@@ -1201,7 +1245,7 @@ Return strictly ${safeCount} new test cases with category set to "${category}".`
       const safeCount = Math.min(Math.max(Math.round(Number(recordCount) || 10), 1), 50);
 
       const formatLabels: Record<string, string> = {
-        json: 'Valid pretty-printed JSON array of objects (strict RFC 8259 JSON, no trailing commas)',
+        json: 'Valid minified JSON array of objects, no line breaks or indentation (strict RFC 8259 JSON, no trailing commas)',
         csv: 'RFC 4180 CSV with header row on line 1 and properly quoted fields',
         sql: 'Standard SQL INSERT INTO statements (infer a clean table name from the schema)',
         xml: 'Well-formed XML document with a root wrapper element and repeating record elements',
@@ -1269,7 +1313,7 @@ Important:
             required: ['title', 'summary', 'formattedOutput', 'qaNotes'],
           },
         },
-      });
+      }, true);
 
       const rawText = (response.text ?? '').trim();
       if (!rawText) {
@@ -1288,6 +1332,7 @@ Important:
         .replace(/^```[a-zA-Z]*\n?/, '')
         .replace(/\n?```$/, '')
         .trim();
+      if (format === 'json') formattedOutput = readableJson(formattedOutput);
 
       res.json({
         title: parsed.title?.trim() || 'Generated Test Dataset',
@@ -2466,7 +2511,7 @@ Important:
             ],
           },
         },
-      });
+      }, true);
 
       const parsed = JSON.parse((response.text ?? '{}').trim());
       return res.json({
@@ -2702,7 +2747,7 @@ Important:
 
   // --- Import User Workflows from Figma URL and/or Uploaded Flow Screenshots ---
   app.post('/api/agent/import-figma', (req: Request, res: Response) => {
-    figmaScreenshotUpload.array('screenshots', 6)(req, res, async (uploadErr: unknown) => {
+    figmaScreenshotUpload.array('screenshots', 6)(req, res, AsyncResource.bind(async (uploadErr: unknown) => {
       if (uploadErr) {
         const errMsg =
           uploadErr instanceof Error
@@ -2830,7 +2875,7 @@ Important:
         const formatted = formatGeminiError(err);
         return res.status(formatted.status).json({ error: formatted.message });
       }
-    });
+    }));
   });
 
   // --- Autonomous AI App Discover (Smart Navigation Crawler + Locator & Flow Mapper + Non-Blocking Questions) ---

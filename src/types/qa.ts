@@ -859,6 +859,8 @@ export interface ProjectAutomationWorkspace {
     tests: number;
     /** Their config also picks up the tests TestWeave writes into their folder */
     seesOwn?: boolean;
+    /** Set when TestWeave downloaded it from a repository. Checking for changes then gets the newest commits first. */
+    git?: { url: string; branch: string };
     previousFolder: string;
     previousFramework: AutomationFrameworkKind;
   };

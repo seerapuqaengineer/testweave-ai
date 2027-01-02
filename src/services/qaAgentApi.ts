@@ -12,6 +12,7 @@ import type {
   TestDataConstraint,
   TestDataFormat,
 } from '../types/qa';
+import { showAiUsage, type AiTaskUsage } from './aiUsage';
 import { authorizedFetch } from './authorizedFetch';
 
 export interface SyncedTestDataPayload {
@@ -731,6 +732,7 @@ export interface AgenticBrowserDonePayload {
   bugs: import('../types/qa').AgentBugFinding[];
   questions: DiscoveryAgentQuestion[];
   playwrightSpec: string;
+  usage?: AiTaskUsage;
   stats: {
     pagesVisited: number;
     locatorsCaptured: number;
@@ -810,6 +812,7 @@ export async function runAgenticQaBrowser(
     } else if (eventName === 'approval') {
       callbacks.onApproval?.(parsed as DiscoveryAgentQuestion);
     } else if (eventName === 'done') {
+      showAiUsage((parsed as AgenticBrowserDonePayload).usage ?? null);
       callbacks.onDone?.(parsed as AgenticBrowserDonePayload);
     } else if (eventName === 'error') {
       const e = parsed as { error?: string };

@@ -8,6 +8,8 @@ import {
 import { saveTestLogin, useTestLogins } from '../services/testLogins';
 import type { BugReport, DiscoveredApiEndpoint, ProjectAppDiscoveryState, ProjectEnvironmentConfig, QAProject } from '../types/qa';
 import { apiCaseDraft, apiCaseProblem, appRulesText, bugReportFrom, mergeQaDiscovery, moduleOf, reviewContext, type QaCaseDraft, type QaReviewSelection } from '../utils/qaBrowserCase';
+import { costText, tokensText } from '../services/aiUsage';
+import { QaGuidedStart } from './QaGuidedStart';
 import { QaReviewPanel } from './QaReviewPanel';
 
 export type SaveQaCase = (drafts: QaCaseDraft[], pages: QaBrowserPage[], apis: DiscoveredApiEndpoint[], startUrl: string, review?: QaReviewSelection) => string[];
@@ -26,7 +28,6 @@ interface Props {
 const PRIMARY = 'inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50';
 const SECONDARY = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 const INPUT = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400';
-const EXAMPLES = ['Explore the main pages and tell me what this application does', 'Test the login page: valid, wrong password and empty fields', 'Check the layout of this page on desktop and phone', 'Check that the APIs behind this page work'];
 
 const StatusIcon = ({ status }: { status: string }) => (status === 'pass' || status === 'passed'
   ? <CheckCircle2 aria-label="Passed" className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
@@ -82,7 +83,7 @@ export function QaChatBrowserPanel({ project, activeEnv, onUpdateAppDiscovery, o
 
   return (
     <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-      <Chat rules={rules} />
+      <Chat project={project} rules={rules} />
       {showReview ? (
         <QaReviewPanel
           project={project}
@@ -238,13 +239,17 @@ function SaveLogin({ login }: { login: { key: string; username: string } }) {
   );
 }
 
-function Chat({ rules }: { rules: string }) {
+function Chat({ project, rules }: { project: QAProject; rules: string }) {
   const qa = useQaBrowser();
   const [text, setText] = useState('');
+  const [guided, setGuided] = useState(false);
+  const canAsk = Boolean(qa.sessionId) && !qa.busy && !qa.waiting;
+  const showGuided = canAsk && (guided || qa.chat.length === 1);
+  const routes = [...new Set([...qa.pages.map((p) => p.route), ...(project.appDiscovery?.pages ?? []).filter((p) => !p.routePattern.includes(':')).map((p) => p.routePattern)])].slice(0, 40);
   const end = useRef<HTMLDivElement>(null);
   const last = qa.chat[qa.chat.length - 1];
   const lastStep = qa.steps[qa.steps.length - 1];
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [qa.chat.length, qa.busy]);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [qa.chat.length, qa.busy, guided]);
   // Another screen asked to test something: put it in the box, the tester decides when to send it
   useEffect(() => {
     if (!qa.draft || !qa.sessionId) return;
@@ -255,6 +260,7 @@ function Chat({ rules }: { rules: string }) {
   const send = (value: string) => {
     if (!value.trim() || qa.busy) return;
     setText('');
+    setGuided(false);
     void sendToQaBrowser(value.trim(), rules);
   };
 
@@ -275,14 +281,22 @@ function Chat({ rules }: { rules: string }) {
         {qa.waiting && last?.options && (
           <div className="flex flex-wrap gap-2">{last.options.map((o) => <button key={o} type="button" className={SECONDARY} onClick={() => send(o)}>{o}</button>)}</div>
         )}
-        {qa.chat.length === 1 && !qa.busy && qa.sessionId && (
-          <div className="flex flex-col items-start gap-2">{EXAMPLES.map((e) => <button key={e} type="button" className={`${SECONDARY} text-left`} onClick={() => send(e)}>{e}</button>)}</div>
-        )}
+        {showGuided && <QaGuidedStart projectId={project.id} routes={routes} onSend={send} onEdit={(message) => { setText(message); setGuided(false); }} />}
         {qa.busy && <p className="flex items-center gap-2 text-xs text-slate-500"><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />{qa.note ?? lastStep?.text ?? 'Working…'}</p>}
         {!qa.busy && qa.sessionId && qa.typedLogins.map((l) => <SaveLogin key={l.key} login={l} />)}
         {qa.error && <ErrorNote text={qa.error} />}
         <div ref={end} />
       </div>
+      {(qa.usage?.calls || (canAsk && qa.chat.length > 1)) ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 pt-2 text-xs text-slate-500">
+          {qa.usage?.calls ? (
+            <span className="tabular-nums" title={`Tokens read: ${qa.usage.input.toLocaleString()}. Written: ${qa.usage.output.toLocaleString()}.`}>
+              {qa.lastUsage && `Last request ${tokensText(qa.lastUsage.input + qa.lastUsage.output)} tokens. `}This session {tokensText(qa.usage.input + qa.usage.output)}, {costText(qa.usage)}
+            </span>
+          ) : <span />}
+          {canAsk && qa.chat.length > 1 && <button type="button" aria-expanded={guided} className="font-semibold text-blue-700 hover:underline" onClick={() => setGuided(!guided)}>{guided ? 'Hide questions' : 'Help me ask'}</button>}
+        </div>
+      ) : null}
       {qa.sessionId ? (
         <form className="flex items-end gap-2 border-t border-slate-200 p-3" onSubmit={(e) => { e.preventDefault(); send(text); }}>
           <textarea

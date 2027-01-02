@@ -133,7 +133,7 @@ function linkOf(t: ExistingTest, text: CaseText): TestCase['syncMeta'] {
 }
 
 /** Takes the accepted changes over into the project, together with the pages and locators of the framework. */
-export function acceptChanges(project: QAProject, scan: ExistingScan, accepted: TestChange[]): QAProject {
+export function acceptChanges(project: QAProject, scan: ExistingScan, accepted: TestChange[], git?: { url: string; branch: string } | null): QAProject {
   const now = new Date().toISOString();
   const shared = sharedFiles(scan);
   let next = casesOf(project).reduce((n, { tc }) => Math.max(n, Number(/(\d+)$/.exec(tc.id)?.[1] ?? 0)), 0);
@@ -184,7 +184,7 @@ export function acceptChanges(project: QAProject, scan: ExistingScan, accepted: 
     automationWorkspace: {
       ...ws, updatedAt: now, framework: scan.language, localProjectPath: `${scan.folder}/testweave`,
       existing: {
-        folder: scan.folder, version: scan.version, baseUrl: scan.baseUrl, projects: scan.projects, checkedAt: now, tests, seesOwn: scan.seesOwn,
+        folder: scan.folder, version: scan.version, baseUrl: scan.baseUrl, projects: scan.projects, checkedAt: now, tests, seesOwn: scan.seesOwn, git: git ?? was?.git,
         previousFolder: was ? was.previousFolder : ws.localProjectPath, previousFramework: was ? was.previousFramework : ws.framework,
       },
     },

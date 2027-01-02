@@ -1,6 +1,7 @@
 /** State of the AI Tester. Lives outside React, so a run keeps going when the tester switches tabs. */
 import { useSyncExternalStore } from 'react';
 import type { DiscoveredApiEndpoint, DiscoveryLocatorTier, DiscoveryRegionKind } from '../types/qa';
+import type { AiUsage } from './aiUsage';
 import { authorizedFetch } from './authorizedFetch';
 
 export interface QaLocator {
@@ -145,13 +146,16 @@ export interface QaBrowserState {
   typedLogins: Array<{ key: string; username: string }>;
   /** Text another screen prepared for the chat box. Not sent until the tester presses Send. */
   draft: string;
+  /** Tokens of the whole session, and of the last message */
+  usage: AiUsage | null;
+  lastUsage: AiUsage | null;
 }
 
 const EMPTY: QaBrowserState = {
   sessionId: null, projectId: null, mode: 'local', startUrl: '', opening: false, busy: false, waiting: false, error: null, note: null,
   chat: [], steps: [], pages: [], apis: [], bugs: [], finished: [], view: null, revision: 0,
   review: null, reviewing: false, reviewError: null, reviewedSteps: 0,
-  queue: [], running: null, caseResults: [], caseNotice: '', draft: '', typedLogins: [],
+  queue: [], running: null, caseResults: [], caseNotice: '', draft: '', typedLogins: [], usage: null, lastUsage: null,
 };
 const BASE = '/api/qa-browser';
 const KEY = 'testweave.qaBrowser';
@@ -174,7 +178,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-type ServerState = Pick<QaBrowserState, 'mode' | 'startUrl' | 'busy' | 'waiting' | 'chat' | 'steps' | 'pages' | 'apis' | 'bugs' | 'view' | 'typedLogins'> & { id: string };
+type ServerState = Pick<QaBrowserState, 'mode' | 'startUrl' | 'busy' | 'waiting' | 'chat' | 'steps' | 'pages' | 'apis' | 'bugs' | 'view' | 'typedLogins' | 'usage'> & { id: string };
 
 export const fetchQaBrowserOptions = () => call<{ cloudReady: boolean; model: string }>('/options');
 
@@ -256,8 +260,8 @@ function onEvent(event: string, data: never) {
     }
   }
   else if (event === 'end') {
-    const { waiting, closed } = data as { waiting: boolean; closed: boolean };
-    set({ busy: false, waiting, note: null, revision: state.revision + 1, ...(closed ? { sessionId: null } : {}) });
+    const { waiting, closed, used, usage } = data as { waiting: boolean; closed: boolean; used?: AiUsage; usage?: AiUsage };
+    set({ busy: false, waiting, usage: usage ?? null, lastUsage: used ?? null, note: null, revision: state.revision + 1, ...(closed ? { sessionId: null } : {}) });
   }
 }
 

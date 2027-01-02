@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Gauge,
   KeyRound,
   Plus,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
+import { AiUsageView } from './AiUsageView';
 import { useAuth } from '../context/AuthContext';
 import {
   completePasswordReset,
@@ -37,7 +39,7 @@ import type {
 } from '../types/auth';
 
 interface SettingsViewProps {
-  activeTab: 'profile' | 'team';
+  activeTab: 'profile' | 'team' | 'usage';
   projectsWithRoles: ProjectWithRole[];
 }
 
@@ -120,6 +122,8 @@ export function SettingsView({ activeTab, projectsWithRoles }: SettingsViewProps
     document.title =
       activeTab === 'team'
         ? 'Team & Invitations | TestWeave AI'
+        : activeTab === 'usage'
+        ? 'AI Usage | TestWeave AI'
         : 'Profile Settings | TestWeave AI';
   }, [activeTab]);
 
@@ -302,10 +306,10 @@ export function SettingsView({ activeTab, projectsWithRoles }: SettingsViewProps
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between border-b border-slate-200 pb-4">
           <div>
             <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-              {activeTab === 'team' ? 'Team & Invitations' : 'Profile Settings'}
+              {activeTab === 'team' ? 'Team & Invitations' : activeTab === 'usage' ? 'AI Usage' : 'Profile Settings'}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Manage your TestWeave AI account, workspace roles, and project invitations.
+              {activeTab === 'usage' ? 'What the AI features use, and what it costs.' : 'Manage your TestWeave AI account, workspace roles, and project invitations.'}
             </p>
           </div>
 
@@ -342,10 +346,26 @@ export function SettingsView({ activeTab, projectsWithRoles }: SettingsViewProps
               <Users className="h-3.5 w-3.5" />
               <span>Team &amp; Invitations</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'usage'}
+              onClick={() => navigate('/settings/usage')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'usage'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Gauge className="h-3.5 w-3.5" />
+              <span>AI Usage</span>
+            </button>
           </div>
         </div>
 
-        {activeTab === 'profile' ? (
+        {activeTab === 'usage' ? (
+          <AiUsageView projects={projectsWithRoles.map((p) => p.project)} />
+        ) : activeTab === 'profile' ? (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {/* Profile Card */}
             <section className="rounded-xl border border-slate-200 bg-white p-6">

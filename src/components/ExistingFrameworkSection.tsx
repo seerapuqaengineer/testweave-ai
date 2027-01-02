@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Code2, FolderInput, Loader2, RefreshCw, Sparkles } from 'lucide-react';
-import { readExisting, writeScenarios, type ExistingScan } from '../services/automationProjectApi';
+import { Code2, Download, FolderInput, FolderOpen, GitBranch, Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { cloneExisting, installExisting, NeedsAnswer, pickExistingFolder, readExisting, updateExisting, writeScenarios, type ExistingScan, type InstallNeed } from '../services/automationProjectApi';
 import { isRunning, useAutomationRun } from '../services/automationRunStore';
 import type { QAProject } from '../types/qa';
 import { buildSafeVsCodeUri } from '../utils/automationWorkspace';
@@ -9,6 +9,18 @@ import { CARD, FIELD, messageOf, PRIMARY, SECONDARY } from './AutomationStudioVi
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const KINDS: Array<[ChangeKind, string]> = [['new', 'New'], ['changed', 'Changed'], ['renamed', 'Renamed or moved'], ['removed', 'No longer in the code']];
+
+const WORKING: Record<string, string> = {
+  pick: 'Choose the folder in the window that opened. It can be behind the browser.',
+  clone: 'Downloading the repository…',
+  update: 'Getting the newest version…',
+  install: 'Installing the packages and the browser. This can take a few minutes…',
+  read: 'Reading the tests…',
+};
+
+type GitSource = { url: string; branch: string } | null;
+/** What someone has to answer before the tests can be read */
+interface Question { text: string; folder: string; git: GitSource; choices?: string[]; install?: InstallNeed }
 
 interface Props {
   project: QAProject;
@@ -20,7 +32,12 @@ interface Props {
 export function ExistingFrameworkSection({ project, onUpdateProject, onOpenCases }: Props) {
   const existing = project.automationWorkspace?.existing;
   const [open, setOpen] = useState(false);
+  const [from, setFrom] = useState<'folder' | 'git'>('folder');
   const [folder, setFolder] = useState(existing?.folder ?? '');
+  const [url, setUrl] = useState('');
+  const [branch, setBranch] = useState('');
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [source, setSource] = useState<GitSource>(null);
   const [scan, setScan] = useState<ExistingScan | null>(null);
   const [busy, setBusy] = useState('');
   const section = useRef<HTMLElement>(null);
@@ -32,6 +49,7 @@ export function ExistingFrameworkSection({ project, onUpdateProject, onOpenCases
   const act = async (name: string, work: () => Promise<string | null>) => {
     setBusy(name);
     setNotice(null);
+    setQuestion(null);
     try {
       const text = await work();
       if (text) setNotice({ text });
@@ -42,24 +60,70 @@ export function ExistingFrameworkSection({ project, onUpdateProject, onOpenCases
     }
   };
 
-  const read = (from: string) => act('read', async () => {
+  const load = async (at: string, git: GitSource, before = ''): Promise<string | null> => {
+    setBusy('read');
     setScan(null);
-    const found = await readExisting(from);
+    setSource(git);
+    let found: ExistingScan;
+    try {
+      found = await readExisting(at);
+    } catch (err) {
+      if (!(err instanceof NeedsAnswer)) throw err;
+      setQuestion({ text: err.message, folder: at, git, choices: err.choices, install: err.install });
+      return null;
+    }
     const changes = compareTests(project, found);
     if (existing && !changes.length) {
       // Locators can change while the steps stay the same
-      onUpdateProject((p) => acceptChanges(p, found, []));
-      return `No test changed. ${count(found.tests.length, 'test')} checked, and the locators are up to date.`;
+      onUpdateProject((p) => acceptChanges(p, found, [], git));
+      return `${before}No test changed. ${count(found.tests.length, 'test')} checked, and the locators are up to date.`;
     }
     setScan(found);
+    return before.trim() || null;
+  };
+  const read = (at: string, git: GitSource = null) => act('read', () => load(at, git));
+
+  const packagesChanged = (at: string, git: GitSource, install: InstallNeed) => {
+    setQuestion({ text: 'The newest version uses other packages.', folder: at, git, install });
     return null;
+  };
+
+  const check = () => act('update', async () => {
+    const { folder: at, git = null } = existing!;
+    if (!git) return load(at, null);
+    const { commits, install } = await updateExisting(at);
+    return install ? packagesChanged(at, git, install) : load(at, git, commits ? `Downloaded ${count(commits, 'new commit')}. ` : '');
   });
 
+  const clone = () => act('clone', async () => {
+    const { folder: at, install, ...git } = await cloneExisting(url, branch);
+    return install ? packagesChanged(at, git, install) : load(at, git);
+  });
+
+  const install = (q: Question) => act('install', async () => {
+    try {
+      await installExisting(q.folder);
+    } catch (err) {
+      setQuestion(q); // so that it can be tried again
+      throw err;
+    }
+    return load(q.folder, q.git);
+  });
+
+  const pick = () => act('pick', async () => {
+    const chosen = await pickExistingFolder();
+    if (!chosen) return null;
+    setFolder(chosen);
+    return load(chosen, null);
+  });
+
+  const close = () => { setOpen(false); setScan(null); setNotice(null); setQuestion(null); };
+
   const accept = (chosen: TestChange[]) => {
-    onUpdateProject((p) => acceptChanges(p, scan!, chosen));
+    onUpdateProject((p) => acceptChanges(p, scan!, chosen, source));
     const n = (kind: ChangeKind) => chosen.filter((c) => c.kind === kind).length;
     const parts = [n('new') && `${n('new')} imported`, n('changed') && `${n('changed')} updated`, n('renamed') && `${n('renamed')} renamed`, n('removed') && `${n('removed')} unlinked`].filter(Boolean);
-    setNotice({ text: `Done: ${parts.join(', ') || 'locators updated'}.` });
+    setNotice({ text: `Done: ${parts.join(', ') || 'locators updated'}.${scan!.envExample ? ` Before you run the tests, copy ${scan!.envExample} to .env in the project folder and fill in the logins.` : ''}` });
     setScan(null);
     setOpen(false);
     // The long list is gone now, and the confirmation is at the top
@@ -96,13 +160,14 @@ export function ExistingFrameworkSection({ project, onUpdateProject, onOpenCases
           <>
             <p>
               <span className="break-all font-mono text-slate-900">{existing.folder}</span>
+              {existing.git && <span className="block break-all">From {existing.git.url}{existing.git.branch && <>, branch <span className="font-mono">{existing.git.branch}</span></>}. “Check for changes” gets the newest commits first.</span>}
               <span className="block">{count(existing.tests, 'test')} linked, checked {new Date(existing.checkedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. Your code owns these tests: change them there, then check for changes. New tests from the AI Tester go into <span className="font-mono">testweave/</span> in this folder.</span>
             </p>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={PRIMARY} disabled={Boolean(busy) || running} onClick={() => void read(existing.folder)}>{busy === 'read' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}Check for changes</button>
+              <button type="button" className={PRIMARY} disabled={Boolean(busy) || running} onClick={() => void check()}>{busy === 'update' || busy === 'read' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}Check for changes</button>
               {vsCode && <a className={SECONDARY} href={vsCode}><Code2 className="h-3.5 w-3.5" />Open in VS Code</a>}
               <button type="button" className={SECONDARY} onClick={onOpenCases}>Open test cases</button>
-              <button type="button" className={SECONDARY} disabled={Boolean(busy) || running} onClick={() => { if (window.confirm('Disconnect this framework? The test cases stay in TestWeave but can’t run any more. Your code is not changed.')) { onUpdateProject(disconnectExisting); setScan(null); setNotice(null); } }}>Disconnect</button>
+              <button type="button" className={SECONDARY} disabled={Boolean(busy) || running} onClick={() => { if (window.confirm('Disconnect this framework? The test cases stay in TestWeave but can’t run any more. Your code is not changed.')) { onUpdateProject(disconnectExisting); close(); } }}>Disconnect</button>
             </div>
             {existing.seesOwn && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">Your playwright.config also covers the <span className="font-mono">testweave/</span> folder. If you add AI Tester tests, put <span className="font-mono">testIgnore: '**/testweave/**'</span> in your config, so that your own runs leave them out.</p>}
             {waiting.length > 0 && !scan && (
@@ -113,17 +178,54 @@ export function ExistingFrameworkSection({ project, onUpdateProject, onOpenCases
             )}
           </>
         ) : (
-          <form className="space-y-2" onSubmit={(e: FormEvent) => { e.preventDefault(); void read(folder.trim()); }}>
+          <form className="space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); void (from === 'git' ? clone() : read(folder.trim())); }}>
+            <fieldset className="flex flex-wrap gap-x-5 gap-y-1.5 font-medium text-slate-700" disabled={Boolean(busy)}>
+              <legend className="mb-1.5">Where is the code?</legend>
+              {([['folder', 'Folder on this computer', FolderOpen], ['git', 'Git repository', GitBranch]] as const).map(([id, label, Icon]) => (
+                <label key={id} className="flex items-center gap-1.5"><input type="radio" name="framework-source" checked={from === id} onChange={() => { setFrom(id); setScan(null); setNotice(null); setQuestion(null); }} /><Icon className="h-3.5 w-3.5 text-slate-500" />{label}</label>
+              ))}
+            </fieldset>
             <div className="flex flex-wrap items-end gap-2">
-              <label className="min-w-64 flex-1 font-medium text-slate-700">Folder of your Playwright project, on this computer
-                <input className={`${FIELD} mt-1 font-mono`} required autoFocus spellCheck={false} value={folder} placeholder="~/code/my-app-e2e" onChange={(e) => setFolder(e.target.value)} />
-              </label>
-              <button type="submit" className={PRIMARY} disabled={Boolean(busy) || running}>{busy === 'read' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{busy === 'read' ? 'Reading…' : 'Read tests'}</button>
-              <button type="button" className={SECONDARY} disabled={Boolean(busy)} onClick={() => { setOpen(false); setScan(null); setNotice(null); }}>Cancel</button>
+              {from === 'folder' ? (
+                <>
+                  <label className="min-w-64 flex-1 font-medium text-slate-700">Folder of your Playwright project
+                    <input className={`${FIELD} mt-1 font-mono`} required spellCheck={false} disabled={Boolean(busy)} value={folder} placeholder="~/code/my-app-e2e" onChange={(e) => setFolder(e.target.value)} />
+                  </label>
+                  <button type="button" className={SECONDARY} disabled={Boolean(busy) || running} onClick={() => void pick()}>{busy === 'pick' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FolderOpen className="h-3.5 w-3.5" />}Choose folder…</button>
+                </>
+              ) : (
+                <>
+                  <label className="min-w-64 flex-1 font-medium text-slate-700">Repository address
+                    <input className={`${FIELD} mt-1 font-mono`} required spellCheck={false} disabled={Boolean(busy)} value={url} placeholder="https://github.com/you/my-app-e2e.git" onChange={(e) => setUrl(e.target.value)} />
+                  </label>
+                  <label className="w-44 font-medium text-slate-700">Branch (optional)
+                    <input className={`${FIELD} mt-1 font-mono`} spellCheck={false} disabled={Boolean(busy)} value={branch} placeholder="default" onChange={(e) => setBranch(e.target.value)} />
+                  </label>
+                </>
+              )}
+              <button type="submit" className={PRIMARY} disabled={Boolean(busy) || running}>{(busy === 'read' || busy === 'clone') && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{from === 'git' ? 'Get tests' : 'Read tests'}</button>
+              <button type="button" className={SECONDARY} disabled={Boolean(busy)} onClick={close}>Cancel</button>
             </div>
+            {from === 'git' && <p>Downloads the repository to <span className="font-mono">~/testweave-projects</span> with the Git login of this computer. Nothing is pushed unless you do it yourself.</p>}
             <p>TypeScript or JavaScript. Playwright lists the tests, which loads the project’s own code, so only use a project you trust. No test is run and no AI is used.</p>
           </form>
         )}
+        {WORKING[busy] && <p role="status" className="flex items-center gap-2 text-slate-700"><Loader2 className="h-3.5 w-3.5 animate-spin" />{WORKING[busy]}</p>}
+        {question?.choices && (
+          <div role="group" aria-label="Projects in this folder" className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="font-medium text-slate-900">{question.text}</p>
+            <div className="flex flex-wrap gap-2">
+              {question.choices.map((c) => <button key={c} type="button" className={`${SECONDARY} font-mono`} onClick={() => { setFolder(c); void read(c, question.git); }}>{c.startsWith(`${question.folder}/`) ? c.slice(question.folder.length + 1) : c.split(/[\\/]/).slice(-2).join('/')}</button>)}
+            </div>
+          </div>
+        )}
+        {question?.install && (
+          <div role="group" aria-label="Install packages" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+            <p className="min-w-60 flex-1"><span className="font-medium">{question.text}</span> TestWeave can run <span className="font-mono">{question.install.command}</span> in <span className="break-all font-mono">{question.install.folder}</span> and download the Chromium browser. This runs code from the project and its packages.</p>
+            <button type="button" className={PRIMARY} onClick={() => void install(question)}><Download className="h-3.5 w-3.5" />Install and read tests</button>
+          </div>
+        )}
+        {scan?.envExample && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">This project has <span className="font-mono">{scan.envExample}</span> but no <span className="font-mono">.env</span>. Before you run the tests, make a copy named <span className="font-mono">.env</span> in <span className="break-all font-mono">{scan.folder}</span> and fill in the logins.</p>}
         {notice && <p role={notice.bad ? 'alert' : 'status'} className={`whitespace-pre-line ${notice.bad ? 'text-red-700' : 'text-emerald-700'}`}>{notice.text}</p>}
       </div>
       {scan && <Review key={scan.folder + scan.tests.length} project={project} scan={scan} first={!existing} onAccept={accept} onCancel={() => setScan(null)} />}

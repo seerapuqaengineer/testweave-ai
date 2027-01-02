@@ -56,7 +56,7 @@ export function registerFrameworkScenarioRoutes(app: Express, getGeminiClient: (
       const ai = getGeminiClient();
       const answer = await askGemini((model) => ai.models.generateContent({
         model, contents: [{ role: 'user', parts: [{ text: JSON.stringify(given).slice(0, 200_000) }] }],
-        config: { systemInstruction: PROMPT, responseMimeType: 'application/json', responseSchema: SCHEMA as never, temperature: 0.2 },
+        config: { systemInstruction: PROMPT, responseMimeType: 'application/json', responseSchema: SCHEMA as never, temperature: 0.2, maxOutputTokens: 16_000 },
       }), () => {}, () => false);
       const raw = JSON.parse(answer.text ?? '{}') as { scenarios?: Array<Record<string, unknown>> };
       const used = new Set<number>();

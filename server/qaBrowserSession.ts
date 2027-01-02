@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { Type, type Content, type FunctionCall, type GoogleGenAI, type Part } from '@google/genai';
 import { chromium, request as standaloneRequest, type Browser, type BrowserContext, type Page } from 'playwright';
+import { addTotals, noUsage, usageSoFar, type UsageTotal } from './aiUsage.ts';
 import { isValidCdpUrl } from './playwrightBridge.ts';
 import { isFromThisComputer } from './requestAccess.ts';
 import { freeKey, loginSettings, savedLogins, saveLogin, settingName } from './testLogins.ts';
@@ -134,6 +135,10 @@ interface Session {
   /** What the team wrote under App Rules in the project. */
   rules: string;
   history: Content[];
+  /** What was asked and answered per request, and where it begins in the history. For the summary of old requests. */
+  requests: Array<{ task: number; asked: string; said: string[]; start: number }>;
+  /** Tokens of this whole session */
+  usage: UsageTotal;
   chat: ChatEntry[];
   steps: QaStep[];
   pages: Map<string, QaPage>;
@@ -542,6 +547,7 @@ How to work:
 - Move around with the links and buttons on the page, like a user. Never guess addresses.
 - If something did not work twice, do not repeat it: try another way, or ask the tester.
 - Ask with ask_user when you cannot decide: missing data, a login you do not have, an unclear rule, or several possible meanings. One question at a time. Do not ask what you can find out by looking.
+- When the request lists its cases, do those and nothing more, then call done.
 - For an open request such as "test the login page", cover the main path, then the important negative and empty-input cases.
 - To test the UI or layout of a page, use check_ui once for desktop and once for phone. It measures the page; you cannot judge colours or looks, so say so if asked.
 - When exploring, open the main pages so their controls and APIs get recorded. Do not log out unless asked.
@@ -810,20 +816,60 @@ async function act(s: Session, name: string, a: Record<string, unknown>): Promis
 
 function say(s: Session, entry: ChatEntry) {
   s.chat.push(entry);
+  if (entry.from === 'agent' && entry.kind !== 'error') s.requests[s.requests.length - 1]?.said.push(short(entry.text, 400));
   s.send?.('chat', entry);
 }
 
 const answerTo = (call: FunctionCall, result: string): Part => ({ functionResponse: { id: call.id, name: call.name, response: { result } } });
 
-/** Only the newest page view matters. Dropping the old ones keeps every reply fast. */
+const LONG_RESULTS = new Set(['list_api_calls', 'api_request']);
+const KEEP_RESULT = 400;
+
+/** Only the newest page view matters, and long API results only until the page changes. Dropping them keeps every reply fast and cheap. */
 function forgetOldPages(history: Content[]) {
   for (const c of history) {
     for (const p of c.parts ?? []) {
-      const r = p.functionResponse?.response as { page?: string } | undefined;
+      const r = p.functionResponse?.response as { page?: string; result?: string } | undefined;
       if (r?.page) r.page = '(older page view, removed)';
+      if (r?.result && r.result.length > KEEP_RESULT + 50 && LONG_RESULTS.has(p.functionResponse?.name ?? '')) r.result = `${r.result.slice(0, KEEP_RESULT)}… (shortened; ask again if you need the rest)`;
       if (p.text?.startsWith('CURRENT PAGE\n')) p.text = '(older page view, removed)';
     }
   }
+}
+
+const EARLIER = 'EARLIER IN THIS SESSION\n';
+
+/**
+ * The whole history is sent again with every action, so finished requests are replaced by a short summary.
+ * The last request stays complete, for "now try it with a wrong password". A saved test case starts with nothing.
+ * The summary is made from what was recorded, which costs no tokens.
+ */
+function summarizeOldRequests(s: Session, fresh: boolean) {
+  if (fresh) {
+    s.history = [];
+    for (const q of s.requests) q.start = -1;
+    return;
+  }
+  const last = s.requests[s.requests.length - 1];
+  if (!last) return;
+  const keepFrom = last.start;
+  const old = keepFrom < 0 ? s.requests : s.requests.slice(0, -1);
+  if (!old.length) return;
+  const summary = old.slice(-8).map((q) => {
+    const steps = s.steps.filter((x) => x.task === q.task);
+    return [
+      `Request: ${short(q.asked, 300)}`,
+      ...steps.slice(-15).map((x) => `- ${x.status === 'info' ? '' : `${x.status.toUpperCase()}: `}${short(x.text, 120)}${x.route ? ` (on ${x.route})` : ''}`),
+      ...q.said.slice(-3).map((x) => `Answer: ${x}`),
+    ].join('\n');
+  }).join('\n\n');
+  const text = hideSecrets(s, `${EARLIER}These requests are over. Do not repeat them.\n${summary.slice(-5_000)}`);
+  s.history = keepFrom < 0 ? [] : s.history.slice(keepFrom);
+  const first = s.history[0];
+  if (first) first.parts = [{ text }, ...(first.parts ?? []).filter((p) => !p.text?.startsWith(EARLIER))];
+  else s.history.push({ role: 'user', parts: [{ text }] });
+  if (keepFrom >= 0) last.start = 0;
+  for (const q of s.requests) if (q !== last) q.start = -1;
 }
 
 /** Models that can't be used right now, and until when. Shared by all sessions, because the limits belong to the key. */
@@ -881,7 +927,7 @@ const think = (s: Session, ai: GoogleGenAI) => askGemini(
       return await ai.models.generateContent({
         model,
         contents: s.history,
-        config: { systemInstruction: instructions(s), tools: TOOLS as never, temperature: 0.2 },
+        config: { systemInstruction: instructions(s), tools: TOOLS as never, temperature: 0.2, maxOutputTokens: 4_000 },
       });
     } finally {
       clearTimeout(slow);
@@ -985,7 +1031,7 @@ async function reviewSession(ai: GoogleGenAI, session: Record<string, unknown>) 
   const res = await askGemini((model) => ai.models.generateContent({
     model,
     contents: [{ role: 'user', parts: [{ text: `SESSION\n${JSON.stringify(session).slice(0, 120_000)}` }] }],
-    config: { systemInstruction: REVIEW_PROMPT, responseMimeType: 'application/json', responseSchema: REVIEW_SCHEMA as never, temperature: 0.2 },
+    config: { systemInstruction: REVIEW_PROMPT, responseMimeType: 'application/json', responseSchema: REVIEW_SCHEMA as never, temperature: 0.2, maxOutputTokens: 16_000 },
   }), () => {}, () => false);
   const raw = JSON.parse(res.text ?? '{}') as { requirements?: Array<Record<string, any>>; rules?: Array<{ title?: string; content?: string }> };
   const strings = (v: unknown) => (Array.isArray(v) ? v.map((x) => short(x, 400)).filter(Boolean) : []);
@@ -1045,6 +1091,7 @@ async function converse(s: Session, ai: GoogleGenAI, message: string) {
 
   if (pending && !refused) {
     if (pending.approvalKey) s.approved.add(pending.approvalKey);
+    s.requests[s.requests.length - 1]?.said.push(`(tester) ${short(message, 300)}`);
     const result = pending.kind === 'approval' ? 'Not done yet. The tester approved it: send the same action again now.' : `The tester answered: ${hideSecrets(s, message)}`;
     const page = await look(s);
     forgetOldPages(s.history);
@@ -1056,6 +1103,8 @@ async function converse(s: Session, ai: GoogleGenAI, message: string) {
     if (refused && pending?.approvalKey) s.refused.add(pending.approvalKey);
     const page = await look(s);
     forgetOldPages(s.history);
+    summarizeOldRequests(s, s.savedCase);
+    s.requests.push({ task: s.task, asked: hideSecrets(s, message), said: [], start: s.history.length });
     s.history.push({ role: 'user', parts: [{ text: `CURRENT PAGE\n${page}` }, { text: `TESTER: ${hideSecrets(s, message)}` }] });
   }
 
@@ -1224,6 +1273,7 @@ const publicState = (s: Session) => ({
   bugs: s.bugs,
   view: s.view,
   typedLogins: s.typedLogins,
+  usage: s.usage,
 });
 
 /** A browser on this computer must only obey this computer: the server itself listens on the whole network. */
@@ -1271,7 +1321,7 @@ export function registerQaBrowserRoutes(app: Express, getGeminiClient: () => Goo
       const page = context.pages()[0] ?? await context.newPage();
       const s: Session = {
         id: newId('qa'), browser, context, page, mode, startUrl, safeMode: req.body?.safeMode !== false, projectId, secrets: { ...loginSettings(projectId), ...secrets }, sessionSecrets: secrets, typedLogins: [], rules: String(req.body?.rules ?? '').slice(0, 4_000),
-        history: [], chat: [], steps: [], pages: new Map(), apis: new Map(), bugs: [], consoleErrors: [], authHeaders: new Map(),
+        history: [], requests: [], usage: noUsage(), chat: [], steps: [], pages: new Map(), apis: new Map(), bugs: [], consoleErrors: [], authHeaders: new Map(),
         approved: new Set(), refused: new Set(), savedCase: false, pageKey: '', repeats: new Map(), acceptDialogs: false, dialogs: [], inFlight: 0, lastNetworkAt: 0, currentStep: 'opening the application',
         task: 0, busy: false, stop: false, touched: Date.now(),
       };
@@ -1338,7 +1388,9 @@ export function registerQaBrowserRoutes(app: Express, getGeminiClient: () => Goo
       repairHistory(s);
       s.busy = false;
       s.touched = Date.now();
-      s.send?.('end', { waiting: Boolean(s.pending), closed: !sessions.has(s.id) });
+      const used = usageSoFar();
+      s.usage = addTotals(s.usage, used);
+      s.send?.('end', { waiting: Boolean(s.pending), closed: !sessions.has(s.id), used, usage: s.usage });
       s.send = undefined;
       res.end();
     }

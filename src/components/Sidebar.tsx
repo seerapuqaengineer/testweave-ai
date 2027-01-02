@@ -17,6 +17,7 @@ import {
   PlayCircle,
   Settings,
   Sparkles,
+  Gauge,
   Users,
   Wrench,
   X,
@@ -46,13 +47,13 @@ interface SidebarProps {
   activeProjectRole?: ProjectRole | null;
   userProfile?: UserProfile | null;
   activeView: WorkspaceView;
-  activeSettingsTab?: 'profile' | 'team' | null;
+  activeSettingsTab?: 'profile' | 'team' | 'usage' | null;
   activeDiscoveryTab?: DiscoveryNavTab;
   activeAutomationTab: AutomationSubTab;
   onSelectView: (view: WorkspaceView) => void;
   onSelectDiscoveryTab?: (tab: DiscoveryNavTab) => void;
   onSelectAutomationTab: (tab: AutomationSubTab) => void;
-  onSelectSettings?: (tab: 'profile' | 'team') => void;
+  onSelectSettings?: (tab: 'profile' | 'team' | 'usage') => void;
   onLogout?: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -636,6 +637,28 @@ export function Sidebar({
                     }`}
                   />
                   <span>Team &amp; Invitations</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    onSelectSettings?.('usage');
+                    onCloseMobile();
+                  }}
+                  className={`flex w-full items-center gap-2.5 px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                    activeSettingsTab === 'usage'
+                      ? 'bg-blue-50/70 text-blue-700 font-semibold'
+                      : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  <Gauge
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      activeSettingsTab === 'usage' ? 'text-blue-700' : 'text-slate-400'
+                    }`}
+                  />
+                  <span>AI Usage</span>
                 </button>
               </div>
             </>

@@ -1,3 +1,4 @@
+import { usageSoFar } from './aiUsage.ts';
 import { GoogleGenAI } from '@google/genai';
 import crypto from 'crypto';
 import type { Express, Request, Response } from 'express';
@@ -1099,7 +1100,8 @@ export function registerAgenticQaRoutes(
     res.flushHeaders?.();
 
     let closed = false;
-    req.on('close', () => {
+    // Not req: that one closes as soon as the request has been read
+    res.on('close', () => {
       closed = true;
     });
 
@@ -1371,7 +1373,7 @@ Explore the most important discovered routes, check link/form/security health, c
               input: initialPrompt,
               system_instruction: systemInstruction,
               tools,
-              generation_config: { thinking_level: 'low' },
+              generation_config: { thinking_level: 'low', max_output_tokens: 8_000 },
             } as Parameters<typeof ai.interactions.create>[0]);
           } else {
             interaction = await ai.interactions.create({
@@ -1380,7 +1382,7 @@ Explore the most important discovered routes, check link/form/security health, c
               input: priorHistory,
               system_instruction: systemInstruction,
               tools,
-              generation_config: { thinking_level: 'low' },
+              generation_config: { thinking_level: 'low', max_output_tokens: 8_000 },
             } as Parameters<typeof ai.interactions.create>[0]);
           }
         } catch (err) {
@@ -1697,6 +1699,7 @@ Explore the most important discovered routes, check link/form/security health, c
           approvalsPending: agentQuestions.length,
           estimatedTokensSaved: totalTokensSaved,
         },
+        usage: { feature: 'Autonomous browser run', ...usageSoFar() },
       });
       res.end();
     } catch (err) {
@@ -1965,7 +1968,7 @@ Explore the most important discovered routes, check link/form/security health, c
         const result = await ai.models.generateContent({
           model: 'gemini-3.5-flash-lite',
           contents: prompt,
-          config: { responseMimeType: 'application/json' },
+          config: { responseMimeType: 'application/json', maxOutputTokens: 4_000 },
         });
         const parsed = JSON.parse((result.text ?? '{}').trim()) as {
           resumeSummary?: string;

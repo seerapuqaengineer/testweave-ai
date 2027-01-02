@@ -6,6 +6,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { describeProject, existingArgs, findExisting, FrameworkProblem, playwrightCli, readRaw, readResults, reportFolder, secretsOf, type ExistingProject, type ExistingResult } from './existingFramework.ts';
+import { cloneRepository, installPackages, pickFolder, updateRepository } from './frameworkSource.ts';
 import { parseJUnitXmlReport, parsePlaywrightJsonReport, type ParsedLocalReport } from './reportParsers.ts';
 import { environmentForTests, onlyFromThisComputer } from './requestAccess.ts';
 import { LoginProblem, loginSettings, saveLogin } from './testLogins.ts';
@@ -444,7 +445,7 @@ export function registerAutomationProjectRoutes(app: Express) {
       } catch (err) {
         const expected = err instanceof Problem || err instanceof LoginProblem || err instanceof FrameworkProblem;
         if (!expected) console.error(`Automation project (${name}):`, err);
-        res.status(expected ? 400 : 500).json({ error: err instanceof Error ? err.message : 'This did not work.' });
+        res.status(expected ? 400 : 500).json({ error: err instanceof Error ? err.message : 'This did not work.', ...(err instanceof FrameworkProblem ? err.offer : {}) });
       }
     });
   const noRunIn = (folder: string) => {
@@ -540,6 +541,23 @@ export function registerAutomationProjectRoutes(app: Express) {
   });
 
   // --- The team's own Playwright project ---
+
+  const tools = { command, git, tryGit, isAddress: (url: string) => REMOTE.test(url) };
+
+  route('existing-pick', async () => ({ folder: await pickFolder(tools) }));
+  route('existing-clone', (b) => cloneRepository(tools, b.url, b.branch));
+  route('existing-update', async (b) => {
+    const folder = folderFrom(b.folder);
+    if (!fs.existsSync(folder)) throw new Problem('The folder of this framework is gone. Disconnect it and import it again.');
+    noRunIn(folder);
+    return updateRepository(tools, folder);
+  });
+  route('existing-install', async (b) => {
+    const folder = folderFrom(b.folder);
+    noRunIn(folder);
+    await installPackages(tools, folder);
+    return { ok: true };
+  });
 
   route('existing-read', async (b) => {
     const p = findExisting(folderFrom(b.folder));

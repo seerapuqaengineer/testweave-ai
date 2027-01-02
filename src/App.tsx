@@ -44,6 +44,7 @@ import {
   RequirementsView,
   type GenerateFromRequirementPayload,
 } from './components/RequirementsView';
+import { AiUsageNote } from './components/AiUsageNote';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar, type DiscoveryNavTab, type WorkspaceView } from './components/Sidebar';
 import { TestDataView } from './components/TestDataView';
@@ -347,8 +348,10 @@ function WorkspaceShell({
 
   // Parse current URL route (/dashboard, /settings, /settings/team, /projects/:projectId/:moduleSlug)
   const pathname = location.pathname;
-  const activeSettingsTab: 'profile' | 'team' | null =
-    pathname === '/settings/team'
+  const activeSettingsTab: 'profile' | 'team' | 'usage' | null =
+    pathname === '/settings/usage'
+      ? 'usage'
+    : pathname === '/settings/team'
       ? 'team'
       : pathname === '/settings'
         ? 'profile'
@@ -1839,6 +1842,10 @@ function WorkspaceShell({
       document.title = 'Team & Invitations | TestWeave AI';
       return;
     }
+    if (activeSettingsTab === 'usage') {
+      document.title = 'AI Usage | TestWeave AI';
+      return;
+    }
     if (activeSettingsTab === 'profile') {
       document.title = 'Profile Settings | TestWeave AI';
       return;
@@ -1904,7 +1911,7 @@ function WorkspaceShell({
           }
         }}
         onSelectSettings={(tab) => {
-          navigate(tab === 'team' ? '/settings/team' : '/settings');
+          navigate(tab === 'profile' ? '/settings' : `/settings/${tab}`);
         }}
         onLogout={() => {
           void onLogout();
@@ -2111,6 +2118,8 @@ function WorkspaceShell({
                   <span className="truncate font-medium text-slate-700">
                     {activeSettingsTab === 'team'
                       ? 'Settings / Team & Invitations'
+                      : activeSettingsTab === 'usage'
+                      ? 'Settings / AI Usage'
                       : 'Settings / Profile'}
                   </span>
                 </>
@@ -2496,6 +2505,8 @@ function WorkspaceShell({
           )}
         </main>
       </div>
+
+      <AiUsageNote />
 
       {projectModalState.open && (
         <ProjectModal

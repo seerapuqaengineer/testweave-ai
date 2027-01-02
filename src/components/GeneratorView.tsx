@@ -81,12 +81,12 @@ export function GeneratorView({
   const [moduleName, setModuleName] = useState(initialModuleName);
   const [jiraId, setJiraId] = useState(initialJiraId);
   const [prReference, setPrReference] = useState(initialPrReference);
-  const [includeSyncedTestData, setIncludeSyncedTestData] = useState(true);
+  const [includeSyncedTestData, setIncludeSyncedTestData] = useState(false);
   const [requirement, setRequirement] = useState(initialRequirement);
   const [acceptanceCriteria, setAcceptanceCriteria] = useState(initialAcceptanceCriteria);
   const [apiContext, setApiContext] = useState(initialApiContext);
   const [testTypes, setTestTypes] = useState<BasicTestType[]>(['functional', 'ui', 'api']);
-  const [depth, setDepth] = useState<GenerationDepth>('comprehensive');
+  const [depth, setDepth] = useState<GenerationDepth>('standard');
   const [outputStyle, setOutputStyle] = useState<OutputStyle>('hybrid');
   const [validationError, setValidationError] = useState<string | null>(null);
 
@@ -242,12 +242,12 @@ export function GeneratorView({
     setModuleName('');
     setJiraId('');
     setPrReference('');
-    setIncludeSyncedTestData(true);
+    setIncludeSyncedTestData(false);
     setRequirement('');
     setAcceptanceCriteria('');
     setApiContext('');
     setTestTypes(['functional', 'ui', 'api']);
-    setDepth('comprehensive');
+    setDepth('standard');
     setOutputStyle('hybrid');
     setValidationError(null);
     handleClearLoadedDocument();

@@ -29,6 +29,8 @@ export interface ExistingTest {
 /** What was read from the team's own Playwright project. */
 export interface ExistingScan {
   folder: string; config: string; version: string; language: 'playwright-ts' | 'playwright-js'; projects: string[]; baseUrl: string; seesOwn: boolean;
+  /** An example settings file without the real one next to it */
+  envExample: string;
   tests: ExistingTest[];
   pages: Array<{ key: string; title: string; route: string; locators: Array<{ ref: string; label: string; code: string; elementType: string; tier: 'data-testid' | 'role' | 'label' | 'placeholder' | 'semantic-css' }> }>;
   errors: string[];
@@ -67,12 +69,20 @@ interface ProjectFile { path: string; content: string }
 /** Thrown when TestWeave runs on a server, which can't reach a folder on the tester's computer. */
 export class NotOnThisComputer extends Error {}
 
+export interface InstallNeed { command: string; folder: string }
+
+/** A problem the screen can offer a way out of: choose one of several projects, or install the packages. */
+export class NeedsAnswer extends Error {
+  constructor(message: string, readonly choices?: string[], readonly install?: InstallNeed) { super(message); }
+}
+
 async function call<T>(name: string, body: object, area = 'project/'): Promise<T> {
   const res = await authorizedFetch(`/api/automation/${area}${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (res.status === 403) throw new NotOnThisComputer(data?.error || 'This works only on the computer TestWeave runs on.');
   // Our own answers always carry a reason, so a bare 404 means the running server is older than this page
   if (res.status === 404 && !data?.error) throw new Error('TestWeave was updated but its server is still the old one. Stop it, start it again with npm run dev, then reload this page.');
+  if (!res.ok && (data?.choices || data?.install)) throw new NeedsAnswer(data.error, data.choices, data.install);
   if (!res.ok) throw new Error(data?.error || 'This did not work. Try again.');
   return data as T;
 }
@@ -84,6 +94,10 @@ export const startRun = (projectId: string, folder: string, options: { browser: 
 export const runState = (id: string) => call<RunState>('run-state', { id });
 export const stopRun = (id: string) => call('stop', { id });
 export const openReport = (folder: string) => call('report', { folder });
+export const pickExistingFolder = async () => (await call<{ folder: string | null }>('existing-pick', {})).folder;
+export const cloneExisting = (url: string, branch: string) => call<{ folder: string; url: string; branch: string; install?: InstallNeed }>('existing-clone', { url, branch });
+export const updateExisting = (folder: string) => call<{ commits: number; install?: InstallNeed }>('existing-update', { folder });
+export const installExisting = (folder: string) => call('existing-install', { folder });
 export const readExisting = (folder: string) => call<ExistingScan>('existing-read', { folder });
 export const startExistingRun = (folder: string, options: { project: string; headed: boolean; file?: string; tests?: Array<{ file: string; name: string }> }) => call<{ id: string }>('existing-run', { folder, ...options });
 export const openExistingReport = (folder: string) => call('existing-report', { folder });

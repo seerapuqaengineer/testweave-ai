@@ -6,12 +6,17 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { FrameworkReader, isSecretName, type ReadStep } from './frameworkReader.ts';
 
-export class FrameworkProblem extends Error {}
+/** What the screen can offer to solve a problem */
+interface Offer { choices?: string[]; install?: { command: string; folder: string } }
+export class FrameworkProblem extends Error {
+  constructor(message: string, readonly offer: Offer = {}) { super(message); }
+}
 
 /** Where TestWeave writes its own tests inside an existing project. */
 export const OWN_FOLDER = 'testweave';
 const REPORTER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'frameworkReporter.cjs');
-const CONFIG = /^playwright\.config\.([mc]?[jt]s)$/;
+/** In the order Playwright itself looks for them */
+const CONFIGS = ['ts', 'js', 'mts', 'mjs', 'cts', 'cjs'].map((e) => `playwright.config.${e}`);
 
 interface RawTest { id: string; project: string; file: string; line: number; titles: string[]; tags: string[]; skipped: boolean }
 interface RawResult extends RawTest {
@@ -30,9 +35,25 @@ export interface ExistingResult {
 
 function configsIn(folder: string, depth = 0): string[] {
   const names = fs.readdirSync(folder, { withFileTypes: true });
-  const here = names.filter((n) => n.isFile() && CONFIG.test(n.name)).map((n) => path.join(folder, n.name));
+  const here = CONFIGS.filter((c) => names.some((n) => n.isFile() && n.name === c)).map((c) => path.join(folder, c));
   if (here.length || depth > 2) return here;
   return names.filter((n) => n.isDirectory() && !n.name.startsWith('.') && !['node_modules', OWN_FOLDER, 'dist', 'build'].includes(n.name)).flatMap((n) => configsIn(path.join(folder, n.name), depth + 1));
+}
+
+/** Folders with a Playwright project, in this folder or below it. */
+export const configFoldersIn = (folder: string) => [...new Set(configsIn(folder).map((c) => path.dirname(c)))];
+
+/** How to install the packages: where the lock file is, up to the top of the repository. */
+export function installFor(folder: string): { command: string; folder: string } {
+  const LOCKS: Array<[string, string]> = [['pnpm-lock.yaml', 'pnpm install --frozen-lockfile'], ['yarn.lock', 'yarn install'], ['bun.lock', 'bun install'], ['bun.lockb', 'bun install'], ['package-lock.json', 'npm ci'], ['npm-shrinkwrap.json', 'npm ci']];
+  let nearest = '';
+  for (let at = folder; at !== os.homedir(); at = path.dirname(at)) {
+    const lock = LOCKS.find(([file]) => fs.existsSync(path.join(at, file)));
+    if (lock) return { command: lock[1], folder: at };
+    if (!nearest && fs.existsSync(path.join(at, 'package.json'))) nearest = at;
+    if (fs.existsSync(path.join(at, '.git')) || path.dirname(at) === at) break;
+  }
+  return { command: 'npm install', folder: nearest || folder };
 }
 
 /** Playwright's command line: in the project, or further up when it is part of a larger repository. */
@@ -46,18 +67,15 @@ export function playwrightCli(folder: string): string | null {
 
 export function findExisting(folder: string): ExistingProject {
   if (!fs.existsSync(folder)) throw new FrameworkProblem('This folder does not exist.');
-  const configs = configsIn(folder);
-  if (!configs.length) throw new FrameworkProblem('No playwright.config file was found in this folder. Choose the folder of your Playwright project. TypeScript and JavaScript projects can be imported so far.');
-  const names = configs.map((c) => path.relative(folder, c).split(path.sep).join('/'));
-  if (configs.length > 1) throw new FrameworkProblem(`This folder has several Playwright projects: ${names.slice(0, 6).join(', ')}. Choose the folder of one of them.`);
-  const cli = playwrightCli(path.dirname(configs[0]));
-  if (!cli) {
-    const has = (name: string) => fs.existsSync(path.join(folder, name));
-    const install = has('pnpm-lock.yaml') ? 'pnpm install' : has('yarn.lock') ? 'yarn install' : has('bun.lock') || has('bun.lockb') ? 'bun install' : has('package-lock.json') ? 'npm ci' : 'npm install';
-    throw new FrameworkProblem(`Playwright is not installed in this project yet. Run "${install}" in the folder, then try again.`);
-  }
+  const folders = configFoldersIn(folder);
+  if (!folders.length) throw new FrameworkProblem('No playwright.config file was found in this folder. Choose the folder of your Playwright project. TypeScript and JavaScript projects can be imported so far.');
+  if (folders.length > 1) throw new FrameworkProblem(`This folder has ${folders.length} Playwright projects. Choose one of them.`, { choices: folders.slice(0, 30) });
+  const [at] = folders;
+  const config = path.relative(folder, configsIn(at)[0]).split(path.sep).join('/');
+  const cli = playwrightCli(at);
+  if (!cli) throw new FrameworkProblem('The packages of this project are not installed yet.', { install: installFor(at) });
   const { version } = JSON.parse(fs.readFileSync(path.join(path.dirname(cli), 'package.json'), 'utf8')) as { version: string };
-  return { folder, config: names[0], cli, version };
+  return { folder, config, cli, version };
 }
 
 /** A new, private place for the reports of a run, so that nothing is left in the team's project. */
@@ -128,6 +146,8 @@ export function describeProject(p: ExistingProject, raw: RawReport) {
     folder: p.folder, config: p.config, version: p.version,
     language: read.some((t) => /\.[mc]?tsx?$/.test(t.file)) ? 'playwright-ts' as const : 'playwright-js' as const,
     projects: names.filter(Boolean),
+    // Settings such as logins are never in the repository, so a fresh download has none
+    envExample: ['.env.example', '.env.sample', '.env.template'].find((n) => fs.existsSync(path.join(p.folder, n)) && !fs.existsSync(path.join(p.folder, '.env'))) ?? '',
     seesOwn: raw.projects.some((x) => `${path.join(p.folder, OWN_FOLDER)}${path.sep}`.startsWith(`${x.testDir}${path.sep}`)),
     baseUrl: raw.projects.find((x) => names.includes(x.name) && x.baseUrl)?.baseUrl ?? '',
     tests: read.map((t) => ({ ...t, steps: t.steps.map((s) => ({ ...s, text: hide(s.text) })) })),
