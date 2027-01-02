@@ -61,6 +61,7 @@ export function createInitialAppDiscoveryState(
     repoIntelligence: existing.repoIntelligence,
     agentFindings: existing.agentFindings ?? [],
     apiEndpoints: existing.apiEndpoints ?? [],
+    modules: existing.modules ?? [],
     lastAgentTrace: existing.lastAgentTrace ?? [],
     lastAgentPlaywrightSpec: existing.lastAgentPlaywrightSpec,
     lastCrawledAt: existing.lastCrawledAt,

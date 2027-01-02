@@ -32,6 +32,7 @@ export type Call =
   | { kind: 'press'; key: string }
   | { kind: 'text' | 'noText' | 'url'; value: string }
   | { kind: 'layout'; phone: boolean }
+  | { kind: 'noErrors'; site: string }
   | { kind: 'back' }
   | { kind: 'api'; method: string; path: string; status: number; body?: unknown; loggedIn: boolean };
 
@@ -170,6 +171,8 @@ function readSavedCheck(code: string): Call | { disabled: string } | null {
   if (/^await page\.goBack\(\);$/.test(code)) return { kind: 'back' };
   if (code.includes('The page must not scroll sideways')) return { kind: 'layout', phone: code.includes('width: 390') };
   const str = (re: RegExp) => { const m = re.exec(code); try { return m ? JSON.parse(m[1]) as string : null; } catch { return null; } };
+  const site = str(/^\/\/ The page must load without errors on ("(?:[^"\\]|\\.)*")$/m);
+  if (site !== null) return { kind: 'noErrors', site };
   const gone = str(/^await expect\(page\.getByText\(("(?:[^"\\]|\\.)*")\)\.filter\(\{ visible: true \}\)\)\.toHaveCount\(0\);$/);
   if (gone !== null) return { kind: 'noText', value: gone };
   const disabled = str(/^await expect\(page\.locator\(("(?:[^"\\]|\\.)*")\)\)\.toBeDisabled\(\);$/);
@@ -216,7 +219,7 @@ function apiCall(tc: TestCase): Call | null {
   return { kind: 'api', method: api.method!.toUpperCase(), path, status, body, loggedIn: false };
 }
 
-export const CHECKS = new Set(['text', 'noText', 'url', 'layout', 'api']);
+export const CHECKS = new Set(['text', 'noText', 'url', 'layout', 'noErrors', 'api']);
 export const isCheck = (c: Call) => CHECKS.has(c.kind) || (c.kind === 'field' && (c.action === 'visible' || c.action === 'disabled'));
 const PLACEHOLDER = /\{\{\s*([A-Z0-9_]+)\s*\}\}/g;
 

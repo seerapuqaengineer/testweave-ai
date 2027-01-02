@@ -62,6 +62,7 @@ function emitCall(c: Call): string {
     case 'noText': return `app.expectNoText(${value(c.value)})`;
     case 'url': return `app.expectUrl(${str(c.value)})`;
     case 'layout': return `app.expectGoodLayout(${str(c.phone ? 'phone' : 'desktop')})`;
+    case 'noErrors': return `app.expectNoErrors(${str(c.site)})`;
     case 'back': return 'app.goBack()';
     case 'api': {
       const options = [...(c.loggedIn ? ['loggedIn: true'] : []), ...(c.body === undefined ? [] : [`body: ${literal(c.body)}`])];
@@ -167,6 +168,26 @@ export class BasePage {
   async expectUrl(part: string): Promise<void> {
     await test.step(\`Expect the address to contain \${part}\`, async () => {
       await expect(this.page).toHaveURL(new RegExp(part.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')));
+    });
+  }
+
+  /** Loads the page again: no crashed scripts, failed requests or answers of 500 and up from this site. */
+  async expectNoErrors(site: string): Promise<void> {
+    await test.step('Expect no errors behind the page', async () => {
+      const problems: string[] = [];
+      this.page.on('pageerror', (error) => problems.push(\`Script crashed: \${error.message}\`));
+      this.page.on('response', (response) => {
+        const own = new URL(response.url()).hostname.endsWith(site);
+        if (own && response.status() >= 500) problems.push(\`\${response.status()} \${response.request().method()} \${response.url()}\`);
+      });
+      this.page.on('requestfailed', (request) => {
+        const reason = request.failure()?.errorText ?? '';
+        const own = new URL(request.url()).hostname.endsWith(site);
+        if (own && !/ABORTED|cancell?ed/i.test(reason)) problems.push(\`Request failed: \${request.url()} \${reason}\`);
+      });
+      await this.page.reload();
+      await this.page.waitForTimeout(1_000); // scripts often fail just after the page has loaded
+      expect(problems, 'The page must load without errors').toEqual([]);
     });
   }
 

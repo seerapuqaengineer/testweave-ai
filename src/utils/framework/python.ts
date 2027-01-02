@@ -62,6 +62,7 @@ function emitCall(c: Call): string {
     case 'noText': return `app.expect_no_text(${value(c.value)})`;
     case 'url': return `app.expect_url(${str(c.value)})`;
     case 'layout': return `app.expect_good_layout(phone=${c.phone ? 'True' : 'False'})`;
+    case 'noErrors': return `app.expect_no_errors(${str(c.site)})`;
     case 'back': return 'app.go_back()';
     case 'api': return `api.expect_status(${str(c.method)}, ${value(c.path)}, ${c.status}${c.body === undefined ? '' : `, body=${literal(c.body)}`}${c.loggedIn ? ', logged_in=True' : ''})`;
   }
@@ -134,6 +135,7 @@ def find(page: Page, element: UiElement, page_name: str) -> Locator:
 `;
 
 const BASE_PAGE = `import re
+from urllib.parse import urlparse
 
 from playwright.sync_api import Locator, Page, expect
 
@@ -163,6 +165,34 @@ class BasePage:
 
     def expect_url(self, part: str) -> None:
         expect(self.page).to_have_url(re.compile(re.escape(part)))
+
+    def expect_no_errors(self, site: str) -> None:
+        """Loads the page again: no crashed scripts, failed requests or answers of 500 and up from this site."""
+        problems: list[str] = []
+
+        def own(url: str) -> bool:
+            return (urlparse(url).hostname or "").endswith(site)
+
+        def on_crash(error) -> None:
+            problems.append(f"Script crashed: {error}")
+
+        def on_response(response) -> None:
+            if response.status >= 500 and own(response.url):
+                problems.append(f"{response.status} {response.request.method} {response.url}")
+
+        def on_failed(request) -> None:
+            reason = request.failure or ""
+            if own(request.url) and not re.search("ABORTED|cancell?ed", reason, re.I):
+                problems.append(f"Request failed: {request.url} {reason}")
+
+        handlers = {"pageerror": on_crash, "response": on_response, "requestfailed": on_failed}
+        for event, handler in handlers.items():
+            self.page.on(event, handler)
+        self.page.reload()
+        self.page.wait_for_timeout(1000)  # scripts often fail just after the page has loaded
+        for event, handler in handlers.items():
+            self.page.remove_listener(event, handler)
+        assert problems == [], "The page must load without errors"
 
     def expect_good_layout(self, phone: bool) -> None:
         """No sideways scrolling and no broken images."""

@@ -1,6 +1,6 @@
 /** State of the AI Tester. Lives outside React, so a run keeps going when the tester switches tabs. */
 import { useSyncExternalStore } from 'react';
-import type { DiscoveredApiEndpoint, DiscoveryLocatorTier, DiscoveryRegionKind } from '../types/qa';
+import type { DiscoveredApiEndpoint, DiscoveredModule, DiscoveryLocatorTier, DiscoveryRegionKind } from '../types/qa';
 import type { AiUsage } from './aiUsage';
 import { authorizedFetch } from './authorizedFetch';
 
@@ -43,6 +43,21 @@ export interface QaBrowserBug {
   actual: string;
   route: string;
   url: string;
+  evidence?: string[];
+}
+
+/** An error behind the page, recorded by the browser. "serious" ones are always a defect. */
+export interface QaBrowserProblem {
+  id: string;
+  kind: 'script' | 'console' | 'api' | 'network';
+  serious: boolean;
+  text: string;
+  route: string;
+  during: string;
+  task: number;
+  step: number;
+  count: number;
+  thirdParty: boolean;
 }
 
 export interface QaChatEntry {
@@ -71,6 +86,7 @@ export interface QaReviewCase {
   stepNumbers: number[];
   steps: string[];
   expected: string[];
+  testData?: string[];
   result: 'passed' | 'failed' | 'untested';
 }
 
@@ -128,6 +144,10 @@ export interface QaBrowserState {
   pages: QaBrowserPage[];
   apis: DiscoveredApiEndpoint[];
   bugs: QaBrowserBug[];
+  problems: QaBrowserProblem[];
+  modules: DiscoveredModule[];
+  /** Pages the application links to that were not opened in this session */
+  unopened: Array<{ route: string; label: string }>;
   finished: QaFinishedTask[];
   view: { url: string; title: string; image: string } | null;
   /** Goes up when a message is finished, so new pages and API calls get saved to the project. */
@@ -153,7 +173,7 @@ export interface QaBrowserState {
 
 const EMPTY: QaBrowserState = {
   sessionId: null, projectId: null, mode: 'local', startUrl: '', opening: false, busy: false, waiting: false, error: null, note: null,
-  chat: [], steps: [], pages: [], apis: [], bugs: [], finished: [], view: null, revision: 0,
+  chat: [], steps: [], pages: [], apis: [], bugs: [], problems: [], modules: [], unopened: [], finished: [], view: null, revision: 0,
   review: null, reviewing: false, reviewError: null, reviewedSteps: 0,
   queue: [], running: null, caseResults: [], caseNotice: '', draft: '', typedLogins: [], usage: null, lastUsage: null,
 };
@@ -178,14 +198,14 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-type ServerState = Pick<QaBrowserState, 'mode' | 'startUrl' | 'busy' | 'waiting' | 'chat' | 'steps' | 'pages' | 'apis' | 'bugs' | 'view' | 'typedLogins' | 'usage'> & { id: string };
+type ServerState = Pick<QaBrowserState, 'mode' | 'startUrl' | 'busy' | 'waiting' | 'chat' | 'steps' | 'pages' | 'apis' | 'bugs' | 'problems' | 'modules' | 'unopened' | 'view' | 'typedLogins' | 'usage'> & { id: string };
 
 export const fetchQaBrowserOptions = () => call<{ cloudReady: boolean; model: string }>('/options');
 
-export async function openQaBrowser(input: { projectId: string; url: string; mode: 'local' | 'cloud'; visible: boolean; safeMode: boolean; secrets: Record<string, string>; rules: string }) {
-  // Test cases chosen before the browser was open run in it
-  const { queue, caseResults } = state;
-  set({ ...EMPTY, queue: queue.filter((c) => c.projectId === input.projectId), caseResults, projectId: input.projectId, opening: true });
+export async function openQaBrowser(input: { projectId: string; url: string; mode: 'local' | 'cloud'; visible: boolean; safeMode: boolean; secrets: Record<string, string>; rules: string; modules: DiscoveredModule[] }) {
+  // Test cases chosen before the browser was open run in it, and a prepared request goes into its chat box
+  const { queue, caseResults, draft } = state;
+  set({ ...EMPTY, queue: queue.filter((c) => c.projectId === input.projectId), caseResults, draft, projectId: input.projectId, opening: true });
   try {
     const { id, ...s } = await call<ServerState>('/sessions', { method: 'POST', body: JSON.stringify(input) });
     sessionStorage.setItem(KEY, JSON.stringify({ id, projectId: input.projectId }));
@@ -241,6 +261,9 @@ function onEvent(event: string, data: never) {
   else if (event === 'page') set({ pages: upsert(state.pages, data as QaBrowserPage, (p) => p.route === (data as QaBrowserPage).route) });
   else if (event === 'api') set({ apis: upsert(state.apis, data as DiscoveredApiEndpoint, (a) => a.id === (data as DiscoveredApiEndpoint).id) });
   else if (event === 'bug') set({ bugs: [...state.bugs, data] });
+  else if (event === 'problem') set({ problems: upsert(state.problems, data as QaBrowserProblem, (p) => p.id === (data as QaBrowserProblem).id) });
+  else if (event === 'modules') set({ modules: data });
+  else if (event === 'unopened') set({ unopened: data });
   else if (event === 'note') set({ note: (data as { text: string }).text });
   else if (event === 'done') {
     const done = data as QaFinishedTask;
@@ -294,6 +317,8 @@ export async function reviewQaBrowser(context: { existingRequirements: Array<{ i
         steps: state.steps.map(({ n, task, text, status, detail, route }) => ({ n, task, text, status, detail, route })),
         chat: state.chat.map(({ from, text }) => ({ from, text })),
         bugs: state.bugs.map(({ title, expected, actual, route }) => ({ title, expected, actual, route })),
+        errors: state.problems.filter((p) => !p.thirdParty).slice(0, 60).map(({ text, serious, route, during, step }) => ({ text, serious, route, during, step })),
+        modules: [...new Set([...state.modules.map((m) => m.name), ...context.modules])],
         pages: state.pages.map((p) => ({ route: p.route, title: p.title, controls: p.locators.slice(0, 40).map((l) => `${l.elementType} ${l.label}`) })),
         apis: state.apis.filter((a) => !a.thirdParty).map((a) => ({ call: `${a.method} ${a.pathPattern}`, statuses: a.statuses, needsLogin: a.authenticated })),
       }),

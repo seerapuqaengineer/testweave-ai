@@ -21,6 +21,7 @@ function withoutTypes(code: string): string {
       .replace(/^  (?:protected|private) /, '  ')
       .replace(/\): [\w<>]+ \{$/, ') {')
       .replace(/(\w+): (?:\{[^}]*\}|'phone' \| 'desktop'|string|number|boolean|Page|UiElement)/g, '$1'))
+    .replace(/^      const problems: string\[\] = \[\];$/gm, '      const problems = [];')
     .replace(/base\.extend<Fixtures>\(/, 'base.extend(');
 }
 

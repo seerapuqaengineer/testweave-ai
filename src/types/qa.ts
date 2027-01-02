@@ -1180,6 +1180,14 @@ export interface DiscoveredApiEndpoint {
   triggeredBy: string;
 }
 
+/** A main area of the application and what a user can do there, as the AI Tester saw it */
+export interface DiscoveredModule {
+  name: string;
+  purpose: string;
+  routes: string[];
+  features: string[];
+}
+
 export interface ProjectAppDiscoveryState {
   scope: DiscoveryScopeConfig;
   pages: DiscoveredAppPage[];
@@ -1189,6 +1197,7 @@ export interface ProjectAppDiscoveryState {
   repoIntelligence?: ProjectRepoIntelligence;
   agentFindings?: AgentBugFinding[];
   apiEndpoints?: DiscoveredApiEndpoint[];
+  modules?: DiscoveredModule[];
   lastAgentTrace?: AgentTraceStep[];
   lastAgentPlaywrightSpec?: string;
   lastCrawledAt?: string;

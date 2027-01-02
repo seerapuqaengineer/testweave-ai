@@ -3,12 +3,13 @@ import { Link } from 'react-router-dom';
 import { AlertCircle, Check, CheckCircle2, ExternalLink, FileText, Globe, KeyRound, Loader2, Save, Send, Sparkles, Square, X, XCircle } from 'lucide-react';
 import {
   checkQaBrowserOpen, clearQaCaseNotice, clearQaCaseQueue, closeQaBrowser, hasWorkToReview, resetQaBrowser, saveTypedLogin, setQaDraft, skipTypedLogin, reviewQaBrowser, fetchQaBrowserOptions, openQaBrowser, restoreQaBrowser, sendToQaBrowser, stopQaBrowser, useQaBrowser,
-  type QaBrowserPage, type QaBrowserStep, type QaFinishedTask,
+  type QaBrowserPage, type QaBrowserProblem, type QaBrowserStep, type QaFinishedTask,
 } from '../services/qaBrowserStore';
 import { saveTestLogin, useTestLogins } from '../services/testLogins';
-import type { BugReport, DiscoveredApiEndpoint, ProjectAppDiscoveryState, ProjectEnvironmentConfig, QAProject } from '../types/qa';
-import { apiCaseDraft, apiCaseProblem, appRulesText, bugReportFrom, mergeQaDiscovery, moduleOf, reviewContext, type QaCaseDraft, type QaReviewSelection } from '../utils/qaBrowserCase';
+import type { BugReport, DiscoveredApiEndpoint, DiscoveredModule, ProjectAppDiscoveryState, ProjectEnvironmentConfig, QAProject } from '../types/qa';
+import { apiCaseDraft, apiCaseProblem, appRulesText, bugFromProblem, bugReportFrom, mergeQaDiscovery, moduleOf, reviewContext, type QaCaseDraft, type QaReviewSelection } from '../utils/qaBrowserCase';
 import { costText, tokensText } from '../services/aiUsage';
+import { GUIDED_GOALS, guidedMessage, moduleMessage } from '../utils/qaGuidedRequest';
 import { QaGuidedStart } from './QaGuidedStart';
 import { QaReviewPanel } from './QaReviewPanel';
 
@@ -67,8 +68,8 @@ export function QaChatBrowserPanel({ project, activeEnv, onUpdateAppDiscovery, o
   useEffect(() => {
     if (!mine || qa.busy || !qa.revision || savedRevision.current === qa.revision) return;
     savedRevision.current = qa.revision;
-    onUpdateAppDiscovery(mergeQaDiscovery(project.appDiscovery, qa.pages, qa.apis));
-  }, [mine, qa.busy, qa.revision, qa.pages, qa.apis, project.appDiscovery, onUpdateAppDiscovery]);
+    onUpdateAppDiscovery(mergeQaDiscovery(project.appDiscovery, qa.pages, qa.apis, qa.modules));
+  }, [mine, qa.busy, qa.revision, qa.pages, qa.apis, qa.modules, project.appDiscovery, onUpdateAppDiscovery]);
 
   if (qa.sessionId && !mine) {
     return (
@@ -138,7 +139,7 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
         }
       } else Object.assign(secrets, { USERNAME: username, PASSWORD: password });
     }
-    void openQaBrowser({ projectId: project.id, url: url.trim(), mode: where === 'cloud' ? 'cloud' : 'local', visible: where === 'window', safeMode, secrets, rules: appRulesText(project) });
+    void openQaBrowser({ projectId: project.id, url: url.trim(), mode: where === 'cloud' ? 'cloud' : 'local', visible: where === 'window', safeMode, secrets, rules: appRulesText(project), modules: project.appDiscovery?.modules ?? [] });
   };
   const error = loginError || qa.error || serverError;
 
@@ -166,6 +167,13 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
           </div>
         )}
 
+        {!qa.draft && !queue.length && (project.appDiscovery?.modules?.length ?? 0) > 0 && (
+          <details className="rounded-lg border border-slate-200 px-3 py-2 text-xs">
+            <summary className="cursor-pointer font-medium text-slate-900">Known modules ({project.appDiscovery!.modules!.length}): choose one to test</summary>
+            <ModuleList modules={project.appDiscovery!.modules!} project={project} steps={[]} onTest={(m) => setQaDraft(moduleMessage(m))} />
+          </details>
+        )}
+
         <label className="block space-y-1.5 text-xs font-medium text-slate-700">
           <span>Application address</span>
           <input className={INPUT} type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://staging.yourapp.com" />
@@ -174,7 +182,7 @@ function OpenForm({ project, activeEnv }: { project: QAProject; activeEnv: Proje
         <fieldset className="space-y-1.5 text-xs">
           <legend className="font-medium text-slate-700">Where to open it</legend>
           {([
-            ['window', 'A browser window on this computer', 'You can watch it, and step in yourself, for example to pass a CAPTCHA.'],
+            ['window', 'A full browser window on this computer', 'You can watch it, and step in yourself, for example to pass a CAPTCHA.'],
             ['hidden', 'In the background on this computer', 'You see it here only.'],
             ['cloud', 'A cloud browser', cloudReady ? 'Uses the service in PLAYWRIGHT_CDP_URL.' : 'Not set up: add PLAYWRIGHT_CDP_URL to .env.local.'],
           ] as const).map(([value, title, help]) => (
@@ -317,7 +325,7 @@ function Chat({ project, rules }: { project: QAProject; rules: string }) {
   );
 }
 
-type Tab = 'steps' | 'locators' | 'apis' | 'bugs';
+type Tab = 'steps' | 'modules' | 'locators' | 'apis' | 'errors' | 'bugs';
 
 function Results({ project, activeEnv, notice, setNotice, onReview, onSaveQaCase, onLogBug, onJumpToCases, onJumpToRequirements, onOpenAutomationStudio }: Omit<Props, 'onUpdateAppDiscovery'> & { notice: string; setNotice: (text: string) => void; onReview: () => void }) {
   const qa = useQaBrowser();
@@ -327,7 +335,10 @@ function Results({ project, activeEnv, notice, setNotice, onReview, onSaveQaCase
   const locatorCount = qa.pages.reduce((n, p) => n + p.locators.length, 0);
   const latest = qa.finished[qa.finished.length - 1];
   const own = qa.apis.filter((a) => !a.thirdParty);
-  const tabs: Array<[Tab, string]> = [['steps', `Steps (${qa.steps.length})`], ['locators', `Pages & locators (${locatorCount})`], ['apis', `API calls (${own.length})`], ['bugs', `Bugs (${qa.bugs.length})`]];
+  const errors = qa.problems.filter((p) => !p.thirdParty);
+  const canAsk = Boolean(qa.sessionId) && !qa.busy && !qa.waiting;
+  const ask = (message: string) => void sendToQaBrowser(message, appRulesText(project));
+  const tabs: Array<[Tab, string]> = [['steps', `Steps (${qa.steps.length})`], ['modules', `Modules (${qa.modules.length})`], ['locators', `Pages & locators (${locatorCount})`], ['apis', `API calls (${own.length})`], ['errors', `Errors (${errors.length})`], ['bugs', `Bugs (${qa.bugs.length})`]];
 
   const save: SaveQaCase = (drafts, pages, apis, startUrl) => {
     const ids = onSaveQaCase(drafts, pages, apis, startUrl);
@@ -385,6 +396,32 @@ function Results({ project, activeEnv, notice, setNotice, onReview, onSaveQaCase
 
       <div className="flex-1 bg-white px-4 py-3 text-xs">
         {tab === 'steps' && <StepList steps={qa.steps} />}
+        {tab === 'modules' && (
+          <>
+            {qa.modules.length
+              ? <ModuleList modules={qa.modules} project={project} steps={qa.steps} problems={qa.problems} onTest={canAsk ? (m) => ask(moduleMessage(m)) : undefined} />
+              : (
+                <div className="space-y-3 py-6 text-center text-slate-500">
+                  <p>No modules yet. The AI lists them when it explores the application.</p>
+                  {canAsk && <button type="button" className={SECONDARY} onClick={() => ask(guidedMessage({ goal: 'explore', route: '', role: '', depth: 'full', detail: '' }))}>{GUIDED_GOALS.explore.label}</button>}
+                </div>
+              )}
+            {qa.unopened.length > 0 && (
+              <div className="mt-4 border-t border-slate-200 pt-3">
+                <h3 className="font-semibold text-slate-900">Not opened in this session ({qa.unopened.length})</h3>
+                <p className="text-slate-500">The application links to these pages, but the AI has not seen them.</p>
+                <ul className="mt-1.5 space-y-1">{qa.unopened.map((x) => <li key={x.route}><span className="font-mono text-slate-700">{x.route}</span> <span className="text-slate-500">{x.label}</span></li>)}</ul>
+              </div>
+            )}
+          </>
+        )}
+        {tab === 'errors' && (
+          <ProblemList problems={qa.problems} logged={logged} onLog={onLogBug && ((p) => {
+            const url = qa.pages.find((x) => x.route === p.route)?.url ?? qa.startUrl;
+            onLogBug(bugReportFrom(project, bugFromProblem(p, url), qa.steps.filter((s) => s.n <= p.step), activeEnv?.name ?? 'QA'));
+            setLogged([...logged, p.id]);
+          })} />
+        )}
         {tab === 'locators' && (qa.pages.length ? qa.pages.map((p) => (
           <div key={p.route} className="mb-4">
             <h3 className="font-semibold text-slate-900">{p.title || p.route} <span className="font-mono font-normal text-slate-500">{p.route}</span></h3>
@@ -406,6 +443,7 @@ function Results({ project, activeEnv, notice, setNotice, onReview, onSaveQaCase
                 </div>
                 <p className="text-slate-700">Expected: {b.expected}</p>
                 <p className="text-slate-700">Actual: {b.actual}</p>
+                {b.evidence?.map((x) => <p key={x} className="break-words font-mono text-red-700">{x}</p>)}
                 <p className="flex items-center gap-1 font-mono text-slate-500"><ExternalLink className="h-3 w-3" />{b.url}</p>
               </li>
             ))}
@@ -421,6 +459,65 @@ function stepsBeforeBug(steps: QaBrowserStep[], index: number) {
   const failures = steps.filter((s) => s.status === 'fail');
   const at = failures[index]?.n ?? steps.length;
   return steps.filter((s) => s.n <= at);
+}
+
+/** Modules with their features, and what the checks of this session say about each. */
+function ModuleList({ modules, project, steps, problems = [], onTest }: { modules: DiscoveredModule[]; project: QAProject; steps: QaBrowserStep[]; problems?: QaBrowserProblem[]; onTest?: (m: DiscoveredModule) => void }) {
+  return (
+    <ul className="divide-y divide-slate-100">
+      {modules.map((m) => {
+        const checks = steps.filter((s) => s.task > 0 && s.status !== 'info' && m.routes.includes(s.route));
+        const failed = checks.filter((s) => s.status === 'fail').length;
+        const errors = problems.filter((p) => p.serious && !p.thirdParty && m.routes.includes(p.route)).length;
+        const saved = project.suites.filter((s) => s.moduleName?.toLowerCase() === m.name.toLowerCase()).reduce((n, s) => n + s.testCases.length, 0);
+        return (
+          <li key={m.name} className="flex items-start gap-3 py-3">
+            <div className="min-w-0 flex-1">
+              <h3 className="font-semibold text-slate-900">{m.name}</h3>
+              <p className="text-slate-600">{m.purpose}</p>
+              {m.features.length > 0 && <ul className="mt-1 list-disc pl-4 text-slate-700">{m.features.map((f) => <li key={f}>{f}</li>)}</ul>}
+              <p className="mt-1 break-words text-slate-500">
+                {m.routes.length > 0 && <span className="font-mono">{m.routes.join(', ')}. </span>}
+                {(checks.length > 0 || errors > 0) && <span className={failed || errors ? 'text-red-700' : 'text-emerald-700'}>In this session: {checks.length - failed} passed, {failed} failed{errors ? `, ${errors} error${errors === 1 ? '' : 's'} behind the page` : ''}. </span>}
+                {saved} saved test case{saved === 1 ? '' : 's'}.
+              </p>
+            </div>
+            {onTest && <button type="button" aria-label={`Test the module ${m.name}`} className={SECONDARY} onClick={() => onTest(m)}>Test this</button>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const PROBLEM_KIND = { script: 'Script', console: 'Console', api: 'API or file', network: 'Network' } as const;
+
+/** Errors the browser recorded behind the page, whether or not the AI mentioned them. */
+function ProblemList({ problems, logged, onLog }: { problems: QaBrowserProblem[]; logged: string[]; onLog?: (p: QaBrowserProblem) => void }) {
+  const [others, setOthers] = useState(false);
+  const hidden = problems.filter((p) => p.thirdParty).length;
+  const shown = problems.filter((p) => others || !p.thirdParty).sort((a, b) => Number(b.serious) - Number(a.serious));
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="text-slate-500">Crashed scripts, failed requests and answers of 500 and up are always a defect. Check whether the others should happen.</p>
+        {hidden > 0 && <label className="ml-auto flex items-center gap-1.5 text-slate-600"><input type="checkbox" checked={others} onChange={(e) => setOthers(e.target.checked)} />Show {hidden} from other companies</label>}
+      </div>
+      {!shown.length && <Empty text="No errors seen so far." />}
+      <ul className="divide-y divide-slate-100">
+        {shown.map((p) => (
+          <li key={p.id} className="flex items-start gap-3 py-2">
+            <span className={`w-20 shrink-0 font-medium ${p.serious ? 'text-red-700' : 'text-amber-800'}`}>{PROBLEM_KIND[p.kind]}</span>
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-slate-900">{p.text}</p>
+              <p className="text-slate-500">On <span className="font-mono">{p.route}</span>, during {p.during}{p.count > 1 ? `, ${p.count} times` : ''}</p>
+            </div>
+            {onLog && !p.thirdParty && <button type="button" className={SECONDARY} disabled={logged.includes(p.id)} onClick={() => onLog(p)}>{logged.includes(p.id) ? 'Added to bug reports' : 'Add to bug reports'}</button>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 const Empty = ({ text }: { text: string }) => <p className="py-6 text-center text-slate-500">{text}</p>;

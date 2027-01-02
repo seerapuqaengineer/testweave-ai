@@ -1,5 +1,5 @@
 /** Turns a few clicks into one short, complete request for the AI Tester. Uses no AI. */
-export type GuidedGoal = 'login' | 'form' | 'search' | 'flow' | 'layout' | 'api' | 'explore';
+export type GuidedGoal = 'login' | 'form' | 'search' | 'flow' | 'layout' | 'api' | 'errors' | 'explore';
 export type GuidedDepth = 'quick' | 'main' | 'full';
 
 export interface GuidedRequest {
@@ -39,11 +39,23 @@ export const GUIDED_GOALS: Record<GuidedGoal, Goal> = {
     label: 'APIs', request: 'Test the APIs behind the page', detail: 'Only a certain API? (optional)', usesLogin: true,
     cases: { quick: ['the main API answers correctly'], main: ['the main API answers correctly', 'the same API without a login'], full: ['each API answers correctly', 'without a login', 'with wrong values', 'with an unknown id'] },
   },
+  errors: {
+    label: 'Hidden errors', request: 'Look for errors behind the page (scripts, console, APIs)', usesLogin: true,
+    cases: { quick: ['load the page and check for errors'], main: ['load the page and check for errors', 'use its main buttons and watch for errors'], full: ['load the page and check for errors', 'use its main buttons and watch for errors', 'check the main pages linked from here for errors'] },
+  },
   explore: {
-    label: 'Explore the app', request: 'Explore the application and tell me what it does', usesLogin: true,
+    label: 'Explore the app', request: 'Explore the application, list its modules and features, and tell me what it does', usesLogin: true,
     cases: { quick: ['up to 3 main pages, each once'], main: ['up to 6 main pages, each once'], full: ['all pages in the main menu, each once'] },
   },
 };
+
+/** The request behind "Test this module" */
+export const moduleMessage = (m: { name: string; routes: string[]; features: string[] }) => [
+  `Test the module "${m.name}".`,
+  m.routes.length > 0 && `Pages: ${m.routes.slice(0, 15).join(', ')}.`,
+  m.features.length > 0 && `Features: ${m.features.slice(0, 20).join('; ')}.`,
+  'For each feature, test the main path and one likely mistake by the user. Then check the main page of the module for errors behind it. Do only this, then finish.',
+].filter(Boolean).join('\n');
 
 export const GUIDED_DEPTHS: Array<[GuidedDepth, string]> = [['quick', 'Quick'], ['main', 'Main and errors'], ['full', 'Full']];
 

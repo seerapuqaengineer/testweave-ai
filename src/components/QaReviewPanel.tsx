@@ -73,7 +73,7 @@ function ReviewForm({ review, project, onSave, onBack, onTestNow }: Props & { re
           category: (['positive', 'negative', 'boundary', 'security'].includes(c.kind) ? c.kind : 'positive') as TestCase['category'],
           priority: priorityOf(c.priority), requirementIds: [reqId],
           steps: qa.steps.filter((s) => c.stepNumbers.includes(s.n)),
-          manual: c.result === 'untested' ? { steps: c.steps, expected: c.expected } : undefined,
+          manual: c.result === 'untested' ? { steps: c.steps, expected: c.expected, testData: c.testData } : undefined,
         });
       }
     }
@@ -104,7 +104,8 @@ function ReviewForm({ review, project, onSave, onBack, onTestNow }: Props & { re
                     {q.cases.map((c) => (
                       <CaseRow key={c.id} item={c} checked={on(q.id) && on(c.id)} disabled={!on(q.id)} onToggle={() => toggle(c.id)}
                         steps={c.stepNumbers.length ? qa.steps.filter((s) => c.stepNumbers.includes(s.n)).map((s) => s.text) : [...c.steps, ...c.expected.map((x) => `Check: ${x}`)]}
-                        onTestNow={qa.sessionId && c.result === 'untested' ? () => onTestNow(`Test this case: ${c.title}\nSteps:\n${c.steps.map((x) => `- ${x}`).join('\n')}\nExpected:\n${c.expected.map((x) => `- ${x}`).join('\n')}`) : undefined} />
+                        testData={c.testData}
+                        onTestNow={qa.sessionId && c.result === 'untested' ? () => onTestNow(`Test this case: ${c.title}${c.testData?.length ? `\nTest data:\n${c.testData.map((x) => `- ${x}`).join('\n')}` : ''}\nSteps:\n${c.steps.map((x) => `- ${x}`).join('\n')}\nExpected:\n${c.expected.map((x) => `- ${x}`).join('\n')}`) : undefined} />
                     ))}
                   </ul>
                 </div>
@@ -133,7 +134,7 @@ function ReviewForm({ review, project, onSave, onBack, onTestNow }: Props & { re
   );
 }
 
-function CaseRow({ item, steps, checked, disabled, onToggle, onTestNow }: { item: QaReviewCase; steps: string[]; checked: boolean; disabled: boolean; onToggle: () => void; onTestNow?: () => void }) {
+function CaseRow({ item, steps, testData, checked, disabled, onToggle, onTestNow }: { item: QaReviewCase; steps: string[]; testData?: string[]; checked: boolean; disabled: boolean; onToggle: () => void; onTestNow?: () => void }) {
   const [label, color] = RESULT[item.result];
   return (
     <li className="flex items-start gap-2.5">
@@ -141,6 +142,7 @@ function CaseRow({ item, steps, checked, disabled, onToggle, onTestNow }: { item
       <details className="min-w-0 flex-1">
         <summary className="cursor-pointer text-slate-900">{item.title} <span className="text-slate-500">{AREA[item.area] ?? 'Functional'}, {item.kind}</span> <span className={`font-medium ${color}`}>{label}</span></summary>
         <ol className="mt-1.5 list-decimal space-y-0.5 pl-5 text-slate-600">{steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+        {testData && testData.length > 0 && <p className="mt-1.5 pl-5 text-slate-600"><span className="font-medium text-slate-900">Test data:</span> {testData.join(', ')}</p>}
       </details>
       {onTestNow && <button type="button" className="inline-flex shrink-0 items-center gap-1 font-medium text-blue-700 hover:underline" onClick={onTestNow}><Play className="h-3 w-3" />Test now</button>}
     </li>

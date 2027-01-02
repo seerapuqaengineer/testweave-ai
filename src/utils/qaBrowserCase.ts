@@ -1,7 +1,7 @@
 /** Turns what happened in the AI Tester into the project's own pages, test cases and bug reports. */
-import type { QaBrowserBug, QaBrowserPage, QaBrowserStep, QaCaseResult, QaCaseRun, QaReview } from '../services/qaBrowserStore';
+import type { QaBrowserBug, QaBrowserPage, QaBrowserProblem, QaBrowserStep, QaCaseResult, QaCaseRun, QaReview } from '../services/qaBrowserStore';
 import type {
-  BugReport, DiscoveredApiEndpoint, DiscoveredAppPage, FeatureSuite, ProjectAppDiscoveryState, ProjectRequirement, QAProject, StructuredStep, TestCase, TestPriority, TestRun, TestRunEntry,
+  BugReport, DiscoveredApiEndpoint, DiscoveredAppPage, DiscoveredModule, FeatureSuite, ProjectAppDiscoveryState, ProjectRequirement, QAProject, StructuredStep, TestCase, TestPriority, TestRun, TestRunEntry,
 } from '../types/qa';
 import { createInitialAppDiscoveryState } from './appDiscovery';
 import { frameworkBaseUrl } from './framework/model';
@@ -18,7 +18,7 @@ export interface QaCaseDraft {
   priority?: TestPriority;
   requirementIds?: string[];
   /** For a case nobody has run yet. Its steps are recorded the first time it passes in the AI Tester. */
-  manual?: { steps: string[]; expected: string[] };
+  manual?: { steps: string[]; expected: string[]; testData?: string[] };
 }
 
 /** What the tester kept from the review at the end of a session. */
@@ -35,9 +35,14 @@ export function moduleOf(route: string): string {
 }
 
 /** Adds the browser's pages and API calls to what the project already knows. Nothing known is lost. */
-export function mergeQaDiscovery(existing: ProjectAppDiscoveryState | undefined, pages: QaBrowserPage[], apis: DiscoveredApiEndpoint[]): ProjectAppDiscoveryState {
+export function mergeQaDiscovery(existing: ProjectAppDiscoveryState | undefined, pages: QaBrowserPage[], apis: DiscoveredApiEndpoint[], found: DiscoveredModule[] = []): ProjectAppDiscoveryState {
   const state = createInitialAppDiscoveryState(existing);
   const now = new Date().toISOString();
+  const modules = new Map((state.modules ?? []).map((m) => [m.name.toLowerCase(), m]));
+  for (const m of found) modules.set(m.name.toLowerCase(), m);
+  const moduleFor = (route: string) => found.find((m) => m.routes.includes(route))?.name;
+  // A name guessed from the address gives way to the real one. A name someone typed stays
+  const nameOf = (route: string, old?: string) => (old && old !== moduleOf(route) ? old : moduleFor(route) ?? old ?? moduleOf(route));
   const incoming: DiscoveredAppPage[] = pages.map((p) => {
     const old = state.pages.find((x) => x.routePattern === p.route);
     const known = new Set((old?.locators ?? []).map((l) => l.selector));
@@ -47,7 +52,7 @@ export function mergeQaDiscovery(existing: ProjectAppDiscoveryState | undefined,
       routePattern: p.route,
       sampleUrl: p.url,
       title: p.title || p.route,
-      moduleName: old?.moduleName ?? moduleOf(p.route),
+      moduleName: nameOf(p.route, old?.moduleName),
       depth: p.route.split('/').filter(Boolean).length,
       branchStatus: 'Discovered',
       skipByDefault: false,
@@ -68,7 +73,7 @@ export function mergeQaDiscovery(existing: ProjectAppDiscoveryState | undefined,
     const old = byKey.get(key);
     byKey.set(key, { ...a, id: old?.id ?? a.id, statuses: [...new Set([...(old?.statuses ?? []), ...a.statuses])] });
   }
-  return { ...state, pages: [...state.pages.filter((p) => !incoming.some((n) => n.id === p.id)), ...incoming].sort((a, b) => a.routePattern.localeCompare(b.routePattern)), apiEndpoints: [...byKey.values()], lastCrawledAt: now };
+  return { ...state, pages: [...state.pages.filter((p) => !incoming.some((n) => n.id === p.id)), ...incoming].sort((a, b) => a.routePattern.localeCompare(b.routePattern)), apiEndpoints: [...byKey.values()], modules: [...modules.values()], lastCrawledAt: now };
 }
 
 function relative(url: string, baseUrl: string): string {
@@ -88,6 +93,26 @@ const uiCheckCode = (phone: boolean) => [
   ...(phone ? ['await page.setViewportSize({ width: 1280, height: 800 });'] : []),
 ].join('\n    ');
 
+/** Shown as the step's code. The test project writes its own version from the first line, in every language. */
+const errorsCheckCode = (site: string) => [
+  `// The page must load without errors on ${JSON.stringify(site)}`,
+  '{',
+  '  const problems: string[] = [];',
+  "  page.on('pageerror', (e) => { problems.push(e.message); });",
+  `  page.on('response', (r) => { if (r.status() >= 500 && new URL(r.url()).hostname.endsWith(${JSON.stringify(site)})) problems.push(r.status() + ' ' + r.url()); });`,
+  '  await page.reload();',
+  '  await page.waitForTimeout(1_000);',
+  '  expect(problems).toEqual([]);',
+  '}',
+].join('\n');
+
+/** The values a recorded test typed or chose, for the "Test data" of its test case. */
+function typedValues(steps: QaBrowserStep[]): string {
+  const lines = steps.filter((s) => (s.action === 'fill' || s.action === 'select') && s.value)
+    .map((s) => `${s.locator?.label || s.route}: ${s.value!.replace(/\{\{(?:[A-Z0-9_]+_)?(USERNAME|PASSWORD)\}\}/g, (_, kind: string) => `saved test login (${kind.toLowerCase()})`)}`);
+  return [...new Set(lines)].join('\n');
+}
+
 function toStructured(step: QaBrowserStep, startUrl: string, locatorId?: string): StructuredStep[] {
   const base = { id: id('st'), intent: step.text, locatorId, value: step.value };
   switch (step.action) {
@@ -101,6 +126,7 @@ function toStructured(step: QaBrowserStep, startUrl: string, locatorId?: string)
     case 'element_visible': return [{ ...base, action: 'assertVisible' }];
     case 'text_absent': return [{ ...base, action: 'custom', customCodeByLang: { ts: `await expect(page.getByText(${JSON.stringify(step.value ?? '')}).filter({ visible: true })).toHaveCount(0);` } }];
     case 'ui_check': return [{ ...base, action: 'custom', customCodeByLang: { ts: uiCheckCode(step.value === 'phone') } }];
+    case 'errors_check': return [{ ...base, value: undefined, action: 'custom', customCodeByLang: { ts: errorsCheckCode(step.value ?? new URL(startUrl).hostname) } }];
     case 'element_disabled': return step.locator ? [{ ...base, action: 'custom', customCodeByLang: { ts: `await expect(page.locator(${JSON.stringify(step.locator.selector)})).toBeDisabled();` } }] : [];
     case 'back': return [{ ...base, action: 'custom', customCodeByLang: { ts: 'await page.goBack();' } }];
     case 'apiRequest': return step.api
@@ -158,7 +184,7 @@ export function addCaseToProject(project: QAProject, draft: QaCaseDraft, pages: 
     automationReadiness: 'Automate',
     requirementIds: draft.requirementIds ?? [],
     preconditions: usesLogin.length ? ['Uses a test login saved in Test Data.'] : [],
-    testData: usesLogin.length ? 'Saved test login' : '',
+    testData: draft.manual?.testData?.join('\n') || typedValues(draft.steps) || (usesLogin.length ? 'Saved test login' : ''),
     steps: draft.manual?.steps ?? draft.steps.filter((s) => !isCheck(s)).map((s) => s.text),
     expectedResults: draft.manual?.expected ?? draft.steps.filter(isCheck).map((s) => s.text.replace(/^(Check|API): /, '')),
     structuredSteps,
@@ -267,7 +293,7 @@ function environmentOf(project: QAProject, url: string): TestRun['environment'] 
 export const reviewContext = (project: QAProject) => ({
   existingRequirements: allRequirements(project).map(({ id: reqId, title }) => ({ id: reqId, title })),
   existingCases: project.suites.flatMap((s) => s.testCases.map((t) => t.title)),
-  modules: project.moduleFolders ?? [],
+  modules: [...new Set([...(project.moduleFolders ?? []), ...(project.appDiscovery?.modules ?? []).map((m) => m.name)])],
   rules: appRulesText(project),
 });
 
@@ -312,6 +338,17 @@ export function apiCaseProblem(api: DiscoveredApiEndpoint): string {
   return '';
 }
 
+/** An error behind the page, written as a bug. */
+export const bugFromProblem = (p: QaBrowserProblem, pageUrl: string): QaBrowserBug => ({
+  id: p.id,
+  title: p.text.slice(0, 160),
+  severity: p.serious ? 'High' : 'Low',
+  expected: p.kind === 'script' || p.kind === 'console' ? 'The page works without errors in the console.' : 'The request is answered without an error.',
+  actual: `${p.text}. Seen ${p.count === 1 ? 'once' : `${p.count} times`}, first during: ${p.during}.`,
+  route: p.route,
+  url: pageUrl,
+});
+
 export function bugReportFrom(project: QAProject, bug: QaBrowserBug, steps: QaBrowserStep[], environment: string): BugReport {
   const now = new Date().toISOString();
   const last = Math.max(0, ...(project.bugs ?? []).map((b) => Number(/(\d+)$/.exec(b.id)?.[1] ?? 0)));
@@ -327,7 +364,7 @@ export function bugReportFrom(project: QAProject, bug: QaBrowserBug, steps: QaBr
     buildVersion: project.releaseVersion,
     stepsToReproduce: steps.map((s) => s.text),
     expectedResult: bug.expected,
-    actualResult: bug.actual,
+    actualResult: [bug.actual, ...(bug.evidence?.length ? ['Errors behind the page:', ...bug.evidence.map((x) => `- ${x}`)] : [])].join('\n'),
     suspectedRootCause: `Seen on ${bug.url} in the AI Tester.`,
     requirementIds: [],
     assignee: 'Unassigned',
