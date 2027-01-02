@@ -5,6 +5,7 @@
  *   GET    /api/qa-browser/sessions/:id           everything so far, to restore the screen after a reload
  *   POST   /api/qa-browser/sessions/:id/messages  one chat message or answer; replies as a server-sent event stream
  *   POST   /api/qa-browser/sessions/:id/stop      stop the current work, keep the browser
+ *   POST   /api/qa-browser/sessions/:id/new       end the current test and start with a clean one in the same browser
  *   DELETE /api/qa-browser/sessions/:id           close the browser
  *
  * Gemini decides the next action from a short text view of the page. This file performs it with Playwright, so a check
@@ -128,6 +129,8 @@ interface QaModule {
 interface ChatEntry {
   from: 'user' | 'agent';
   text: string;
+  /** Pictures the tester added, as data URLs */
+  images?: string[];
   options?: string[];
   kind?: 'question' | 'result' | 'error';
   result?: string;
@@ -669,6 +672,8 @@ How to work:
 - Move around with the links and buttons on the page, like a user. Never guess addresses.
 - If something did not work twice, do not repeat it: try another way, or ask the tester.
 - Ask with ask_user when you cannot decide: missing data, a login you do not have, an unclear rule, or several possible meanings. One question at a time. Do not ask what you can find out by looking.
+- The tester may add pictures: a screenshot, a design, or notes drawn on one. Use them to find which page, control or problem is meant, and what is expected there. Marks such as arrows, circles and written notes show what matters most. Test every detail they show. Say in the summary what you took from them.
+- You see the application as text, not as a picture. Compare its words, fields, order and states with a picture, and say that you can't compare colours or looks. If a picture does not fit this application, ask.
 - When the request lists its cases, do those and nothing more, then call done.
 - For an open request such as "test the login page", cover the main path, then the important negative and empty-input cases.
 - To test the UI or layout of a page, use check_ui once for desktop and once for phone. It measures the page; you cannot judge colours or looks, so say so if asked.
@@ -1082,9 +1087,12 @@ export async function askGemini<T>(run: (model: string) => Promise<T>, tell: (te
     // No point in waiting long for a slow answer while another model is free
     const patience = models.some((m) => m !== model && !isResting(m)) ? 15_000 : GEMINI_TIMEOUT;
     let timer: NodeJS.Timeout | undefined;
+    let watch: NodeJS.Timeout | undefined;
     try {
       const limit = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('UNAVAILABLE: Gemini did not answer in time')), patience); });
-      return await Promise.race([run(model), limit]);
+      // Stop works at once, not when the answer is there
+      const stop = new Promise<never>((_, reject) => { watch = setInterval(() => { if (stopped()) reject(new Error('Stopped')); }, 200); });
+      return await Promise.race([run(model), limit, stop]);
     } catch (err) {
       if (stopped()) throw err;
       const msg = err instanceof Error ? err.message : String(err);
@@ -1101,6 +1109,7 @@ export async function askGemini<T>(run: (model: string) => Promise<T>, tell: (te
       why = limited ? 'is at its limit' : gone ? 'is not available' : 'is busy';
     } finally {
       clearTimeout(timer);
+      clearInterval(watch);
     }
   }
 }
@@ -1263,7 +1272,21 @@ async function reviewSession(ai: GoogleGenAI, session: Record<string, unknown>) 
 const YES = /^\s*(yes|y|yep|ok(ay)?|sure|go ahead|allow|proceed|do it)\b/i;
 const ONLY_NO = /^\s*(no|nope|skip|stop|cancel|don'?t|do not|leave)\b[\s,.!]*((skip|leave|stop|cancel|do|keep|it|that|this|alone|thanks?|thank you|please|not|now|don'?t)\b[\s,.!]*)*$/i;
 
-async function converse(s: Session, ai: GoogleGenAI, message: string) {
+const MAX_IMAGES = 4;
+const IMAGE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
+
+/** The pictures of a message, or null when one of them is not a picture. */
+function readImages(raw: unknown): string[] | null {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_IMAGES) return null;
+  return raw.every((x) => typeof x === 'string' && x.length < 1_500_000 && IMAGE.test(x)) ? raw : null;
+}
+
+const imageParts = (images: string[]): Part[] => (images.length
+  ? [{ text: `PICTURES FROM THE TESTER (${images.length})` }, ...images.map((x) => { const [, mimeType, data] = IMAGE.exec(x)!; return { inlineData: { mimeType, data } }; })]
+  : []);
+
+async function converse(s: Session, ai: GoogleGenAI, message: string, images: string[]) {
   const pending = s.pending;
   s.pending = undefined;
   const refused = pending?.kind === 'approval' && !YES.test(message);
@@ -1285,7 +1308,7 @@ async function converse(s: Session, ai: GoogleGenAI, message: string) {
     const result = pending.kind === 'approval' ? 'Not done yet. The tester approved it: send the same action again now.' : `The tester answered: ${hideSecrets(s, message)}`;
     const page = await look(s);
     forgetOldPages(s.history);
-    s.history.push({ role: 'user', parts: [...pending.before, { functionResponse: { id: pending.call.id, name: pending.call.name, response: { result, page } } }, ...pending.after] });
+    s.history.push({ role: 'user', parts: [...pending.before, { functionResponse: { id: pending.call.id, name: pending.call.name, response: { result, page } } }, ...pending.after, ...imageParts(images)] });
   } else {
     s.task += 1;
     s.refused.clear();
@@ -1295,7 +1318,7 @@ async function converse(s: Session, ai: GoogleGenAI, message: string) {
     forgetOldPages(s.history);
     summarizeOldRequests(s, s.savedCase);
     s.requests.push({ task: s.task, asked: hideSecrets(s, message), said: [], start: s.history.length });
-    s.history.push({ role: 'user', parts: [{ text: `CURRENT PAGE\n${page}` }, { text: `TESTER: ${hideSecrets(s, message)}` }] });
+    s.history.push({ role: 'user', parts: [{ text: `CURRENT PAGE\n${page}` }, ...imageParts(images), { text: `TESTER: ${hideSecrets(s, message)}` }] });
   }
 
   let actions = 0;
@@ -1559,6 +1582,8 @@ export function registerQaBrowserRoutes(app: Express, getGeminiClient: () => Goo
     if (!s) return;
     const text = String(req.body?.text ?? '').trim().slice(0, 10_000);
     if (!text) { res.status(400).json({ error: 'Type a message first.' }); return; }
+    const images = readImages(req.body?.images);
+    if (!images) { res.status(400).json({ error: `Add up to ${MAX_IMAGES} pictures (PNG, JPG or WebP).` }); return; }
     if (s.busy) { res.status(409).json({ error: 'Still working on the last message. Stop it first.' }); return; }
 
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' });
@@ -1571,11 +1596,11 @@ export function registerQaBrowserRoutes(app: Express, getGeminiClient: () => Goo
     }
     s.busy = true;
     s.stop = false;
-    say(s, { from: 'user', text: hideSecrets(s, text) });
+    say(s, { from: 'user', text: hideSecrets(s, text), ...(images.length ? { images } : {}) });
     try {
       if (!s.pending) s.savedCase = req.body?.fresh === true;
       if (req.body?.fresh === true) await startFresh(s);
-      await converse(s, getGeminiClient(), text);
+      await converse(s, getGeminiClient(), text, images);
       if (s.stop) say(s, { from: 'agent', text: 'Stopped. The browser is still open where I left it.' });
     } catch (err) {
       if (s.stop && sessions.has(s.id)) {
@@ -1644,6 +1669,37 @@ export function registerQaBrowserRoutes(app: Express, getGeminiClient: () => Goo
     if (!s) return;
     s.stop = true;
     res.json({ ok: true });
+  });
+
+  // What was learned about the application stays: pages, API calls, modules and logins
+  app.post(`${base}/sessions/:id/new`, async (req, res) => {
+    const s = find(req, res);
+    if (!s) return;
+    s.stop = true;
+    for (const end = Date.now() + 35_000; s.busy && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
+    if (s.busy) { res.status(409).json({ error: 'The current step is still running. Try again in a moment.' }); return; }
+    if (!sessions.has(s.id)) { res.status(404).json({ error: 'This browser is closed. Open a new one.' }); return; }
+    s.busy = true;
+    try {
+      const started = Date.now();
+      if (s.page.isClosed()) s.page = s.context.pages().find((p) => !p.isClosed()) ?? await s.context.newPage();
+      s.currentStep = 'opening the application';
+      Object.assign(s, { pending: undefined, savedCase: false, history: [], requests: [], chat: [], steps: [], bugs: [], dialogs: [], task: 0, remindedTask: -1, lastTyped: undefined });
+      for (const x of [s.problems, s.untold, s.approved, s.refused, s.repeats]) x.clear();
+      const response = await s.page.goto(s.startUrl.toString(), { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await settle(s);
+      record(s, { action: 'navigate', text: `Open ${s.startUrl.toString()}`, value: s.startUrl.toString(), status: (response?.status() ?? 200) >= 400 ? 'fail' : 'info' }, started);
+      await look(s, false);
+      say(s, { from: 'agent', text: 'Ready for a new test. What should I test?' });
+      s.busy = false;
+      res.json(publicState(s));
+    } catch (err) {
+      res.status(502).json({ error: cleanError(err) });
+    } finally {
+      s.busy = false;
+      s.stop = false;
+      s.touched = Date.now();
+    }
   });
 
   app.delete(`${base}/sessions/:id`, async (req, res) => {

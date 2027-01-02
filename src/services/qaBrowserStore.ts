@@ -63,6 +63,8 @@ export interface QaBrowserProblem {
 export interface QaChatEntry {
   from: 'user' | 'agent';
   text: string;
+  /** Pictures the tester added, as data URLs */
+  images?: string[];
   options?: string[];
   kind?: 'question' | 'result' | 'error';
   result?: string;
@@ -135,6 +137,8 @@ export interface QaBrowserState {
   mode: 'local' | 'cloud';
   startUrl: string;
   opening: boolean;
+  /** The current test is being ended, to start a new one in the same browser */
+  ending: boolean;
   busy: boolean;
   waiting: boolean;
   error: string | null;
@@ -172,7 +176,7 @@ export interface QaBrowserState {
 }
 
 const EMPTY: QaBrowserState = {
-  sessionId: null, projectId: null, mode: 'local', startUrl: '', opening: false, busy: false, waiting: false, error: null, note: null,
+  sessionId: null, projectId: null, mode: 'local', startUrl: '', opening: false, ending: false, busy: false, waiting: false, error: null, note: null,
   chat: [], steps: [], pages: [], apis: [], bugs: [], problems: [], modules: [], unopened: [], finished: [], view: null, revision: 0,
   review: null, reviewing: false, reviewError: null, reviewedSteps: 0,
   queue: [], running: null, caseResults: [], caseNotice: '', draft: '', typedLogins: [], usage: null, lastUsage: null,
@@ -181,6 +185,8 @@ const BASE = '/api/qa-browser';
 const KEY = 'testweave.qaBrowser';
 
 let state: QaBrowserState = EMPTY;
+/** Goes up with every new test. Answers that still arrive for an older one are ignored. */
+let testNumber = 0;
 const listeners = new Set<() => void>();
 const set = (patch: Partial<QaBrowserState>) => {
   state = { ...state, ...patch };
@@ -204,6 +210,7 @@ export const fetchQaBrowserOptions = () => call<{ cloudReady: boolean; model: st
 
 export async function openQaBrowser(input: { projectId: string; url: string; mode: 'local' | 'cloud'; visible: boolean; safeMode: boolean; secrets: Record<string, string>; rules: string; modules: DiscoveredModule[] }) {
   // Test cases chosen before the browser was open run in it, and a prepared request goes into its chat box
+  testNumber += 1;
   const { queue, caseResults, draft } = state;
   set({ ...EMPTY, queue: queue.filter((c) => c.projectId === input.projectId), caseResults, draft, projectId: input.projectId, opening: true });
   try {
@@ -237,7 +244,32 @@ export async function closeQaBrowser() {
 }
 
 /** Forget the closed session, which brings back the start form. */
-export const resetQaBrowser = () => set({ ...EMPTY, caseResults: state.caseResults });
+export const resetQaBrowser = () => { testNumber += 1; set({ ...EMPTY, caseResults: state.caseResults }); };
+
+/** True when ending the test now would lose steps or a review that were not saved. */
+export const hasUnsavedTest = (s: QaBrowserState) => hasWorkToReview(s) || s.reviewing || Boolean(s.review?.requirements.length || s.review?.rules.length);
+
+/** Ends the current test, also in the middle of a step or a question, and starts a clean one. The browser stays open. */
+export async function newQaTest() {
+  const id = state.sessionId;
+  if (!id) { resetQaBrowser(); return; }
+  if (state.ending) return;
+  testNumber += 1;
+  set({ ending: true, error: null, queue: [], running: null });
+  try {
+    const { id: _, ...s } = await call<ServerState>(`/sessions/${id}/new`, { method: 'POST' });
+    set({ ...s, view: s.view ?? null, waiting: false, finished: [], note: null, review: null, reviewing: false, reviewError: null, reviewedSteps: 0, caseNotice: '', lastUsage: null, revision: state.revision + 1, ending: false });
+  } catch (err) {
+    set({ ending: false, busy: false, waiting: false, error: err instanceof Error ? err.message : String(err) });
+    await checkQaBrowserOpen();
+  }
+}
+
+/** Stops the current work and waits until it has really stopped. */
+export async function stopQaBrowserAndWait() {
+  await stopQaBrowser();
+  for (let i = 0; state.busy && i < 150; i += 1) await new Promise((r) => setTimeout(r, 200));
+}
 
 /** Saves a login that was given in the chat, or only stops asking about it. */
 export async function saveTypedLogin(key: string, role: string) {
@@ -306,6 +338,7 @@ export const hasWorkToReview = (s: QaBrowserState) => s.steps.length > s.reviewe
 export async function reviewQaBrowser(context: { existingRequirements: Array<{ id: string; title: string }>; existingCases: string[]; modules: string[]; rules: string }) {
   if (state.reviewing || state.busy) return;
   const covered = state.steps.length;
+  const mine = testNumber;
   const { startUrl } = state;
   set({ reviewing: true, reviewError: null, review: null, reviewedSteps: covered });
   try {
@@ -323,9 +356,9 @@ export async function reviewQaBrowser(context: { existingRequirements: Array<{ i
         apis: state.apis.filter((a) => !a.thirdParty).map((a) => ({ call: `${a.method} ${a.pathPattern}`, statuses: a.statuses, needsLogin: a.authenticated })),
       }),
     });
-    set({ review, reviewing: false });
+    if (mine === testNumber) set({ review, reviewing: false });
   } catch (err) {
-    set({ reviewing: false, reviewError: err instanceof Error ? err.message : String(err) });
+    if (mine === testNumber) set({ reviewing: false, reviewError: err instanceof Error ? err.message : String(err) });
   }
 }
 
@@ -352,12 +385,13 @@ function runNextCase() {
   void sendToQaBrowser(next.message, next.rules, true);
 }
 
-export async function sendToQaBrowser(text: string, rules?: string, fresh = false) {
+export async function sendToQaBrowser(text: string, rules?: string, fresh = false, images: string[] = []) {
   const id = state.sessionId;
   if (!id || state.busy || !text.trim()) return;
   set({ busy: true, waiting: false, error: null });
+  const mine = testNumber;
   try {
-    const res = await authorizedFetch(`${BASE}/sessions/${id}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, rules, fresh }) });
+    const res = await authorizedFetch(`${BASE}/sessions/${id}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, rules, fresh, images }) });
     if (!res.ok || !res.body) {
       const body = await res.json().catch(() => ({}));
       if (res.status === 404) set({ sessionId: null });
@@ -375,12 +409,13 @@ export async function sendToQaBrowser(text: string, rules?: string, fresh = fals
         buffer = buffer.slice(i + 2);
         const event = /^event: (.*)$/m.exec(block)?.[1];
         const data = /^data: (.*)$/m.exec(block)?.[1];
-        if (event && data) onEvent(event, JSON.parse(data) as never);
+        if (event && data && mine === testNumber) onEvent(event, JSON.parse(data) as never);
       }
     }
   } catch (err) {
-    set({ error: err instanceof Error ? err.message : String(err) });
+    if (mine === testNumber) set({ error: err instanceof Error ? err.message : String(err) });
   } finally {
+    if (mine !== testNumber) return;
     if (state.busy) set({ busy: false });
     if (state.running && !state.waiting) {
       set({ caseNotice: `${state.running.caseId} did not finish, so no result was saved.${state.queue.length ? ' The other test cases were not started.' : ''}`, running: null, queue: [] });

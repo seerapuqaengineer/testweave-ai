@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, Check, CheckCircle2, ExternalLink, FileText, Globe, KeyRound, Loader2, Save, Send, Sparkles, Square, X, XCircle } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, ExternalLink, FileText, Globe, ImagePlus, KeyRound, Loader2, Plus, Save, Send, Sparkles, Square, X, XCircle } from 'lucide-react';
 import {
-  checkQaBrowserOpen, clearQaCaseNotice, clearQaCaseQueue, closeQaBrowser, hasWorkToReview, resetQaBrowser, saveTypedLogin, setQaDraft, skipTypedLogin, reviewQaBrowser, fetchQaBrowserOptions, openQaBrowser, restoreQaBrowser, sendToQaBrowser, stopQaBrowser, useQaBrowser,
+  checkQaBrowserOpen, clearQaCaseNotice, clearQaCaseQueue, closeQaBrowser, hasUnsavedTest, hasWorkToReview, newQaTest, stopQaBrowserAndWait, saveTypedLogin, setQaDraft, skipTypedLogin, reviewQaBrowser, fetchQaBrowserOptions, openQaBrowser, restoreQaBrowser, sendToQaBrowser, stopQaBrowser, useQaBrowser,
   type QaBrowserPage, type QaBrowserProblem, type QaBrowserStep, type QaFinishedTask,
 } from '../services/qaBrowserStore';
 import { saveTestLogin, useTestLogins } from '../services/testLogins';
 import type { BugReport, DiscoveredApiEndpoint, DiscoveredModule, ProjectAppDiscoveryState, ProjectEnvironmentConfig, QAProject } from '../types/qa';
 import { apiCaseDraft, apiCaseProblem, appRulesText, bugFromProblem, bugReportFrom, mergeQaDiscovery, moduleOf, reviewContext, type QaCaseDraft, type QaReviewSelection } from '../utils/qaBrowserCase';
 import { costText, tokensText } from '../services/aiUsage';
+import { imageFilesOf, MAX_CHAT_IMAGES, prepareChatImage } from '../utils/chatImages';
 import { GUIDED_GOALS, guidedMessage, moduleMessage } from '../utils/qaGuidedRequest';
 import { QaGuidedStart } from './QaGuidedStart';
 import { QaReviewPanel } from './QaReviewPanel';
@@ -84,7 +85,7 @@ export function QaChatBrowserPanel({ project, activeEnv, onUpdateAppDiscovery, o
 
   return (
     <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-      <Chat project={project} rules={rules} />
+      <Chat project={project} rules={rules} onNewTest={() => { setShowReview(false); setNotice(''); void newQaTest(); }} onReview={startReview} />
       {showReview ? (
         <QaReviewPanel
           project={project}
@@ -247,11 +248,16 @@ function SaveLogin({ login }: { login: { key: string; username: string } }) {
   );
 }
 
-function Chat({ project, rules }: { project: QAProject; rules: string }) {
+function Chat({ project, rules, onNewTest, onReview }: { project: QAProject; rules: string; onNewTest: () => void; onReview: () => void }) {
   const qa = useQaBrowser();
   const [text, setText] = useState('');
   const [guided, setGuided] = useState(false);
-  const canAsk = Boolean(qa.sessionId) && !qa.busy && !qa.waiting;
+  const [images, setImages] = useState<string[]>([]);
+  const [imageError, setImageError] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const [confirming, setConfirming] = useState(false);
+  const canAsk = Boolean(qa.sessionId) && !qa.busy && !qa.waiting && !qa.ending;
   const showGuided = canAsk && (guided || qa.chat.length === 1);
   const routes = [...new Set([...qa.pages.map((p) => p.route), ...(project.appDiscovery?.pages ?? []).filter((p) => !p.routePattern.includes(':')).map((p) => p.routePattern)])].slice(0, 40);
   const end = useRef<HTMLDivElement>(null);
@@ -265,15 +271,58 @@ function Chat({ project, rules }: { project: QAProject; rules: string }) {
     setQaDraft('');
   }, [qa.draft, qa.sessionId]);
 
-  const send = (value: string) => {
-    if (!value.trim() || qa.busy) return;
+  const startNew = () => {
+    setConfirming(false);
+    setText('');
+    setImages([]);
+    setImageError('');
+    setGuided(false);
+    onNewTest();
+  };
+
+  const addImages = async (files: File[]) => {
+    if (!files.length) return;
+    setImageError('');
+    const made = await Promise.allSettled(files.slice(0, MAX_CHAT_IMAGES).map(prepareChatImage));
+    const good = made.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+    const bad = made.find((r) => r.status === 'rejected');
+    if (bad) setImageError((bad.reason as Error).message);
+    if (images.length + good.length > MAX_CHAT_IMAGES || files.length > MAX_CHAT_IMAGES) setImageError(`Up to ${MAX_CHAT_IMAGES} pictures fit in one message. The others were left out.`);
+    setImages((old) => [...old, ...good].slice(0, MAX_CHAT_IMAGES));
+  };
+
+  const send = (value: string, pictures: string[] = []) => {
+    const message = value.trim() || (pictures.length ? (qa.waiting ? 'See the picture.' : 'Test what the picture shows.') : '');
+    if (!message || qa.busy || qa.ending) return;
     setText('');
     setGuided(false);
-    void sendToQaBrowser(value.trim(), rules);
+    setImages([]);
+    setImageError('');
+    void sendToQaBrowser(message, rules, false, pictures);
   };
 
   return (
-    <section aria-label="Chat" className="flex min-h-[360px] flex-col border-slate-200 bg-white lg:w-[380px] lg:shrink-0 lg:border-r">
+    <section aria-label="Chat"
+      onDragOver={(e) => { if (qa.sessionId && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
+      onDrop={(e) => { if (!qa.sessionId || !e.dataTransfer.types.includes('Files')) return; e.preventDefault(); setDragging(false); void addImages(imageFilesOf(e.dataTransfer)); }}
+      className="flex min-h-[360px] flex-col border-slate-200 bg-white lg:w-[380px] lg:shrink-0 lg:border-r">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-2 text-xs">
+        <h2 className="font-semibold text-slate-900">Current test</h2>
+        <button type="button" className={SECONDARY} disabled={qa.ending} onClick={() => (qa.busy || hasUnsavedTest(qa) ? setConfirming(true) : startNew())}>
+          {qa.ending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}{qa.ending ? 'Ending this test…' : 'New test'}
+        </button>
+      </div>
+      {confirming && (
+        <div role="alertdialog" aria-label="End this test?" className="space-y-2 border-b border-amber-200 bg-amber-50 px-4 py-3 text-xs text-slate-900">
+          <p><span className="font-semibold">End this test?</span> Its steps, errors and bugs are not saved as test cases yet.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={PRIMARY} onClick={() => { setConfirming(false); void stopQaBrowserAndWait().then(onReview); }}>Review and save first</button>
+            <button type="button" className={SECONDARY} onClick={startNew}>End without saving</button>
+            <button type="button" className={SECONDARY} onClick={() => setConfirming(false)}>Keep testing</button>
+          </div>
+        </div>
+      )}
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite">
         {qa.chat.map((m, i) => (
           <div key={i} className={m.from === 'user' ? 'flex justify-end' : ''}>
@@ -281,6 +330,11 @@ function Chat({ project, rules }: { project: QAProject; rules: string }) {
               m.from === 'user' ? 'bg-blue-700 text-white' : m.kind === 'error' ? 'bg-red-50 text-red-700' : m.kind === 'question' ? 'bg-amber-50 text-slate-900' : 'bg-slate-100 text-slate-900'}`}>
               {m.kind === 'result' && m.result !== 'info' && (
                 <span className="mb-1 flex items-center gap-1.5 font-semibold"><StatusIcon status={m.result ?? ''} />{m.result === 'passed' ? 'Passed' : m.result === 'failed' ? 'Failed' : 'Could not finish'}</span>
+              )}
+              {m.images && (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {m.images.map((src, n) => <img key={n} src={src} alt={`Picture ${n + 1} you added`} className="max-h-40 max-w-full rounded-md bg-white object-contain" />)}
+                </div>
               )}
               {m.text}
             </div>
@@ -306,21 +360,38 @@ function Chat({ project, rules }: { project: QAProject; rules: string }) {
         </div>
       ) : null}
       {qa.sessionId ? (
-        <form className="flex items-end gap-2 border-t border-slate-200 p-3" onSubmit={(e) => { e.preventDefault(); send(text); }}>
+        <form className={`border-t p-3 ${dragging ? 'border-blue-700 bg-blue-50' : 'border-slate-200'}`} onSubmit={(e) => { e.preventDefault(); send(text, images); }}>
+          {dragging && <p className="mb-2 text-xs font-medium text-blue-800">Drop the picture to add it</p>}
+          {images.length > 0 && (
+            <ul className="mb-2 flex flex-wrap gap-2">
+              {images.map((src, i) => (
+                <li key={i} className="relative">
+                  <img src={src} alt={`Picture ${i + 1} to send`} className="h-16 w-16 rounded-md border border-slate-200 object-cover" />
+                  <button type="button" aria-label={`Remove picture ${i + 1}`} className="absolute -right-1.5 -top-1.5 rounded-full border border-slate-300 bg-white p-0.5 text-slate-700 hover:bg-slate-50" onClick={() => { setImages(images.filter((_, n) => n !== i)); setImageError(''); }}><X className="h-3 w-3" /></button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {imageError && <p role="alert" className="mb-2 text-xs text-red-700">{imageError}</p>}
+          <div className="flex items-end gap-2">
+          <input ref={picker} type="file" accept="image/*" multiple hidden aria-label="Choose pictures" onChange={(e) => { void addImages([...(e.target.files ?? [])]); e.target.value = ''; }} />
+          <button type="button" aria-label="Add a picture" title="Add a picture. You can also paste or drop one here" className={SECONDARY} disabled={images.length >= MAX_CHAT_IMAGES} onClick={() => picker.current?.click()}><ImagePlus className="h-3.5 w-3.5" /></button>
           <textarea
             aria-label={qa.waiting ? 'Your answer' : 'What to test'}
             rows={2}
             className={`${INPUT} resize-none`}
-            placeholder={qa.waiting ? 'Type your answer' : 'What should I test?'}
+            placeholder={qa.waiting ? 'Type your answer' : 'What should I test? You can paste a picture'}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(text); } }}
+            onPaste={(e) => { const files = imageFilesOf(e.clipboardData); if (files.length) { e.preventDefault(); void addImages(files); } }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(text, images); } }}
           />
           {qa.busy
             ? <button type="button" className={SECONDARY} onClick={() => void stopQaBrowser()}><Square className="h-3.5 w-3.5" />Stop</button>
-            : <button type="submit" aria-label="Send" className={PRIMARY} disabled={!text.trim()}><Send className="h-3.5 w-3.5" /></button>}
+            : <button type="submit" aria-label="Send" className={PRIMARY} disabled={!text.trim() && !images.length}><Send className="h-3.5 w-3.5" /></button>}
+          </div>
         </form>
-      ) : <p className="border-t border-slate-200 p-3 text-xs text-slate-500">The browser is closed. You can still review and save what was tested.</p>}
+      ) : <p className="border-t border-slate-200 p-3 text-xs text-slate-500">The browser is closed. You can still review and save what was tested, or press New test to open it again or test another application.</p>}
     </section>
   );
 }
@@ -353,7 +424,7 @@ function Results({ project, activeEnv, notice, setNotice, onReview, onSaveQaCase
         <span className="min-w-0 flex-1 truncate font-mono text-slate-700" title={qa.view?.url}>{qa.view?.url ?? qa.startUrl}</span>
         {latest && !qa.busy && <button type="button" className={SECONDARY} onClick={() => setSaving(latest)}><Save className="h-3.5 w-3.5" />Save last test</button>}
         {!qa.busy && qa.steps.some((s) => s.task > 0) && <button type="button" className={PRIMARY} onClick={onReview}><FileText className="h-3.5 w-3.5" />Review scenarios &amp; tests</button>}
-        <button type="button" className={SECONDARY} onClick={() => (qa.sessionId ? void closeQaBrowser() : resetQaBrowser())}><X className="h-3.5 w-3.5" />{qa.sessionId ? 'Close browser' : 'Start again'}</button>
+        {qa.sessionId && <button type="button" className={SECONDARY} onClick={() => void closeQaBrowser()}><X className="h-3.5 w-3.5" />Close browser</button>}
       </div>
 
       {(qa.running || qa.queue.length > 0 || qa.caseNotice) && (

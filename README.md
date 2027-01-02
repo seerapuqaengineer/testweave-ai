@@ -19,6 +19,10 @@ AI Tester (AI Explore)
    Untested ideas are saved as Manual Only and get no code. App Rules are used as expected results in the next session.
    The generated tests read the test login from TEST_USERNAME and TEST_PASSWORD.
 
+Pictures: paste, drop or choose up to four per message, for example a screenshot with a circle around what to test. They are sent to Gemini,
+   so leave out passwords and private data. They are not saved in the project.
+New test: ends the current test, also while the AI is working or asking something, and starts a clean one in the same browser. To test another
+   application, close the browser first.
 Modules: say "explore the application" (or Modules > Explore the app). The AI lists the modules and features it saw, with the pages it did
    not open. "Test this" tests one module. The list is kept in the project.
 Errors: console errors, crashed scripts, failed requests and API answers of 400 and up are recorded by the browser itself. Crashed scripts,
